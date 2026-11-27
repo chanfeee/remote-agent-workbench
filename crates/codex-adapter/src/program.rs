@@ -33,6 +33,26 @@ impl Launch {
         if let Some(path) = &self.search_path {
             command.env("PATH", path);
         }
+        if let Some(directory) = self
+            .path
+            .parent()
+            .filter(|directory| !directory.as_os_str().is_empty() && directory.is_dir())
+        {
+            let inherited = if self.search_path.is_none() {
+                std::env::var_os("PATH")
+            } else {
+                None
+            };
+            let search_path = self.search_path.as_ref().or(inherited.as_ref());
+            let paths = || search_path.into_iter().flat_map(std::env::split_paths);
+            // A directory containing a PATH separator cannot be added to PATH.
+            if !paths().any(|path| path == directory)
+                && let Ok(path) =
+                    std::env::join_paths(std::iter::once(directory.to_path_buf()).chain(paths()))
+            {
+                command.env("PATH", path);
+            }
+        }
         command
     }
 }
@@ -117,4 +137,35 @@ fn missing() -> Fault {
         "CODEX_NOT_FOUND",
         "install Codex on this computer and make codex available in PATH",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, ffi::OsStr};
+
+    #[test]
+    fn launch_adds_its_directory_to_path_only_when_missing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let bin = root.path().join("launcher bin");
+        std::fs::create_dir(&bin)?;
+        let first = root.path().join("first");
+        let last = root.path().join("last");
+        let mut launch = Launch::new(bin.join("codex"));
+        for (input, expected) in [
+            (vec![&first, &last], vec![&bin, &first, &last]),
+            (vec![&first, &bin, &last], vec![&first, &bin, &last]),
+        ] {
+            launch.search_path = Some(env::join_paths(input)?);
+            let command = launch.command();
+            let path = command
+                .get_envs()
+                .find(|(key, _)| *key == OsStr::new("PATH"))
+                .and_then(|(_, value)| value)
+                .ok_or("PATH missing from command")?;
+            assert_eq!(path, env::join_paths(expected)?);
+        }
+        Ok(())
+    }
 }
