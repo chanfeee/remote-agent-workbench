@@ -1,5 +1,13 @@
 use super::Client;
-use crate::{ClientError, Result, extensions::mcp::local_config, local::codex_home};
+use crate::{
+    ClientError, Result,
+    extensions::{
+        mcp::{local_config, local_definitions},
+        routing::{valid_mcp_name, valid_skill_path},
+        skills::{disabled_skill_settings, local_skills},
+    },
+    local::codex_home,
+};
 use remote_codex_adapter::{program::Launch, thread::Codex};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,16 +32,16 @@ impl Default for ExtensionSelection {
 
 #[derive(Serialize)]
 pub struct LocalExtensions {
-    mcp: Vec<Extension>,
-    skills: Vec<Extension>,
-    selection: ExtensionSelection,
+    pub(super) mcp: Vec<Extension>,
+    pub(super) skills: Vec<Extension>,
+    pub(super) selection: ExtensionSelection,
 }
 
 #[derive(Serialize)]
-struct Extension {
-    id: String,
-    name: String,
-    enabled_in_codex: bool,
+pub(super) struct Extension {
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) enabled_in_codex: bool,
 }
 
 impl Client {
@@ -44,12 +52,16 @@ impl Client {
             .local_extensions
             .as_deref()
             .ok_or(unavailable())?;
-        let selection = load(path)?;
+        self.discover_local_extensions(load(path)?).await
+    }
+
+    pub(super) async fn discover_local_extensions(
+        &self,
+        selection: ExtensionSelection,
+    ) -> Result<LocalExtensions> {
         let home = codex_home()?;
         let config = local_config(&home)?;
-        let mcp: Vec<_> = config
-            .get("mcp_servers")
-            .and_then(toml::Value::as_table)
+        let mcp: Vec<_> = local_definitions(&config)?
             .into_iter()
             .flatten()
             .filter(|(name, _)| valid_mcp_name(name))
@@ -66,22 +78,19 @@ impl Client {
             .config_overrides
             .extend(mcp.iter().map(|entry| mcp_override(&entry.id)));
         let codex = Codex::start(&launch, &home).await?;
-        let skills = codex.skills(&home).await?;
+        let skills = local_skills(&codex, &home).await;
+        codex.shutdown().await;
         let mut entries = BTreeMap::new();
-        for item in skills {
-            let (Some(id), Some(name)) = (item["path"].as_str(), item["name"].as_str()) else {
-                continue;
-            };
-            if valid_skill_path(Path::new(id)) {
-                entries.insert(
-                    id.to_owned(),
-                    Extension {
-                        id: id.into(),
-                        name: name.into(),
-                        enabled_in_codex: item["enabled"] != false,
-                    },
-                );
-            }
+        for item in skills? {
+            let id = item.path.to_string_lossy().into_owned();
+            entries.insert(
+                id.clone(),
+                Extension {
+                    id,
+                    name: item.name,
+                    enabled_in_codex: item.enabled,
+                },
+            );
         }
         Ok(LocalExtensions {
             mcp,
@@ -135,27 +144,8 @@ fn apply_selection(
     );
     launch.disabled_mcp = selection.disabled_mcp;
     if !selection.disabled_skills.is_empty() {
-        let mut entries = config
-            .get("skills")
-            .and_then(|value| value.get("config"))
-            .and_then(toml::Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        entries.retain(|entry| {
-            !entry
-                .get("path")
-                .and_then(toml::Value::as_str)
-                .is_some_and(|path| selection.disabled_skills.contains(Path::new(path)))
-        });
-        for path in selection.disabled_skills {
-            entries.push(toml::Value::Table(toml::map::Map::from_iter([
-                (
-                    "path".into(),
-                    toml::Value::String(path.to_string_lossy().into_owned()),
-                ),
-                ("enabled".into(), toml::Value::Boolean(false)),
-            ])));
-        }
+        let entries = disabled_skill_settings(config, &selection.disabled_skills);
+        launch.disabled_skills = selection.disabled_skills;
         let mut value = String::new();
         entries
             .serialize(toml::ser::ValueSerializer::new(&mut value))
@@ -183,7 +173,7 @@ impl ExtensionSelection {
     }
 }
 
-fn load(path: &Path) -> Result<ExtensionSelection> {
+pub(super) fn load(path: &Path) -> Result<ExtensionSelection> {
     match std::fs::read(path) {
         Ok(data) => {
             let selection: ExtensionSelection = serde_json::from_slice(&data)?;
@@ -199,21 +189,6 @@ fn load(path: &Path) -> Result<ExtensionSelection> {
 
 fn mcp_override(name: &str) -> String {
     format!("mcp_servers.{name}.enabled=false")
-}
-
-fn valid_mcp_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-}
-
-fn valid_skill_path(path: &Path) -> bool {
-    path.is_absolute()
-        && path.file_name().is_some_and(|name| name == "SKILL.md")
-        && path
-            .to_str()
-            .is_some_and(|text| !text.chars().any(char::is_control))
 }
 
 fn unavailable() -> ClientError {

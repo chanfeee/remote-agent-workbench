@@ -118,6 +118,8 @@ pub fn run() {
             commands::native::native_status,
             commands::native::local_extensions,
             commands::native::save_local_extensions,
+            commands::extensions::extension_catalog,
+            commands::extensions::save_extension_routes,
             commands::native::native_usage,
             commands::native::session_defaults,
             commands::app_preferences::app_preferences,

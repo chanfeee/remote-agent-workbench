@@ -3,6 +3,7 @@ mod codec;
 mod configuration;
 mod connections;
 mod credentials;
+mod extensions;
 mod initialization;
 mod message_times;
 mod schema;

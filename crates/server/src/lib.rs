@@ -3,6 +3,7 @@ mod execution;
 mod frontend;
 pub mod installation;
 pub mod paths;
+mod remote_skills;
 pub mod service;
 mod skills;
 pub mod storage;

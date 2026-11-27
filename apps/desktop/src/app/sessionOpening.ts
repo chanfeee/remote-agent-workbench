@@ -38,9 +38,14 @@ export async function prepareSession(
         input: { server, path: current.path, resume, takeover, mcp_source: source },
       });
       if (result.status === 'trust') {
+        const userNames = result.user_names;
+        const sources = [
+          ...(result.names.length ? [`${result.path}/.codex/config.toml\n${result.names.join(', ')}`] : []),
+          ...(userNames.length ? [`~/.codex/config.toml\n${userNames.join(', ')}`] : []),
+        ];
         const answer = await dialog.ask({
-          title: 'Trust project MCP servers?',
-          message: `${server} · ${current.path}\n\n${result.names.join(', ')}\n\nThese commands run on the remote server.`,
+          title: userNames.length ? 'Trust remote MCP servers?' : 'Trust project MCP servers?',
+          message: `${server}\n\n${sources.join('\n\n')}\n\nReview these configurations before allowing commands or HTTP connections.`,
           choices: ['Trust and continue'],
         });
         const opened = await call('session_trust', {
@@ -65,7 +70,8 @@ export async function prepareSession(
       } else if (issue.code === 'MCP_NAME_CONFLICT' && source === null) {
         const answer = await dialog.ask({
           title: 'Choose MCP configuration',
-          message: 'Local and remote MCP servers have conflicting names.',
+          message:
+            'Local and remote MCP servers have conflicting names. Your choice is saved for those names in this workspace.',
           choices: ['Use remote', 'Use local'],
         });
         if (!answer) return null;

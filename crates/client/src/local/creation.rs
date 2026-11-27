@@ -18,15 +18,7 @@ impl LocalRuntime {
         self.recovery.ready()?;
         let source = self.current()?;
         source.bridge.check()?;
-        let project = self
-            .remote
-            .call(remote_codex_protocol::Request::ProjectConfig {
-                path: self.recipe.cwd.clone(),
-            })
-            .await?;
-        if project != self.recipe.project {
-            return Err(Fault::new("PROJECT_CHANGED", "project configuration changed; review it and resume this session before starting or forking a session").into());
-        }
+        self.recipe.mcp.check(&self.remote).await?;
         let busy = {
             let intent = self
                 .intent
@@ -51,12 +43,7 @@ impl LocalRuntime {
             source.native.binding(),
             source.permissions.full_access(),
         )?;
-        let mcp = self.recipe.mcp.resolve(
-            &self.recipe.home,
-            &self.binding.environment_id,
-            self.recipe.mcp_source.as_deref(),
-            &self.recipe.program.disabled_mcp,
-        )?;
+        let mcp = self.recipe.resolve_mcp(&self.binding.environment_id)?;
         let workspace_lock = crate::workspace_lock::WorkspaceLock::acquire(
             &self.store.directory,
             &self.binding.server_id,

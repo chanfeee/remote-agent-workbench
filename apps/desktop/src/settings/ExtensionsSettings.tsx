@@ -1,33 +1,53 @@
 import { useEffect, useState } from 'react';
-import { call, failure } from '../bridge/client';
-import type { ExtensionSelection, LocalExtensions } from '../bridge/commands';
+import { call, failure, operationId } from '../bridge/client';
+import type {
+  ExtensionCatalog,
+  ExtensionEntry,
+  ExtensionRouteChange,
+  ExtensionRules,
+  ExtensionScope,
+  ExtensionSelection,
+  McpRoute,
+  SkillRoute,
+} from '../bridge/types';
 import { ErrorText } from '../ui/controls';
+import { SelectField } from '../ui/SelectField';
 
-const sections = [
-  { title: 'Local MCP servers', catalog: 'mcp', setting: 'disabled_mcp' },
-  { title: 'Local Skills', catalog: 'skills', setting: 'disabled_skills' },
-] as const;
+const scopeLabels = { global: 'Global', server: 'Current Server', workspace: 'Current Workspace' };
+const sourceLabels = { local: 'Local', remote_user: 'Remote user', remote_workspace: 'Remote workspace' };
+const routeLabels = { local: 'Local', remote: 'Remote', local_sync: 'Local sync', off: 'Off' };
+const mcpOptions: McpRoute[] = ['remote', 'local', 'off'];
+const skillOptions: SkillRoute[] = ['remote', 'local_sync', 'off'];
 
 export function ExtensionsSettings({
+  server,
+  workspace,
   onDirty,
   onBusy,
 }: {
+  server: string | null;
+  workspace: string | null;
   onDirty: (value: boolean) => void;
   onBusy: (value: boolean) => void;
 }) {
-  const [catalog, setCatalog] = useState<LocalExtensions | null>(null);
-  const [draft, setDraft] = useState<ExtensionSelection | null>(null);
+  const [catalog, setCatalog] = useState<ExtensionCatalog | null>(null);
+  const [scope, setScope] = useState<ExtensionScope>(workspace ? 'workspace' : server ? 'server' : 'global');
+  const [changes, setChanges] = useState<Partial<Record<ExtensionScope, ExtensionRouteChange[]>>>({});
+  const [selection, setSelection] = useState<ExtensionSelection | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const dirty = catalog !== null && JSON.stringify(draft) !== JSON.stringify(catalog.selection);
+  const routingDirty = Object.values(changes).some((items) => items.length > 0);
+  const localDirty = selection !== null && JSON.stringify(selection) !== JSON.stringify(catalog?.local.selection);
+
   useEffect(() => {
     let mounted = true;
-    void call('local_extensions', {})
+    const id = operationId();
+    void call('extension_catalog', { operationId: id, server, workspace })
       .then((value) => {
         if (!mounted) return;
         setCatalog(value);
-        setDraft(value.selection);
+        setSelection(value.local.selection);
       })
       .catch((error) => {
         if (mounted) setError(failure(error).message);
@@ -38,19 +58,89 @@ export function ExtensionsSettings({
     return () => {
       mounted = false;
     };
-  }, []);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  }, [server, workspace]);
+  useEffect(() => onDirty(routingDirty || localDirty), [routingDirty, localDirty, onDirty]);
 
-  if (!catalog || !draft)
-    return loading ? <p className="muted">Loading local extensions…</p> : <ErrorText message={error} />;
+  if (!catalog || !selection)
+    return loading ? <p className="muted">Loading extensions…</p> : <ErrorText message={error} />;
+
+  const scopes: ExtensionScope[] = [
+    'global',
+    ...(server ? ['server' as const] : []),
+    ...(workspace ? ['workspace' as const] : []),
+  ];
+  const drafts = { ...catalog.rules };
+  for (const level of scopes) {
+    const mcp = new Map(Object.entries(catalog.rules[level].mcp));
+    const skills = new Map(Object.entries(catalog.rules[level].skills));
+    for (const change of changes[level] ?? []) {
+      if (change.kind === 'mcp') {
+        if (change.route === null) mcp.delete(change.name);
+        else mcp.set(change.name, change.route);
+      } else if (change.route === null) skills.delete(change.name);
+      else skills.set(change.name, change.route);
+    }
+    drafts[level] = { mcp: Object.fromEntries(mcp), skills: Object.fromEntries(skills) };
+  }
+
+  const inherited: ExtensionRules =
+    scope === 'workspace'
+      ? {
+          mcp: { ...drafts.global.mcp, ...drafts.server.mcp },
+          skills: { ...drafts.global.skills, ...drafts.server.skills },
+        }
+      : scope === 'server'
+        ? drafts.global
+        : { mcp: {}, skills: {} };
+
+  const edit = (change: ExtensionRouteChange) => {
+    const saved =
+      change.kind === 'mcp'
+        ? lookup(catalog.rules[scope].mcp, change.name)
+        : lookup(catalog.rules[scope].skills, change.name);
+    setChanges((previous) => {
+      const next = (previous[scope] ?? []).filter((item) => item.kind !== change.kind || item.name !== change.name);
+      if (change.route !== saved) next.push(change);
+      return { ...previous, [scope]: next };
+    });
+  };
 
   const save = async () => {
     setBusy(true);
     onBusy(true);
     setError('');
     try {
-      await call('save_local_extensions', { selection: draft });
-      setCatalog({ ...catalog, selection: draft });
+      for (const level of scopes) {
+        const pending = changes[level];
+        if (!pending?.length) continue;
+        await call('save_extension_routes', {
+          operationId: operationId(),
+          scope: level,
+          server,
+          workspace,
+          changes: pending,
+        });
+        setCatalog((current) => current && { ...current, rules: { ...current.rules, [level]: drafts[level] } });
+        setChanges((previous) => ({ ...previous, [level]: [] }));
+      }
+      if (localDirty) {
+        await call('save_local_extensions', { selection });
+        setCatalog(
+          (current) =>
+            current && {
+              ...current,
+              local: { ...current.local, selection },
+              skills: current.skills.map((skill) => {
+                if (skill.source !== 'local') return skill;
+                const native = current.local.skills.find((entry) => entry.id === skill.path);
+                return {
+                  ...skill,
+                  enabled: native?.enabled_in_codex === true && !selection.disabled_skills.includes(native.id),
+                };
+              }),
+            },
+        );
+      }
     } catch (error) {
       setError(failure(error).message);
     } finally {
@@ -61,40 +151,157 @@ export function ExtensionsSettings({
 
   return (
     <>
-      <p className="muted">Choose which local extensions this app uses. Reopen a session to apply changes.</p>
-      <fieldset className="settings-fields" disabled={busy}>
-        {sections.map(({ title, catalog: key, setting }) => (
-          <section key={key}>
-            <h3>{title}</h3>
-            {catalog[key].length === 0 && <p className="muted">None found.</p>}
-            {catalog[key].map(({ id, name, enabled_in_codex }) => (
-              <label className="check-field" key={id} title={key === 'skills' ? id : undefined}>
-                <input
-                  type="checkbox"
-                  checked={enabled_in_codex && !draft[setting].includes(id)}
-                  disabled={!enabled_in_codex}
-                  onChange={(event) => {
-                    const list = event.target.checked
-                      ? draft[setting].filter((item) => item !== id)
-                      : [...draft[setting], id].sort();
-                    setDraft({ ...draft, [setting]: list });
-                  }}
-                />
-                <span>
-                  {name}
-                  {!enabled_in_codex && <small className="muted"> · Disabled in Codex</small>}
-                </span>
-              </label>
+      <label className="field">
+        <span>Routing scope</span>
+        <SelectField
+          label="Extension routing scope"
+          value={scope}
+          options={scopes.map((value) => ({ value, label: scopeLabels[value] }))}
+          disabled={busy}
+          onValueChange={(value) => setScope(value as ExtensionScope)}
+        />
+      </label>
+      <p className="muted">Workspace rules override server and global rules. Reopen a session to apply changes.</p>
+      {catalog.warnings.length === 1 && <p className="muted">{catalog.warnings[0]}</p>}
+      {catalog.warnings.length > 1 && (
+        <details className="settings-group">
+          <summary>Discovery warnings ({catalog.warnings.length})</summary>
+          <ul>
+            {catalog.warnings.map((warning, index) => (
+              <li key={index}>{warning}</li>
             ))}
-          </section>
-        ))}
+          </ul>
+        </details>
+      )}
+      <fieldset className="settings-fields" disabled={busy}>
+        <RoutingSection
+          title="Skills"
+          entries={catalog.skills}
+          rules={drafts[scope].skills}
+          inherited={inherited.skills}
+          options={skillOptions}
+          busy={busy}
+          edit={(name, route) => edit({ kind: 'skill', name, route })}
+        />
+        <RoutingSection
+          title="MCP servers"
+          entries={catalog.mcp}
+          rules={drafts[scope].mcp}
+          inherited={inherited.mcp}
+          options={mcpOptions}
+          busy={busy}
+          edit={(name, route) => edit({ kind: 'mcp', name, route })}
+        />
+        <details className="settings-group">
+          <summary>Local Codex preferences</summary>
+          {(
+            [
+              { title: 'Local Skills', entries: catalog.local.skills, key: 'disabled_skills' },
+              { title: 'Local MCP servers', entries: catalog.local.mcp, key: 'disabled_mcp' },
+            ] as const
+          ).map(({ title, entries, key }) => (
+            <section key={key} className="settings-group">
+              <h3>{title}</h3>
+              {entries.length === 0 && <p className="muted">None found.</p>}
+              {entries.map(({ id, name, enabled_in_codex }) => (
+                <label className="check-field" key={id} title={id}>
+                  <input
+                    type="checkbox"
+                    checked={enabled_in_codex && !selection[key].includes(id)}
+                    disabled={!enabled_in_codex}
+                    onChange={(event) => {
+                      const list = event.target.checked
+                        ? selection[key].filter((item) => item !== id)
+                        : [...selection[key], id].sort();
+                      setSelection({ ...selection, [key]: list });
+                    }}
+                  />
+                  <span>
+                    {name}
+                    {!enabled_in_codex && <small className="muted"> · Disabled in Codex</small>}
+                  </span>
+                </label>
+              ))}
+            </section>
+          ))}
+        </details>
       </fieldset>
       <ErrorText message={error} />
       <div className="actions">
-        <button className="primary" disabled={busy || !dirty} onClick={() => void save()}>
-          Save selection
+        <button className="primary" disabled={busy || (!routingDirty && !localDirty)} onClick={() => void save()}>
+          {busy ? 'Saving…' : 'Save extension settings'}
         </button>
       </div>
     </>
+  );
+}
+
+function lookup<T>(rules: Record<string, T>, name: string): T | null {
+  return Object.hasOwn(rules, name) ? rules[name] : null;
+}
+
+function RoutingSection<T extends McpRoute | SkillRoute>({
+  title,
+  entries,
+  rules,
+  inherited,
+  options,
+  busy,
+  edit,
+}: {
+  title: string;
+  entries: ExtensionEntry[];
+  rules: Record<string, T>;
+  inherited: Record<string, T>;
+  options: T[];
+  busy: boolean;
+  edit: (name: string, route: T | null) => void;
+}) {
+  const grouped = new Map(Object.keys(rules).map((name) => [name, [] as ExtensionEntry[]]));
+  for (const entry of entries) {
+    const sources = grouped.get(entry.name) ?? [];
+    sources.push(entry);
+    grouped.set(entry.name, sources);
+  }
+  return (
+    <section className="settings-group">
+      <h3>{title}</h3>
+      {grouped.size === 0 && <p className="muted">None found.</p>}
+      {[...grouped]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([name, sources]) => {
+          const fallback = lookup(inherited, name);
+          return (
+            <div className="extension-route" key={name}>
+              <div className="extension-sources">
+                <strong>{name}</strong>
+                <div>
+                  {sources.map((entry) => (
+                    <span
+                      className="extension-source"
+                      key={JSON.stringify([entry.source, entry.path])}
+                      title={[entry.path, entry.description].filter(Boolean).join('\n')}
+                    >
+                      {sourceLabels[entry.source]}
+                      {!entry.enabled && ' · Disabled'}
+                    </span>
+                  ))}
+                  {sources.length === 0 && <small className="muted">Unavailable in this context</small>}
+                </div>
+              </div>
+              <SelectField
+                label={`${title} routing for ${name}`}
+                value={lookup(rules, name) ?? 'inherit'}
+                disabled={busy}
+                options={[
+                  { value: 'inherit', label: fallback ? `Inherit (${routeLabels[fallback]})` : 'Default' },
+                  ...options.map((value) => ({ value, label: routeLabels[value] })),
+                ]}
+                onValueChange={(value) => edit(name, value === 'inherit' ? null : (value as T))}
+              />
+            </div>
+          );
+        })}
+    </section>
   );
 }

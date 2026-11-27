@@ -24,6 +24,7 @@ pub(crate) enum SessionOpened {
         server: String,
         path: String,
         names: Vec<String>,
+        user_names: Vec<String>,
     },
     Open {
         session: Session,
@@ -71,6 +72,7 @@ pub(crate) async fn session_open(
                 mcp_source: input.mcp_source,
             })
             .await?;
+        prepared.save_mcp_conflict_choices().await?;
         let trust = prepared.trust();
         if trust.required {
             let id = uuid::Uuid::new_v4().to_string();
@@ -93,6 +95,7 @@ pub(crate) async fn session_open(
                 server: trust.server,
                 path: trust.path,
                 names: trust.names,
+                user_names: trust.user_names,
             });
         }
         register(

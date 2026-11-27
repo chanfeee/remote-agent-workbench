@@ -182,6 +182,7 @@ function Fixture() {
             preferences={app.preferences}
             onPreferences={app.changePreferences}
             onClose={() => setSettings(false)}
+            server={null}
             workspace={null}
             session={null}
             catalog={{

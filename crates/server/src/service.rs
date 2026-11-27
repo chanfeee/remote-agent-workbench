@@ -99,6 +99,7 @@ impl Service {
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
                     remote_codex_protocol::EXECUTION_RECOVERY_CAPABILITY.into(),
+                    remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
                 ],
                 build_id: self.build_id.clone(),
                 service_instance: self.store.instance.clone(),
@@ -120,6 +121,10 @@ impl Service {
                 Ok(json!({"revision":config.revision}))
             }
             Request::Workspace { path } => Ok(json!({"path":canonical_directory(path).await?})),
+            Request::ListRemoteSkills { workspace } => {
+                encode(crate::remote_skills::list(workspace.as_deref()).await?)
+            }
+            Request::RemoteUserConfig => encode(crate::remote_skills::user_config().await?),
             Request::ProjectConfig { path } => {
                 let workspace = canonical_directory(path).await?;
                 let config = Path::new(&workspace).join(".codex/config.toml");
@@ -195,7 +200,7 @@ impl Service {
                         "environment configuration changed before execution",
                     ));
                 }
-                if mcp.len() > 32
+                if mcp.len() > 64
                     || mcp
                         .iter()
                         .any(|cmd| cmd.argv.is_empty() || !Path::new(&cmd.cwd).is_absolute())

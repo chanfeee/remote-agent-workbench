@@ -18,6 +18,7 @@ export function SettingsDialog({
   onPreferences,
   onClose,
   catalog,
+  server,
   workspace,
   session,
   initialTab = 'General',
@@ -26,6 +27,7 @@ export function SettingsDialog({
   onPreferences: (value: Partial<Preferences>) => void;
   onClose: () => void;
   catalog: Catalog;
+  server: string | null;
   workspace: CurrentWorkspace | null;
   session: string | null;
   initialTab?: 'General' | 'Updates';
@@ -79,7 +81,15 @@ export function SettingsDialog({
             {tab === 'General' && <GeneralSettings report={(error) => setError(failure(error).message)} />}
             {tab === 'Updates' && <UpdatesSettings ask={dialog.ask} onBusy={setBusy} />}
             {tab === 'Codex' && <CodexSettings preferences={preferences} onPreferences={onPreferences} />}
-            {tab === 'Extensions' && <ExtensionsSettings onDirty={setDirty} onBusy={setBusy} />}
+            {tab === 'Extensions' && (
+              <ExtensionsSettings
+                key={workspace?.id ?? server ?? 'global'}
+                server={server}
+                workspace={workspace?.id ?? null}
+                onDirty={setDirty}
+                onBusy={setBusy}
+              />
+            )}
             {tab === 'Sessions' && <ArchivedSessions />}
             {tab === 'MCP' && (
               <>
@@ -123,6 +133,7 @@ export function SettingsDialog({
                     workspace={bound.id}
                     session={bound.id === workspace?.id ? session : null}
                     onDirty={setDirty}
+                    onBusy={setBusy}
                   />
                 ) : (
                   <p className="muted">Choose a workspace to manage its remote MCP servers.</p>

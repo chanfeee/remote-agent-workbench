@@ -248,7 +248,7 @@ export type SessionOpened =
       models: Model[];
       snapshot: SessionSnapshot;
     })
-  | { status: 'trust'; preparation: string; server: string; path: string; names: string[] };
+  | { status: 'trust'; preparation: string; server: string; path: string; names: string[]; user_names: string[] };
 export interface HistoryPage {
   session: Session;
   turns: {
@@ -273,6 +273,29 @@ export interface HistoryPage {
 export interface McpConfig {
   revision: string | null;
   servers: { name: string; definition: string }[];
+}
+export type ExtensionSelection = { disabled_mcp: string[]; disabled_skills: string[] };
+export type LocalExtension = { id: string; name: string; enabled_in_codex: boolean };
+export type LocalExtensions = { mcp: LocalExtension[]; skills: LocalExtension[]; selection: ExtensionSelection };
+export type ExtensionScope = 'global' | 'server' | 'workspace';
+export type McpRoute = 'local' | 'remote' | 'off';
+export type SkillRoute = 'remote' | 'local_sync' | 'off';
+export type ExtensionRules = { mcp: Record<string, McpRoute>; skills: Record<string, SkillRoute> };
+export type ExtensionRouteChange =
+  { kind: 'mcp'; name: string; route: McpRoute | null } | { kind: 'skill'; name: string; route: SkillRoute | null };
+export interface ExtensionEntry {
+  name: string;
+  source: 'local' | 'remote_user' | 'remote_workspace';
+  enabled: boolean;
+  path: string | null;
+  description: string | null;
+}
+export interface ExtensionCatalog {
+  local: LocalExtensions;
+  mcp: ExtensionEntry[];
+  skills: ExtensionEntry[];
+  rules: Record<ExtensionScope, ExtensionRules>;
+  warnings: string[];
 }
 export interface McpStatus {
   name: string;

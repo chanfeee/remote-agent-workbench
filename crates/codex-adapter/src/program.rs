@@ -15,6 +15,7 @@ pub struct Launch {
     pub path: PathBuf,
     pub search_path: Option<OsString>,
     pub disabled_mcp: BTreeSet<String>,
+    pub disabled_skills: BTreeSet<PathBuf>,
     pub config_overrides: Vec<String>,
 }
 

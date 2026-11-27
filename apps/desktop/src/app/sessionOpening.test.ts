@@ -11,7 +11,13 @@ vi.mock('../bridge/client', () => ({
 
 it('preserves confirmed choices when trust, MCP conflicts and takeover occur in sequence', async () => {
   vi.mocked(call)
-    .mockResolvedValueOnce({ status: 'trust', preparation: 'prepared', names: ['tools'] } as never)
+    .mockResolvedValueOnce({
+      status: 'trust',
+      preparation: 'prepared',
+      path: '/project',
+      names: ['tools'],
+      user_names: [],
+    } as never)
     .mockRejectedValueOnce({ code: 'MCP_NAME_CONFLICT', message: 'Duplicate project tools.' })
     .mockRejectedValueOnce({ code: 'SESSION_IN_USE', message: 'Already open.' })
     .mockResolvedValueOnce({

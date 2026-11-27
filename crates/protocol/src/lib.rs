@@ -3,6 +3,7 @@ pub mod codec;
 mod files;
 mod models;
 mod service;
+mod skills;
 pub mod transfer;
 pub use files::*;
 
@@ -11,6 +12,7 @@ pub use models::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use service::*;
+pub use skills::*;
 
 pub const VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
@@ -44,6 +46,10 @@ pub enum Request {
     ProjectConfig {
         path: String,
     },
+    ListRemoteSkills {
+        workspace: Option<String>,
+    },
+    RemoteUserConfig,
     PrepareSkill {
         digest: String,
         files: Vec<SkillFile>,

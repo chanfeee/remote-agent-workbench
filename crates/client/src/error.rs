@@ -7,7 +7,7 @@ pub enum ClientError {
     #[error("session is already open in another frontend; use --takeover to transfer control")]
     SessionInUse,
     #[error(
-        "local and project MCP names conflict; select --mcp-source local or --mcp-source remote"
+        "local and remote MCP names conflict; select --mcp-source local or --mcp-source remote"
     )]
     McpNameConflict,
     #[error(transparent)]
@@ -20,7 +20,7 @@ pub enum ClientError {
     Io(#[from] std::io::Error),
     #[error("invalid stored data")]
     Data(#[from] serde_json::Error),
-    #[error("unsupported database format; this release requires local schema 13")]
+    #[error("unsupported database format; this release requires local schema 14")]
     Schema,
     #[error("state directory and database must be private, regular paths")]
     PrivatePath,

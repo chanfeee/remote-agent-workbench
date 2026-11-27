@@ -299,6 +299,7 @@ function WorkspaceApp({
             initialTab={settings}
             preferences={prefs}
             catalog={app.catalog}
+            server={nav.workspace?.server ?? nav.target?.server ?? nav.serverHome?.name ?? null}
             workspace={nav.workspace}
             session={nav.selected}
             onPreferences={app.changePreferences}

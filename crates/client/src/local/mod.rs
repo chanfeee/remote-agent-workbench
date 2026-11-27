@@ -65,10 +65,12 @@ pub(crate) struct LocalRuntime {
 pub(crate) struct OpenOptions<'a> {
     pub(crate) directory: &'a Path,
     pub(crate) program: &'a remote_codex_adapter::program::Launch,
-    pub(crate) path: &'a str,
+    pub(crate) home: PathBuf,
     pub(crate) existing: Option<SessionBinding>,
     pub(crate) takeover: bool,
-    pub(crate) mcp: crate::extensions::mcp::ProjectMcp,
+    pub(crate) mcp: crate::extensions::mcp::RemoteMcp,
+    pub(crate) mcp_plan: crate::extensions::mcp::McpPlan,
+    pub(crate) extension_rules: crate::extensions::routing::ExtensionRules,
     pub(crate) mcp_source: Option<String>,
     pub(crate) progress: Option<Arc<dyn Fn(crate::progress::PrepareEvent) + Send + Sync>>,
 }
@@ -79,19 +81,12 @@ impl LocalRuntime {
         remote: Arc<Remote>,
         options: OpenOptions<'_>,
     ) -> Result<Arc<Self>> {
-        let home = codex_home()?;
+        let home = options.home;
         let snapshot = store.config_snapshot(&remote.server.id).await?;
         let mode = execution_mode(&snapshot.effective)?.to_owned();
         if let Some(binding) = &options.existing {
             binding::validate(binding, &remote, &home, &mode)?;
         }
-        // Reject invalid configuration before takeover can revoke another frontend.
-        let mcp = options.mcp.resolve(
-            &home,
-            &format!("rc_{}", remote.server.id.replace('-', "")),
-            options.mcp_source.as_deref(),
-            &options.program.disabled_mcp,
-        )?;
         let lease = match &options.existing {
             Some(binding) => Some(
                 lease::Lease::acquire(options.directory, &binding.session.id, options.takeover)
@@ -99,18 +94,7 @@ impl LocalRuntime {
             ),
             None => None,
         };
-        let workspace = remote
-            .call(remote_codex_protocol::Request::Workspace {
-                path: options.path.into(),
-            })
-            .await?;
-        let cwd = workspace["path"]
-            .as_str()
-            .ok_or(ClientError::RemoteResponse)?
-            .to_owned();
-        let project = remote
-            .call(remote_codex_protocol::Request::ProjectConfig { path: cwd.clone() })
-            .await?;
+        let cwd = options.mcp.project.path.clone();
         let workspace_lock = crate::workspace_lock::WorkspaceLock::acquire(
             options.directory,
             &remote.server.id,
@@ -125,9 +109,9 @@ impl LocalRuntime {
             mode,
             revision: snapshot.revision.saved,
             mcp: options.mcp,
+            extension_rules: options.extension_rules,
             mcp_source: options.mcp_source,
             config: snapshot.effective,
-            project,
         };
         let recovery = Arc::new(Recovery::new(store.clone(), remote.server.id.clone()));
         let progress = options.progress.unwrap_or_else(|| Arc::new(|_| {}));
@@ -140,7 +124,7 @@ impl LocalRuntime {
                     .map_or(remote_codex_adapter::thread::OpenSource::New, |b| {
                         remote_codex_adapter::thread::OpenSource::Resume(&b.session.id)
                     }),
-                mcp,
+                options.mcp_plan,
                 recovery.clone(),
                 &*progress,
                 None,

@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     extensions::{
-        mcp::{McpPlan, ProjectMcp},
-        skills::SkillMap,
+        mcp::{McpPlan, RemoteMcp},
+        routing::ExtensionRules,
+        skills::{SkillMap, SkillSelection},
     },
     progress::{PrepareEvent, PrepareStage},
     remote::bridge::Bridge,
@@ -19,9 +20,9 @@ pub(super) struct Recipe {
     pub cwd: String,
     pub mode: String,
     pub revision: i64,
-    pub mcp: ProjectMcp,
+    pub mcp: RemoteMcp,
+    pub extension_rules: ExtensionRules,
     pub mcp_source: Option<String>,
-    pub project: Value,
     pub config: crate::config::EffectiveConfig,
 }
 
@@ -38,6 +39,18 @@ pub(super) struct Generation {
 }
 
 impl Recipe {
+    pub(super) fn resolve_mcp(&self, environment: &str) -> Result<McpPlan> {
+        let plan = self.mcp.resolve(
+            &self.home,
+            environment,
+            self.mcp_source.as_deref(),
+            &self.program.disabled_mcp,
+            &self.extension_rules,
+        )?;
+        plan.trust.require_approval()?;
+        Ok(plan)
+    }
+
     pub(super) async fn open(
         &self,
         remote: Arc<Remote>,
@@ -104,14 +117,21 @@ impl Recipe {
             codex
                 .register_environment(&environment, &bridge.url)
                 .await?;
-            let skills = if matches!(
-                self.config.get(&crate::config::ConfigKey::SyncSkills),
-                Some(crate::config::ConfigValue::Boolean(true))
-            ) {
-                SkillMap::prepare(&codex, &remote, &self.home, progress, expected_skills).await?
-            } else {
-                SkillMap::default()
-            };
+            let skills = SkillMap::prepare(
+                &codex, &remote, &self.home, progress, expected_skills,
+                SkillSelection {
+                    workspace: &self.cwd,
+                    rules: &self.extension_rules,
+                    sync_by_default: matches!(
+                        self.config.get(&crate::config::ConfigKey::SyncSkills),
+                        Some(crate::config::ConfigValue::Boolean(true))
+                    ),
+                },
+            ).await?;
+            let mut overrides = mcp.config;
+            if let Some(settings) = skills.local_override(&self.home, &self.program.disabled_skills)? {
+                overrides.insert("skills.config".into(), settings);
+            }
             progress(PrepareEvent::Stage(PrepareStage::OpenLocalSession));
             let opened = codex
                 .open(OpenThread {
@@ -119,7 +139,7 @@ impl Recipe {
                     directory: &self.cwd,
                     execution_mode: &self.mode,
                     source,
-                    mcp: mcp.config,
+                    mcp: overrides,
                     instructions: skills.instructions(),
                 })
                 .await?;

@@ -3,7 +3,8 @@ use sqlx::{Connection, SqliteConnection, SqlitePool, sqlite::SqliteConnectOption
 use crate::{ClientError, Result};
 
 const APPLICATION_ID: i64 = 0x52434458;
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
+const PREVIOUS_VERSION: i64 = 13;
 
 pub(super) async fn preflight(path: &std::path::Path) -> Result<()> {
     let mut connection =
@@ -16,7 +17,7 @@ pub(super) async fn preflight(path: &std::path::Path) -> Result<()> {
         let version: i64 = sqlx::query_scalar("PRAGMA user_version")
             .fetch_one(&mut connection)
             .await?;
-        if app == APPLICATION_ID && version == SCHEMA_VERSION {
+        if app == APPLICATION_ID && matches!(version, PREVIOUS_VERSION | SCHEMA_VERSION) {
             return Ok(());
         }
         let count: i64 = sqlx::query_scalar(
@@ -61,24 +62,27 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
         tx.commit().await?;
         return Ok(());
     }
-    let tables: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-    )
-    .fetch_one(&mut *tx)
-    .await?;
-    if version != 0 || app != 0 || tables != 0 {
-        return Err(ClientError::Schema);
+    if app != APPLICATION_ID || version != PREVIOUS_VERSION {
+        let tables: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if version != 0 || app != 0 || tables != 0 {
+            return Err(ClientError::Schema);
+        }
+        sqlx::Executor::execute(&mut *tx, include_str!("schema.sql")).await?;
+        sqlx::query("INSERT INTO installation(id) VALUES (?)")
+            .bind(uuid::Uuid::new_v4().to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::QueryBuilder::<sqlx::Sqlite>::new("PRAGMA application_id = ")
+            .push(APPLICATION_ID)
+            .build()
+            .execute(&mut *tx)
+            .await?;
     }
-    sqlx::Executor::execute(&mut *tx, include_str!("schema.sql")).await?;
-    sqlx::query("INSERT INTO installation(id) VALUES (?)")
-        .bind(uuid::Uuid::new_v4().to_string())
-        .execute(&mut *tx)
-        .await?;
-    sqlx::QueryBuilder::<sqlx::Sqlite>::new("PRAGMA application_id = ")
-        .push(APPLICATION_ID)
-        .build()
-        .execute(&mut *tx)
-        .await?;
+    sqlx::Executor::execute(&mut *tx, include_str!("schema_extensions.sql")).await?;
     sqlx::QueryBuilder::<sqlx::Sqlite>::new("PRAGMA user_version = ")
         .push(SCHEMA_VERSION)
         .build()

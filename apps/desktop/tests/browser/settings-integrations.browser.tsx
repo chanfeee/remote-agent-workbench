@@ -2,8 +2,7 @@ import { Tooltip } from 'radix-ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { openLink } from '../../src/bridge/client';
-import type { LocalExtensions } from '../../src/bridge/commands';
-import type { McpConfig, NativeStatus, Preferences } from '../../src/bridge/types';
+import type { ExtensionCatalog, McpConfig, NativeStatus, Preferences } from '../../src/bridge/types';
 import { CodexSettings } from '../../src/settings/CodexSettings';
 import { ExtensionsSettings } from '../../src/settings/ExtensionsSettings';
 import { ServerAuthentication } from '../../src/settings/ServerAuthentication';
@@ -34,10 +33,20 @@ const preferences: Preferences = {
   files_collapsed: false,
   collapsed_nodes: [],
 };
-const extensions: LocalExtensions = {
-  mcp: [{ id: 'mcp-one', name: 'Fixture MCP', enabled_in_codex: true }],
-  skills: [{ id: 'disabled', name: 'Unavailable skill', enabled_in_codex: false }],
-  selection: { disabled_mcp: [], disabled_skills: [] },
+const extensions: ExtensionCatalog = {
+  local: {
+    mcp: [{ id: 'mcp-one', name: 'Fixture MCP', enabled_in_codex: true }],
+    skills: [{ id: 'disabled', name: 'Unavailable skill', enabled_in_codex: false }],
+    selection: { disabled_mcp: [], disabled_skills: [] },
+  },
+  mcp: [{ name: 'Fixture MCP', source: 'local', enabled: true, path: null, description: null }],
+  skills: [{ name: 'Unavailable skill', source: 'local', enabled: false, path: 'disabled', description: null }],
+  rules: {
+    global: { mcp: {}, skills: {} },
+    server: { mcp: {}, skills: {} },
+    workspace: { mcp: {}, skills: {} },
+  },
+  warnings: [],
 };
 beforeEach(() => {
   invoke.mockReset();
@@ -57,6 +66,7 @@ function mountSettings(onClose = vi.fn()) {
           servers: [server],
           workspaces: [{ server: server.name, server_id: server.id, path: '/project', used_at: 1 }],
         }}
+        server={null}
         workspace={null}
         session={null}
       />
@@ -65,20 +75,21 @@ function mountSettings(onClose = vi.fn()) {
   return page.getByRole('dialog', { name: 'Settings', exact: true });
 }
 
-it('guards section changes when extension selections are unsaved', async () => {
+it('guards section changes when extension routing is unsaved', async () => {
   invoke.mockResolvedValueOnce(extensions);
   const settings = mountSettings();
   await settings.getByRole('button', { name: 'Extensions' }).click();
-  await expect.element(settings.getByRole('checkbox', { name: /^Unavailable skill/ })).toBeDisabled();
-  await settings.getByRole('checkbox', { name: 'Fixture MCP' }).click();
+  const route = settings.getByRole('combobox', { name: 'MCP servers routing for Fixture MCP' });
+  await route.click();
+  await page.getByRole('option', { name: 'Off' }).click();
   await settings.getByRole('button', { name: 'General' }).click();
   const discard = page.getByRole('dialog', { name: 'Discard extension changes?' });
   await discard.getByRole('button', { name: 'Cancel' }).click();
-  await expect.element(settings.getByRole('checkbox', { name: 'Fixture MCP' })).not.toBeChecked();
+  await expect.element(route).toHaveTextContent('Off');
   await settings.getByRole('button', { name: 'General' }).click();
   await discard.getByRole('button', { name: 'Discard changes' }).click();
   await expect.element(settings.getByRole('button', { name: 'General' })).toHaveAttribute('aria-current', 'page');
-  expect(invoke.mock.calls.some(([name]) => name === 'save_local_extensions')).toBe(false);
+  expect(invoke.mock.calls.some(([name]) => name === 'save_extension_routes')).toBe(false);
 });
 
 it('keeps failed extension selections editable and marks a successful retry as saved', async () => {
@@ -86,9 +97,11 @@ it('keeps failed extension selections editable and marks a successful retry as s
     .mockResolvedValueOnce(extensions)
     .mockRejectedValueOnce(new Error('Fixture write rejected'))
     .mockResolvedValueOnce(undefined);
-  render(<ExtensionsSettings onDirty={vi.fn()} onBusy={vi.fn()} />);
-  const save = page.getByRole('button', { name: 'Save selection' });
+  render(<ExtensionsSettings server={null} workspace={null} onDirty={vi.fn()} onBusy={vi.fn()} />);
+  const save = page.getByRole('button', { name: 'Save extension settings' });
   await expect.element(save).toBeDisabled();
+  await page.getByText('Local Codex preferences', { exact: true }).click();
+  await expect.element(page.getByRole('checkbox', { name: /^Unavailable skill/ })).toBeDisabled();
   const mcp = page.getByRole('checkbox', { name: 'Fixture MCP' });
   await mcp.click();
   await save.click();
@@ -102,9 +115,9 @@ it('keeps failed extension selections editable and marks a successful retry as s
   ]);
 });
 
-it('opens a selected MCP workspace and saves its edited definition with the loaded revision', async () => {
+it('opens a selected MCP workspace and saves its edited HTTP definition with the loaded revision', async () => {
   const config: McpConfig = { servers: [], revision: 'fixture-rev' };
-  const definition = 'command = "fixture-tool"\nargs = []\n';
+  const definition = 'url = "https://example.invalid/sse"\nrequired = false\n';
   invoke
     .mockResolvedValueOnce({ id: 'workspace-fixture', server: server.name, path: '/project' })
     .mockResolvedValueOnce(config)
@@ -113,9 +126,9 @@ it('opens a selected MCP workspace and saves its edited definition with the load
   await settings.getByRole('button', { name: 'MCP', exact: true }).click();
   await settings.getByRole('combobox', { name: 'MCP workspace' }).click();
   await page.getByRole('option', { name: 'fixture · /project' }).click();
-  await settings.getByRole('button', { name: 'Add server', exact: true }).click();
+  await settings.getByRole('button', { name: 'Add HTTP/SSE', exact: true }).click();
   await settings.getByRole('textbox', { name: 'Name', exact: true }).fill('test');
-  await settings.getByRole('textbox', { name: 'Stdio configuration · TOML' }).fill(definition);
+  await settings.getByRole('textbox', { name: 'Stdio or HTTP/SSE configuration · TOML' }).fill(definition);
   const save = settings.getByRole('button', { name: 'Save configuration' });
   await save.click();
   await expect.element(save).toBeDisabled();

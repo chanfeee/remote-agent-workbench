@@ -1,4 +1,5 @@
 use super::WorkspaceHandle;
+use crate::extensions::routing::valid_mcp_name;
 use crate::{ClientError, Result};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Table};
@@ -51,14 +52,7 @@ impl WorkspaceHandle {
         }
         let mut updated = Table::new();
         for server in servers {
-            if server.name.is_empty()
-                || server.name.len() > 64
-                || !server
-                    .name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-                || updated.contains_key(&server.name)
-            {
+            if !valid_mcp_name(&server.name) || updated.contains_key(&server.name) {
                 return Err(ClientError::Argument(
                     "MCP names must be unique and contain letters, numbers, underscores or hyphens.",
                 ));

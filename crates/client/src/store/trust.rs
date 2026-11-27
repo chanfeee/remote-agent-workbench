@@ -2,6 +2,16 @@ use super::LocalStore;
 use crate::Result;
 
 impl LocalStore {
+    // An empty path is reserved for the server user's configuration.
+    // Workspace trust always uses a canonical absolute path.
+    pub(crate) async fn remote_user_mcp_trust(&self, server: &str) -> Result<Option<String>> {
+        self.project_trust(server, "").await
+    }
+
+    pub(crate) async fn trust_remote_user_mcp(&self, server: &str, digest: &str) -> Result<()> {
+        self.trust_project(server, "", digest).await
+    }
+
     pub(crate) async fn project_trust(&self, server: &str, path: &str) -> Result<Option<String>> {
         Ok(
             sqlx::query_scalar("SELECT digest FROM project_trust WHERE server=? AND path=?")

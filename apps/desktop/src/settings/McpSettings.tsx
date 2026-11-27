@@ -7,10 +7,12 @@ export function McpSettings({
   workspace,
   session,
   onDirty,
+  onBusy,
 }: {
   workspace: string;
   session: string | null;
   onDirty: (dirty: boolean) => void;
+  onBusy: (busy: boolean) => void;
 }) {
   const [config, setConfig] = useState<McpConfig>({ servers: [], revision: null });
   const [saved, setSaved] = useState('[]');
@@ -38,11 +40,13 @@ export function McpSettings({
       ...previous,
       servers: previous.servers.map((s, index) => (index === selected ? { ...s, [key]: value } : s)),
     }));
+  const add = (definition: string) => {
+    setSelected(config.servers.length);
+    setConfig({ ...config, servers: [...config.servers, { name: '', definition }] });
+  };
   return (
     <>
-      <p className="muted">
-        Remote project stdio servers. Changes apply when reopening a session and reviewing its trust request.
-      </p>
+      <p className="muted">Remote workspace MCP servers. Reopen the session to review trust and apply changes.</p>
       <fieldset disabled={busy} className="settings-fields">
         <div className="mcp-manager">
           <div className="mcp-list">
@@ -51,16 +55,11 @@ export function McpSettings({
                 {server.name || 'Unnamed server'}
               </button>
             ))}
-            <button
-              onClick={() => {
-                setSelected(config.servers.length);
-                setConfig({
-                  ...config,
-                  servers: [...config.servers, { name: '', definition: 'command = ""\nargs = []\nenabled = true\n' }],
-                });
-              }}
-            >
-              <Plus size={14} /> Add server
+            <button onClick={() => add('command = ""\nargs = []\n')}>
+              <Plus size={14} /> Add stdio
+            </button>
+            <button onClick={() => add('url = ""\n')}>
+              <Plus size={14} /> Add HTTP/SSE
             </button>
           </div>
           <div className="mcp-definition">
@@ -82,7 +81,7 @@ export function McpSettings({
                   </IconButton>
                 </div>
                 <label className="field">
-                  <span>Stdio configuration · TOML</span>
+                  <span>Stdio or HTTP/SSE configuration · TOML</span>
                   <textarea
                     className="code-input"
                     rows={12}
@@ -108,6 +107,7 @@ export function McpSettings({
           disabled={busy || JSON.stringify(config.servers) === saved}
           onClick={() => {
             setBusy(true);
+            onBusy(true);
             setError('');
             void call('project_mcp', { workspace, servers: config.servers, revision: config.revision })
               .then((value) => {
@@ -115,7 +115,10 @@ export function McpSettings({
                 setSaved(JSON.stringify(value.servers));
               })
               .catch((error) => setError(failure(error).message))
-              .finally(() => setBusy(false));
+              .finally(() => {
+                setBusy(false);
+                onBusy(false);
+              });
           }}
         >
           {busy ? 'Working…' : 'Save configuration'}

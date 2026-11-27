@@ -1,11 +1,15 @@
 use super::{CachedSession, Client, HistoryPage, SessionHandle};
 use crate::{
     ClientError, Result,
-    extensions::mcp::ProjectMcp,
-    local::{LocalRuntime, OpenOptions},
+    extensions::{
+        mcp::{self, McpPlan, RemoteMcp},
+        routing::{ExtensionRouteChange, ExtensionRules},
+    },
+    local::{LocalRuntime, OpenOptions, codex_home},
     remote::Remote,
 };
 use remote_codex_core::session::SessionBinding;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct SessionService {
@@ -26,6 +30,7 @@ pub struct ProjectTrust {
     pub server: String,
     pub path: String,
     pub names: Vec<String>,
+    pub user_names: Vec<String>,
     pub required: bool,
 }
 
@@ -35,7 +40,10 @@ pub struct PreparedSession {
     client: Client,
     options: OpenSession,
     remote: Arc<Remote>,
-    project: ProjectMcp,
+    mcp: RemoteMcp,
+    plan: McpPlan,
+    rules: ExtensionRules,
+    home: PathBuf,
     program: remote_codex_adapter::program::Launch,
     existing: Option<SessionBinding>,
 }
@@ -85,18 +93,28 @@ impl SessionService {
             ));
         }
         let remote = state.connect(record).await?;
-        let project = crate::extensions::mcp::inspect(
-            &state.store,
-            &remote,
-            &options.path,
+        let mcp = mcp::inspect(&state.store, &remote, &options.path).await?;
+        let rules = state
+            .store
+            .extension_rules(Some(&remote.server.id), Some(&mcp.project.path))
+            .await?
+            .effective();
+        let home = codex_home()?;
+        let plan = mcp.resolve(
+            &home,
+            &format!("rc_{}", remote.server.id.replace('-', "")),
+            options.mcp_source.as_deref(),
             &program.disabled_mcp,
-        )
-        .await?;
+            &rules,
+        )?;
         Ok(PreparedSession {
             client: self.client.clone(),
             options,
             remote,
-            project,
+            mcp,
+            plan,
+            rules,
+            home,
             program,
             existing,
         })
@@ -107,19 +125,46 @@ impl PreparedSession {
     pub fn trust(&self) -> ProjectTrust {
         ProjectTrust {
             server: self.options.server.clone(),
-            path: self.project.path.clone(),
-            names: self.project.names.clone(),
-            required: !self.project.names.is_empty() && !self.project.trusted,
+            path: self.mcp.project.path.clone(),
+            names: self.plan.trust.project.clone(),
+            user_names: self.plan.trust.user.clone(),
+            required: self.plan.trust.required(),
         }
+    }
+
+    pub async fn save_mcp_conflict_choices(&self) -> Result<()> {
+        if self.plan.conflicts.is_empty() {
+            return Ok(());
+        }
+        let changes: Vec<_> = self
+            .plan
+            .conflicts
+            .iter()
+            .map(|(name, route)| ExtensionRouteChange::Mcp {
+                name: name.clone(),
+                route: Some(*route),
+            })
+            .collect();
+        self.client
+            .0
+            .store
+            .save_extension_rules(
+                Some(&self.remote.server.id),
+                Some(&self.mcp.project.path),
+                &changes,
+            )
+            .await
     }
 
     pub async fn open(mut self, trust_project: bool) -> Result<SessionHandle> {
         let state = &self.client.0;
         state.ensure_open()?;
-        if trust_project && !self.project.trusted {
-            self.project
-                .trust(&state.store, &self.remote.server.id)
+        if trust_project {
+            self.mcp
+                .trust(&state.store, &self.remote.server.id, &self.plan.trust)
                 .await?;
+        } else {
+            self.plan.trust.require_approval()?;
         }
         let runtime = LocalRuntime::open(
             &state.store,
@@ -127,10 +172,12 @@ impl PreparedSession {
             OpenOptions {
                 directory: &state.directory,
                 program: &self.program,
-                path: &self.options.path,
+                home: self.home,
                 existing: self.existing,
                 takeover: self.options.takeover,
-                mcp: self.project,
+                mcp: self.mcp,
+                mcp_plan: self.plan,
+                extension_rules: self.rules,
                 mcp_source: self.options.mcp_source,
                 progress: crate::progress::current().or_else(|| state.options.progress.clone()),
             },

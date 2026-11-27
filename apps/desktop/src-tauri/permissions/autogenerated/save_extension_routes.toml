@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-extension-routes"
+description = "Enables the save_extension_routes command without any pre-configured scope."
+commands.allow = ["save_extension_routes"]
+
+[[permission]]
+identifier = "deny-save-extension-routes"
+description = "Denies the save_extension_routes command without any pre-configured scope."
+commands.deny = ["save_extension_routes"]

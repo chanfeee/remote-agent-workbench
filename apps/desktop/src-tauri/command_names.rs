@@ -47,6 +47,8 @@ pub(crate) const COMMANDS: &[&str] = &[
     "native_status",
     "local_extensions",
     "save_local_extensions",
+    "extension_catalog",
+    "save_extension_routes",
     "native_usage",
     "session_defaults",
     "app_preferences",

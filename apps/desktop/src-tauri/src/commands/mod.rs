@@ -2,6 +2,7 @@ pub(crate) mod app_preferences;
 pub(crate) mod authentication;
 pub(crate) mod catalog;
 pub(crate) mod directories;
+pub(crate) mod extensions;
 pub(crate) mod file_contexts;
 pub(crate) mod files;
 pub(crate) mod native;

@@ -98,3 +98,5 @@ CREATE TABLE ssh_credentials (
 );
 
 CREATE UNIQUE INDEX ssh_credentials_active ON ssh_credentials(server) WHERE state='active';
+
+-- Extension routing tables are loaded from schema_extensions.sql for new and version 13 databases.

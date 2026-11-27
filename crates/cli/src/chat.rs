@@ -79,17 +79,34 @@ async fn open(cli: &Cli, context: &Context, options: OpenSession) -> Result<()> 
         .prepare(context.client.sessions().prepare(options))
         .await?;
     let trust = prepared.trust();
-    let approved = cli.trust_project_mcp
-        || (trust.required
-            && ui::confirm(
-                &format!(
-                    "Allow project MCP servers {} to run on {}? Review {}/.codex/config.toml before trusting.",
-                    ui::text(&trust.names.join(", ")),
-                    ui::text(&trust.server),
-                    ui::text(&trust.path)
-                ),
-                false,
-            )?);
+    let mut sources = Vec::new();
+    if !trust.names.is_empty() {
+        sources.push(format!(
+            "{}/.codex/config.toml ({})",
+            trust.path,
+            trust.names.join(", ")
+        ));
+    }
+    if !trust.user_names.is_empty() {
+        sources.push(format!(
+            "~/.codex/config.toml ({})",
+            trust.user_names.join(", ")
+        ));
+    }
+    let approved = if trust.user_names.is_empty() && cli.trust_project_mcp {
+        true
+    } else if trust.required {
+        ui::confirm(
+            &format!(
+                "Allow remote MCP servers on {}? Review {} before trusting.",
+                ui::text(&trust.server),
+                ui::text(&sources.join(" and ")),
+            ),
+            false,
+        )?
+    } else {
+        false
+    };
     let handle = context.prepare(prepared.open(approved)).await?;
     crate::frontend::run(cli, handle, &cli.native_arguments).await
 }

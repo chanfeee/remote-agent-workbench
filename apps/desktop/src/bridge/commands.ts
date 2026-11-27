@@ -17,7 +17,12 @@ import type {
   Catalog,
   ConfigReport,
   DirectoryPage,
+  ExtensionCatalog,
+  ExtensionRouteChange,
+  ExtensionScope,
+  ExtensionSelection,
   HistoryPage,
+  LocalExtensions,
   McpConfig,
   McpStatus,
   NativeStatus,
@@ -36,9 +41,6 @@ import type { AccountUsage, SessionAction, Submission } from './session';
 import type { RestartResult, UpdateMode, UpdateProgress, UpdateSnapshot } from './updates';
 
 type Command<Args, Result = void> = { args: Args; result: Result };
-export type ExtensionSelection = { disabled_mcp: string[]; disabled_skills: string[] };
-export type LocalExtension = { id: string; name: string; enabled_in_codex: boolean };
-export type LocalExtensions = { mcp: LocalExtension[]; skills: LocalExtension[]; selection: ExtensionSelection };
 type Operation = { operationId: string };
 type Id = { id: string };
 type FilePath = { context: string; path: string };
@@ -116,6 +118,15 @@ export interface Commands {
   project_mcp: Command<{ workspace: string; servers: McpConfig['servers'] | null; revision: string | null }, McpConfig>;
   local_extensions: Command<Record<string, never>, LocalExtensions>;
   save_local_extensions: Command<{ selection: ExtensionSelection }>;
+  extension_catalog: Command<Operation & { server: string | null; workspace: string | null }, ExtensionCatalog>;
+  save_extension_routes: Command<
+    Operation & {
+      scope: ExtensionScope;
+      server: string | null;
+      workspace: string | null;
+      changes: ExtensionRouteChange[];
+    }
+  >;
   terminal_open: Command<
     Operation & {
       target: { kind: 'server'; server: string } | { kind: 'files'; context: string };

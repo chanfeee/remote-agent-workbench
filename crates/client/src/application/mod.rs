@@ -5,6 +5,7 @@ pub(crate) mod connections;
 mod directory;
 #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
 mod e2e;
+mod extensions;
 mod files;
 mod handle;
 mod local_extensions;
@@ -19,6 +20,10 @@ mod terminal;
 mod transfer_creation;
 mod transfers;
 mod workspace;
+pub use crate::extensions::routing::{
+    ExtensionRouteChange, ExtensionRules, ExtensionScope, McpRoute, ScopedExtensionRules,
+    SkillRoute,
+};
 pub use crate::ssh::interaction::{
     AuthenticationHandler, AuthenticationKind, AuthenticationPrompt,
 };
@@ -28,6 +33,7 @@ pub use crate::updates::{
 };
 pub use authentication::ServerAuthentication;
 pub use directory::DirectoryBrowser;
+pub use extensions::{ExtensionCatalog, ExtensionEntry, ExtensionSource};
 pub use files::{
     FileHandle, FileSearchPage, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
 };

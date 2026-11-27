@@ -1,6 +1,6 @@
 use super::*;
 use remote_codex_core::goals::Goal;
-use remote_codex_protocol::{Fault, Request};
+use remote_codex_protocol::Fault;
 
 impl LocalRuntime {
     pub(super) fn cancel_continuation(&self, turn: &str) -> Result<()> {
@@ -138,15 +138,7 @@ impl LocalRuntime {
         full_access: bool,
     ) -> Result<(Generation, Option<Goal>)> {
         self.remote.recover(false).await?;
-        let project = self
-            .remote
-            .call(Request::ProjectConfig {
-                path: self.recipe.cwd.clone(),
-            })
-            .await?;
-        if project != self.recipe.project {
-            return Err(Fault::new("PROJECT_CHANGED", "project configuration changed; review it and resume this session before continuing").into());
-        }
+        self.recipe.mcp.check(&self.remote).await?;
         let snapshot = self.store.config_snapshot(&self.remote.server.id).await?;
         for (key, _) in snapshot
             .effective
@@ -169,12 +161,7 @@ impl LocalRuntime {
                 .into());
             }
         }
-        let mcp = self.recipe.mcp.resolve(
-            &self.recipe.home,
-            &self.binding.environment_id,
-            self.recipe.mcp_source.as_deref(),
-            &self.recipe.program.disabled_mcp,
-        )?;
+        let mcp = self.recipe.resolve_mcp(&self.binding.environment_id)?;
         self.remote.synchronize(&self.store).await?;
         let mut recipe = self.recipe.clone();
         recipe.revision = snapshot.revision.saved;

@@ -357,6 +357,7 @@ it('chooses the local MCP source and then explicitly approves a mocked project t
       status: 'trust',
       preparation: 'fixture-preparation',
       names: ['fixture-mcp'],
+      user_names: [],
       server: server.name,
       path: workspace.path,
     });
@@ -470,6 +471,7 @@ it('can decline project MCP trust after choosing the remote configuration', asyn
       status: 'trust',
       preparation: 'untrusted-fixture',
       names: ['fixture-mcp'],
+      user_names: [],
       server: server.name,
       path: workspace.path,
     });

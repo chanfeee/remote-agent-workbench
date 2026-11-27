@@ -192,3 +192,31 @@ button.setting-switch[data-state='checked']:hover:not(:disabled) {
   padding-top: 0;
   border-top: none;
 }
+
+.extension-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 38%);
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+}
+
+.extension-sources {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.extension-sources > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.extension-source {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 1px 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
