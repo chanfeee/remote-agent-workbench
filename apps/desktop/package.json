@@ -8,11 +8,12 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "dev:app": "node scripts/tauri.mjs dev",
     "build": "tsc -p tsconfig.json && vite build",
     "build:e2e": "tsc -p tsconfig.e2e.json && vite build --mode e2e && node tests/build-e2e.mjs",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.browser.json && tsc -p tsconfig.e2e.json",
     "check:frontend": "npm run format:check && npm run check && npm test && npm run build",
-    "tauri": "tauri",
+    "tauri": "node scripts/tauri.mjs",
     "test": "vitest run",
     "test:browser": "node scripts/browser-tests.mjs run",
     "test:browser:install": "node scripts/browser-tests.mjs install",

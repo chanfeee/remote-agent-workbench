@@ -125,7 +125,7 @@ function WorkspaceApp({
             <PanelLeft size={17} />
           </IconButton>
           <span className={styles.product} data-tauri-drag-region>
-            RAW
+            {import.meta.env.DEV && import.meta.env.VITE_REMOTE_CODEX_DEV === '1' ? 'RAW Dev' : 'RAW'}
           </span>
           <div className={styles.dragSpace} data-tauri-drag-region />
           <IconButton

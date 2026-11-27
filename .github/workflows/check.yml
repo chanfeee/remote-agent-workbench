@@ -62,9 +62,9 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --workspace --exclude remote-codex-desktop --all-targets --locked --offline -- -D warnings
+        run: cargo clippy-isolated --workspace --exclude remote-codex-desktop --all-targets --locked --offline -- -D warnings
       - name: Tests without model credentials
-        run: cargo test --workspace --exclude remote-codex-desktop --all-targets --locked --offline
+        run: cargo test-isolated --workspace --exclude remote-codex-desktop --all-targets --locked --offline
 
       - name: Build Linux execution service
         run: |
@@ -146,9 +146,9 @@ jobs:
         with:
           name: execution-service
           path: target/execution-service
-      - run: cargo clippy -p remote-codex-desktop --all-targets --locked --offline -- -D warnings
+      - run: cargo clippy-isolated -p remote-codex-desktop --all-targets --locked --offline -- -D warnings
       - name: Verify macOS update replacement
-        run: cargo test -p remote-codex-client updates::tests::atomic_replacement --locked --offline
+        run: cargo test-isolated -p remote-codex-client updates::tests::atomic_replacement --locked --offline
       - name: Build isolated desktop E2E application
         env:
           CARGO_NET_OFFLINE: 'true'
@@ -181,10 +181,10 @@ jobs:
           path: target/execution-service
       - run: cargo fetch --locked
       - run: npm ci --prefix apps/desktop
-      - run: cargo clippy -p remote-codex -p remote-codex-desktop --lib --bins --locked --offline -- -D warnings
-      - run: cargo test -p remote-codex-core -p remote-codex-platform --lib --locked --offline
-      - run: cargo test -p remote-codex-transfer --test windows --locked --offline
-      - run: cargo test -p remote-codex-adapter --test gateway --locked --offline
+      - run: cargo clippy-isolated -p remote-codex -p remote-codex-desktop --lib --bins --locked --offline -- -D warnings
+      - run: cargo test-isolated -p remote-codex-core -p remote-codex-platform --lib --locked --offline
+      - run: cargo test-isolated -p remote-codex-transfer --test windows --locked --offline
+      - run: cargo test-isolated -p remote-codex-adapter --test gateway --locked --offline
       - run: cargo build -p remote-codex --locked --offline
       - run: ./target/debug/remote-codex.exe --help
       - name: Build isolated desktop E2E application

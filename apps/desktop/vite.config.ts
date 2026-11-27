@@ -42,10 +42,12 @@ export default defineConfig(({ mode }) => ({
   ],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  ...(mode === 'development' && { envDir: process.env.REMOTE_CODEX_DEV_ENV_DIR }),
   ...(mode === 'test' && { cacheDir: '../../.artifacts/test/desktop-unit/vite' }),
   build: {
     target: 'safari15',
     chunkSizeWarningLimit: 2000,
-    ...(mode === 'e2e' && { outDir: '../../.artifacts/test/desktop-e2e/frontend', emptyOutDir: true }),
+    outDir: mode === 'e2e' ? '../../.artifacts/test/desktop-e2e/frontend' : '../../target/desktop-frontend',
+    emptyOutDir: true,
   },
 }));
