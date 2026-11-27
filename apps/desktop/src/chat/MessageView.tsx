@@ -42,7 +42,7 @@ export const MessageView = memo(function MessageView({
   return (
     <article data-message-id={message.id} className={`message ${message.role} ${message.plan ? 'plan-card' : ''}`}>
       <div className="message-body">
-        <MarkdownBody text={message.text} report={report} onOpenFile={onOpenFile} />
+        <MarkdownBody text={message.text} report={report} onOpenFile={onOpenFile} streaming={!message.complete} />
       </div>
       {message.plan && message.complete && (
         <div className="plan-actions">

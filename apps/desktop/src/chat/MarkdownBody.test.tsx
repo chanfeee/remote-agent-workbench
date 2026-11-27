@@ -116,3 +116,25 @@ it('generates stable, unique heading anchors only for document previews', () => 
   expect(render(text)).not.toContain('id="one-title');
   expect(render(text)).not.toContain('href="#one-title"');
 });
+
+it('renders streamed blocks with the same math, raw HTML filtering and workspace links', () => {
+  const text = [
+    '[Workspace file](notes/report.md)',
+    `\\[\n\n${formula}\n\n\\]`,
+    '<script>alert(1)</script>',
+    '| A | B |\n| --- | --- |\n| 1 | 2 |',
+    'Last paragraph',
+  ].join('\n\n');
+  const onOpenFile = async () => {};
+  const markup = (streaming: boolean) =>
+    renderToStaticMarkup(<MarkdownBody text={text} onOpenFile={onOpenFile} report={() => {}} streaming={streaming} />);
+  expect(markup(true)).toBe(markup(false));
+  expect(markup(true)).toContain('class="katex-display"');
+});
+
+it('resolves references and repeated heading IDs across streamed blocks', () => {
+  const text = '# Same\n\n[Jump][ref]\n\n# Same\n\n[ref]: #same-1';
+  const html = renderToStaticMarkup(<MarkdownBody text={text} headingIds streaming report={() => {}} />);
+  expect(html).toContain('id="same-1"');
+  expect(html).toContain('href="#same-1"');
+});

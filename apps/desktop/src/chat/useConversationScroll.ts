@@ -4,6 +4,7 @@ import type { ChatState, ChatUpdate } from './state';
 const INITIAL_PREFETCH_PAGES = 3;
 const SCROLL_PREFETCH_PAGES = 2;
 const BOTTOM_THRESHOLD = 2;
+const MESSAGE_SELECTOR = '[data-message-id]';
 
 /** Owns following, reading position and bounded history prefetch for one view. */
 export function useConversationScroll(
@@ -21,18 +22,35 @@ export function useConversationScroll(
   const pending = useRef(false);
   const lifetime = useRef({ active: false });
   const anchor = useRef<{ id: string; contentTop: number } | null>(null);
+  const visibleItems = useRef(new Set<HTMLElement>());
+  const rememberPending = useRef(false);
   const latest = useRef({ chat, load, report });
   latest.current = { chat, load, report };
 
   const remember = useCallback(() => {
+    rememberPending.current = false;
     const view = scroll.current;
     anchor.current = null;
     if (!view || following.current) return;
-    const top = view.getBoundingClientRect().top;
-    for (const item of view.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    const { top, bottom } = view.getBoundingClientRect();
+    const scrollTop = view.scrollTop;
+    let first: { id: string; contentTop: number } | null = null;
+    for (const item of visibleItems.current) {
+      if (!view.contains(item) || item.dataset.messageId === undefined) continue;
+      const bounds = item.getBoundingClientRect();
+      if (bounds.bottom <= top || bounds.top >= bottom) continue;
+      const contentTop = bounds.top - top + scrollTop;
+      if (!first || contentTop < first.contentTop) first = { id: item.dataset.messageId, contentTop };
+    }
+    if (first) {
+      anchor.current = first;
+      return;
+    }
+    // Observer entries can be unavailable initially or stale after a scroll jump.
+    for (const item of view.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)) {
       const bounds = item.getBoundingClientRect();
       if (bounds.bottom > top) {
-        anchor.current = { id: item.dataset.messageId!, contentTop: bounds.top - top + view.scrollTop };
+        anchor.current = { id: item.dataset.messageId!, contentTop: bounds.top - top + scrollTop };
         break;
       }
     }
@@ -79,39 +97,44 @@ export function useConversationScroll(
       }
     }
     if (!clamped) remember();
+    else rememberPending.current = false;
   }, [remember, trackScroll]);
-  const schedule = useCallback(function schedule() {
-    if (frame.current !== null || !lifetime.current.active) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null;
-      const view = scroll.current;
-      const { chat, load, report } = latest.current;
-      if (!view || !view.clientHeight) return;
-      if (
-        !chat?.historyReady ||
-        !chat.nextCursor ||
-        chat.historyLoading ||
-        chat.historyError ||
-        chat.edit ||
-        chat.closed ||
-        pending.current
-      )
-        return;
-      if (!remaining.current && view.scrollTop < view.clientHeight) remaining.current = SCROLL_PREFETCH_PAGES;
-      if (!remaining.current) return;
-      remaining.current--;
-      pending.current = true;
-      const current = lifetime.current;
-      void load(() => current.active)
-        .catch((error) => {
-          if (current.active) report(error);
-        })
-        .finally(() => {
-          pending.current = false;
-          schedule();
-        });
-    });
-  }, []);
+  const schedule = useCallback(
+    function schedule() {
+      if (frame.current !== null || !lifetime.current.active) return;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        const view = scroll.current;
+        const { chat, load, report } = latest.current;
+        if (!view || !view.clientHeight) return;
+        if (rememberPending.current) remember();
+        if (
+          !chat?.historyReady ||
+          !chat.nextCursor ||
+          chat.historyLoading ||
+          chat.historyError ||
+          chat.edit ||
+          chat.closed ||
+          pending.current
+        )
+          return;
+        if (!remaining.current && view.scrollTop < view.clientHeight) remaining.current = SCROLL_PREFETCH_PAGES;
+        if (!remaining.current) return;
+        remaining.current--;
+        pending.current = true;
+        const current = lifetime.current;
+        void load(() => current.active)
+          .catch((error) => {
+            if (current.active) report(error);
+          })
+          .finally(() => {
+            pending.current = false;
+            schedule();
+          });
+      });
+    },
+    [remember],
+  );
   useLayoutEffect(() => {
     const current = { active: true };
     lifetime.current = current;
@@ -127,6 +150,43 @@ export function useConversationScroll(
     view.scrollTop = saved ?? view.scrollHeight;
     previousTop.current = view.scrollTop;
     following.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_THRESHOLD;
+    const visible = visibleItems.current;
+    let mutations: MutationObserver | undefined;
+    let intersection: IntersectionObserver | undefined;
+    if (typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const target = entry.target as HTMLElement;
+            if (entry.isIntersecting && view.contains(target) && target.matches(MESSAGE_SELECTOR)) visible.add(target);
+            else visible.delete(target);
+          }
+        },
+        { root: view },
+      );
+      intersection = observer;
+      const register = (item: HTMLElement) => {
+        if (view.contains(item) && item.matches(MESSAGE_SELECTOR)) observer.observe(item);
+        else {
+          observer.unobserve(item);
+          visible.delete(item);
+        }
+      };
+      const registerTree = (node: Node) => {
+        if (!(node instanceof HTMLElement)) return;
+        if (node.matches(MESSAGE_SELECTOR)) register(node);
+        node.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR).forEach(register);
+      };
+      registerTree(view);
+      mutations = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.type === 'attributes') register(record.target as HTMLElement);
+          record.removedNodes.forEach(registerTree);
+          record.addedNodes.forEach(registerTree);
+        }
+      });
+      mutations.observe(view, { subtree: true, childList: true, attributeFilter: ['data-message-id'] });
+    }
     remember();
     const observer = new ResizeObserver(() => {
       syncPosition();
@@ -137,6 +197,10 @@ export function useConversationScroll(
     schedule();
     return () => {
       observer.disconnect();
+      mutations?.disconnect();
+      intersection?.disconnect();
+      visible.clear();
+      rememberPending.current = false;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       frame.current = null;
       update({ scroll: view.scrollTop });
@@ -159,9 +223,9 @@ export function useConversationScroll(
     syncPosition,
   ]);
   const onScroll = useCallback(() => {
-    if (trackScroll()) remember();
+    if (trackScroll()) rememberPending.current = true;
     schedule();
-  }, [trackScroll, remember, schedule]);
+  }, [trackScroll, schedule]);
   const pauseFollow = useCallback(() => {
     following.current = false;
     remember();

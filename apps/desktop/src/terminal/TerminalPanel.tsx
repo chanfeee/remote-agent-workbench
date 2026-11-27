@@ -15,16 +15,55 @@ export interface TerminalTab {
   title: string;
   closed: boolean;
 }
-const waiting = new Map<string, { event: ShellEvent; done: () => void }>();
-const consumers = new Map<string, (event: ShellEvent) => Promise<void>>();
+type QueuedEvent = { event: ShellEvent; done: () => void };
+type Consumer = (queue: QueuedEvent[]) => Promise<void>;
+const waiting = new Map<string, QueuedEvent[]>();
+const consumers = new Map<string, Consumer>();
 listen((event) => {
   if (event.kind !== 'terminal') return;
-  const consumer = consumers.get(event.id);
-  if (consumer) return consumer(event.event);
   return new Promise<void>((done) => {
-    waiting.set(event.id, { event: event.event, done });
+    const queued = waiting.get(event.id);
+    if (queued) queued.push({ event: event.event, done });
+    else {
+      const queue = [{ event: event.event, done }];
+      waiting.set(event.id, queue);
+      void consumers.get(event.id)?.(queue);
+    }
   });
 });
+
+export function mountTerminalConsumer(
+  id: string,
+  consume: (event: ShellEvent) => Promise<void>,
+  report: (error: unknown) => void,
+) {
+  const drain: Consumer = async (queue) => {
+    while (queue.length) {
+      const { event, done } = queue[0];
+      try {
+        await consume(event);
+      } catch (error) {
+        report(error);
+      } finally {
+        done();
+        queue.shift();
+      }
+    }
+    if (waiting.get(id) === queue) waiting.delete(id);
+  };
+  consumers.set(id, drain);
+  const queued = waiting.get(id);
+  if (queued) void drain(queued);
+  return () => {
+    consumers.delete(id);
+    const queue = waiting.get(id);
+    waiting.delete(id);
+    if (queue) {
+      for (const { done } of queue) done();
+      queue.length = 0;
+    }
+  };
+}
 
 export function TerminalPanel({
   tabs,
@@ -126,19 +165,15 @@ function TerminalView({
     terminal.current = term;
     fit.current = addon;
     let ended = false;
-    const consume = async (event: ShellEvent) => {
-      if (event.type === 'output') await new Promise<void>((done) => term.write(new Uint8Array(event.bytes), done));
-      else {
-        ended = true;
-        setClosed(true);
-        onEnded(tab.id);
-        term.write('\r\n\x1b[90mConnection ended. Open a new terminal to reconnect.\x1b[0m\r\n');
-      }
+    const write = (data: string | Uint8Array) => new Promise<void>((done) => term.write(data, done));
+    const consume = (event: ShellEvent) => {
+      if (event.type === 'output') return write(new Uint8Array(event.bytes));
+      ended = true;
+      setClosed(true);
+      onEnded(tab.id);
+      return write('\r\n\x1b[90mConnection ended. Open a new terminal to reconnect.\x1b[0m\r\n');
     };
-    consumers.set(tab.id, consume);
-    const queued = waiting.get(tab.id);
-    if (queued) void consume(queued.event).finally(queued.done);
-    waiting.delete(tab.id);
+    const unmountConsumer = mountTerminalConsumer(tab.id, consume, report);
     const input = term.onData((data) => {
       if (!ended) void call('terminal_input', { id: tab.id, bytes: [...new TextEncoder().encode(data)] }).catch(report);
     });
@@ -169,9 +204,7 @@ function TerminalView({
       },
     });
     return () => {
-      consumers.delete(tab.id);
-      waiting.get(tab.id)?.done();
-      waiting.delete(tab.id);
+      unmountConsumer();
       observer.disconnect();
       input.dispose();
       resize.dispose();

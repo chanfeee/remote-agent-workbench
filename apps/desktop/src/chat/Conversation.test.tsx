@@ -53,3 +53,31 @@ it('keeps empty stopped turns before new progress, including history loaded afte
   expect(updated.indexOf('Earlier output')).toBeLessThan(updated.lastIndexOf('· Stopped'));
   expect(updated.lastIndexOf('· Stopped')).toBeLessThan(updated.indexOf('Current progress continues'));
 });
+
+it('joins earlier replies to their questions and gives only the first user in each turn editability', () => {
+  const messages: Message[] = [
+    { id: 'reply', turn: 'a', role: 'user', clientId: 'question:question', text: 'Pick a color\nBlue' },
+    { id: 'after-reply', turn: 'a', role: 'user', text: 'This user follows the hidden reply' },
+    {
+      id: 'question',
+      turn: 'a',
+      role: 'assistant',
+      delivery: 'async',
+      text: '',
+      questions: [{ title: 'Pick a color', options: ['Blue', 'Green'] }],
+    },
+    { id: 'first', turn: 'b', role: 'user', text: 'First visible user' },
+    { id: 'second', turn: 'b', role: 'user', text: 'Second visible user' },
+    { id: 'locked', turn: 'c', role: 'user', text: 'Locked user', canEdit: false },
+    { id: 'after-locked', turn: 'c', role: 'user', text: 'User after locked user' },
+  ];
+  const html = renderToStaticMarkup(
+    <Conversation messages={messages} turns={{}} onEdit={() => {}} onDiff={() => {}} report={() => {}} />,
+  );
+  expect(html.match(/aria-label="Question results"/g)).toHaveLength(1);
+  expect(html).toContain('<dd>Blue</dd>');
+  const editableIds = [...html.matchAll(/<article data-message-id="([^"]+)"[^>]*>((?:(?!<\/article>)[\s\S])*)/g)]
+    .filter(([, , body]) => body.includes('aria-label="Edit message"'))
+    .map(([, id]) => id);
+  expect(editableIds).toEqual(['first']);
+});

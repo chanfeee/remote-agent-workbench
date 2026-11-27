@@ -1,14 +1,18 @@
-import { memo } from 'react';
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
 import Markdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { openLink } from '../bridge/client';
 import { conversationLinkHref, linkKind } from '../files/links';
 import { remarkHeadingIds } from './headings';
+import { markdownSyntax, splitMarkdownBlocks } from './markdownBlocks';
 import { remarkMathDelimiters } from './math';
 import 'katex/dist/katex.min.css';
 import './MarkdownBody.css';
+
+type MarkdownOptions = Omit<ComponentProps<typeof Markdown>, 'children'>;
+const MarkdownBlock = memo(function MarkdownBlock({ text, options }: { text: string; options: MarkdownOptions }) {
+  return <Markdown {...options}>{text}</Markdown>;
+});
 
 export const MarkdownBody = memo(function MarkdownBody({
   text,
@@ -16,24 +20,34 @@ export const MarkdownBody = memo(function MarkdownBody({
   onOpenFile,
   components,
   headingIds = false,
+  streaming = false,
 }: {
   text: string;
   report: (error: unknown) => void;
   onOpenFile?: (href: string) => Promise<void>;
   components?: Components;
   headingIds?: boolean;
+  streaming?: boolean;
 }) {
-  return (
-    <Markdown
-      remarkPlugins={[remarkGfm, remarkMath, remarkMathDelimiters, ...(headingIds ? [remarkHeadingIds] : [])]}
-      rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 10, errorColor: 'inherit' }]]}
-      skipHtml
-      urlTransform={(url, key) => {
+  const previous = useRef<ReturnType<typeof splitMarkdownBlocks> | undefined>(undefined);
+  const blocks = useMemo(
+    () => (streaming && !headingIds ? splitMarkdownBlocks(text, previous.current) : undefined),
+    [headingIds, streaming, text],
+  );
+  useLayoutEffect(() => {
+    previous.current = blocks;
+  }, [blocks]);
+  const options = useMemo<MarkdownOptions>(
+    () => ({
+      remarkPlugins: [...markdownSyntax, remarkMathDelimiters, ...(headingIds ? [remarkHeadingIds] : [])],
+      rehypePlugins: [[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 10, errorColor: 'inherit' }]],
+      skipHtml: true,
+      urlTransform: (url, key) => {
         if (url.startsWith('#') && headingIds) return url;
         const href = key === 'href' && onOpenFile && !headingIds ? conversationLinkHref(url) : url;
         return linkKind(href) === 'unsupported' ? '' : href;
-      }}
-      components={{
+      },
+      components: {
         a: ({ href, children }) =>
           !href ? (
             <>{children}</>
@@ -52,9 +66,20 @@ export const MarkdownBody = memo(function MarkdownBody({
           ),
         img: () => null,
         ...components,
-      }}
-    >
-      {text}
-    </Markdown>
+      },
+    }),
+    [components, headingIds, onOpenFile, report],
+  );
+  if (!blocks?.completed.length) return <MarkdownBlock text={text} options={options} />;
+  return (
+    <>
+      {blocks.completed.map((block, index) => (
+        <Fragment key={index}>
+          <MarkdownBlock text={block} options={options} />
+          {'\n'}
+        </Fragment>
+      ))}
+      <MarkdownBlock text={blocks.tail} options={options} />
+    </>
   );
 });

@@ -21,7 +21,7 @@ function walk(node: Nodes, visit: (node: Nodes) => boolean | void) {
   }
 }
 
-function escaped(source: string, offset: number): boolean {
+export function escaped(source: string, offset: number): boolean {
   let count = 0;
   while (offset > 0 && source[--offset] === '\\') count++;
   return count % 2 === 1;
