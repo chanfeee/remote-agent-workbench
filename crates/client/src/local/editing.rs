@@ -31,7 +31,8 @@ impl LocalRuntime {
 
     // The caller holds the goal and turn gates through validation and state refresh.
     async fn revert_locked(&self, generation: &Generation, before_turn: &str) -> Result<Value> {
-        if self.closed.borrow().is_some() || *self.lease.revoked.borrow() {
+        let _summary = self.summary.barrier.lock().await;
+        if !self.summary_live() || self.current()?.generation_id != generation.generation_id {
             return Err(
                 Fault::new("SESSION_CLOSED", "Session control is no longer available.").into(),
             );
@@ -59,6 +60,7 @@ impl LocalRuntime {
         if before_turn.is_empty() {
             return Err(ClientError::Argument("Select the message to edit."));
         }
+        self.advance_history_revision();
         let response = generation.native.revert(before_turn).await?;
         // The native operation has committed. Failures below require a history
         // refresh, never an automatic second revert or message submission.
@@ -77,7 +79,13 @@ impl LocalRuntime {
                 intent.goal = goal;
             }
 
-            self.refresh_summary(generation).await
+            let allowed = || self.summary_live() && !self.recovery.rebuilding();
+            self.refresh_summary(generation, allowed, super::metadata::SummaryWrite::Display)
+                .await?;
+            if !allowed() {
+                return Err(ClientError::RemoteResponse);
+            }
+            Ok(())
         }
         .await;
         refreshed.map_err(refresh_error)?;

@@ -8,7 +8,8 @@ use crate::{
     remote::bridge::Bridge,
 };
 use remote_codex_adapter::thread::{Codex, OpenSource, OpenThread, Thread};
-use std::collections::HashMap;
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 pub(super) struct Recipe {
@@ -24,18 +25,14 @@ pub(super) struct Recipe {
     pub config: crate::config::EffectiveConfig,
 }
 
-pub(super) struct PendingRequest {
-    pub event: Value,
-    pub command_approval: bool,
-}
-
 pub(super) struct Generation {
+    pub generation_id: u64,
     pub native: Thread,
     pub bridge: Bridge,
     pub skills: SkillMap,
     pub approvals: Arc<approvals::Approvals>,
     pub permissions: Arc<permissions::Permissions>,
-    pub pending_requests: Mutex<HashMap<String, PendingRequest>>,
+    pub pending_requests: Mutex<interactions::PendingRequests>,
     detached: tokio::sync::OnceCell<()>,
     closed: tokio::sync::OnceCell<()>,
 }
@@ -50,6 +47,9 @@ impl Recipe {
         progress: &(dyn Fn(PrepareEvent) + Send + Sync),
         expected_skills: Option<&SkillMap>,
     ) -> Result<Generation> {
+        let generation_id = NEXT_GENERATION
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .map_err(|_| ClientError::RemoteResponse)?;
         let environment = format!("rc_{}", remote.server.id.replace('-', ""));
         let program = remote_codex_adapter::program::inspect(&self.program).await?;
         let runtime = if let Some(path) = self.config.remote_codex_path() {
@@ -158,12 +158,13 @@ impl Recipe {
         .await;
         match prepared {
             Ok((native, skills)) => Ok(Generation {
+                generation_id,
                 native,
                 bridge,
                 skills,
                 approvals,
                 permissions,
-                pending_requests: Mutex::new(HashMap::new()),
+                pending_requests: Mutex::default(),
                 detached: tokio::sync::OnceCell::new(),
                 closed: tokio::sync::OnceCell::new(),
             }),

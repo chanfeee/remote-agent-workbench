@@ -67,8 +67,16 @@ impl Approvals {
         Ok(())
     }
 
-    pub(crate) fn respond(&self, id: &str, accepted: bool) -> Result<(), Fault> {
+    pub(super) fn admit_response(
+        &self,
+        id: &str,
+        accepted: bool,
+        enqueue: impl FnOnce() -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
         let mut state = self.0.lock().map_err(|_| invalid())?;
+        // A command may arrive as soon as Codex receives this response. Keep
+        // take() behind the same lock until the admitted grant is available.
+        enqueue()?;
         if let Some(grant) = state.pending.remove(id)
             && accepted
         {

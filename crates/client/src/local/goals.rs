@@ -57,7 +57,7 @@ impl LocalRuntime {
             self.has_history.load(Ordering::Acquire),
             generation.skills.mappings(),
         )?;
-        route::execute(self, &generation, prepared).await?;
+        route::execute(self, &generation, prepared, None).await?;
         self.load_goal().await
     }
     pub(crate) async fn goal(&self, action: GoalAction) -> Result<Option<Goal>> {
@@ -247,7 +247,7 @@ impl LocalRuntime {
             generation.skills.mappings(),
         )?;
         let mut notifications = generation.native.subscribe();
-        route::execute(self, &generation, prepared).await?;
+        route::execute(self, &generation, prepared, None).await?;
         let confirmed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
                 let event = notifications

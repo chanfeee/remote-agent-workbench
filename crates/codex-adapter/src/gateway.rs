@@ -149,7 +149,19 @@ async fn serve<B: Backend>(
                                 let resumed = method == "thread/resume" && result.is_ok();
                                 (request_epoch, response(id, result), resumed)
                             });
-                        } else if value.get("id").is_some() { backend.respond(value)?; }
+                        } else if let Some(id) = value.get("id").cloned()
+                            && let Err(error) = backend.respond(value)
+                        {
+                            match error.code.as_str() {
+                                "STALE_APPROVAL" => {}
+                                "ENGINE_BUSY" | "INVALID_APPROVAL_RESPONSE" | "UNSUPPORTED_APPROVAL_SCOPE" => {
+                                    if let Some(connection) = &mut frontend {
+                                        connection.retry_request(&id, backend.pending_requests()?, &error.message);
+                                    }
+                                }
+                                _ => return Err(error),
+                            }
+                        }
                     }
                     Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {},
                     other => {

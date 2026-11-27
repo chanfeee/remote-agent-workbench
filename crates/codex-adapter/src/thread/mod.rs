@@ -270,11 +270,10 @@ impl Thread {
         self.codex.engine.send(message)
     }
     pub fn queue_interrupt(&self, turn: &str) -> Result<(), Fault> {
-        drop(self.codex.engine.begin(
+        self.codex.engine.queue_request(
             "turn/interrupt",
             crate::events::interrupt(&self.binding.session.id, turn),
-        )?);
-        Ok(())
+        )
     }
     pub async fn summary(&self) -> Result<Session, Fault> {
         let response = self

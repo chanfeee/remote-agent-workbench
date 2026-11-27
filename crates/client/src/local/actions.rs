@@ -18,8 +18,8 @@ impl LocalRuntime {
             .pending_requests
             .lock()
             .map_err(|_| crate::ClientError::RemoteResponse)?
-            .values()
-            .filter_map(|request| events::public_event(&request.event))
+            .events()
+            .filter_map(events::public_event)
             .collect();
         Ok(remote_codex_core::desktop::SessionSnapshot {
             status: intent.status.clone(),
@@ -43,8 +43,8 @@ impl LocalRuntime {
             .pending_requests
             .lock()
             .map_err(|_| crate::ClientError::RemoteResponse)?
-            .get(id)
-            .map(|request| request.event.clone())
+            .event(id)
+            .cloned()
             .ok_or(crate::ClientError::Argument(
                 "This interaction is no longer pending.",
             ))?;
@@ -66,6 +66,7 @@ impl LocalRuntime {
         Ok(self.current()?.native.mcp_status().await?)
     }
     pub(super) async fn action(&self, action: Action) -> Result<serde_json::Value> {
+        let started = super::telemetry::start();
         let _pending = if matches!(
             &action,
             Action::Message {
@@ -83,7 +84,7 @@ impl LocalRuntime {
             self.has_history.load(Ordering::Acquire),
             generation.skills.mappings(),
         )?;
-        Ok(route::execute(self, &generation, prepared).await?)
+        Ok(route::execute(self, &generation, prepared, started).await?)
     }
 
     pub(crate) fn events(&self) -> tokio::sync::broadcast::Receiver<SessionEvent> {
@@ -95,6 +96,7 @@ impl LocalRuntime {
         text: String,
         interrupted_turn: &str,
     ) -> Result<String> {
+        let started = super::telemetry::start();
         let generation = self.current()?;
         let prepared = generation.native.prepare_action(
             Action::Submit(text),
@@ -102,7 +104,8 @@ impl LocalRuntime {
             generation.skills.mappings(),
         )?;
         Ok(turn_id(
-            &route::execute_recovery(self, &generation, prepared, interrupted_turn).await?,
+            &route::execute_recovery(self, &generation, prepared, interrupted_turn, started)
+                .await?,
         )?)
     }
 

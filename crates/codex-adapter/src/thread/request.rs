@@ -191,9 +191,18 @@ impl Thread {
     }
 
     pub async fn execute(&self, operation: Operation) -> Result<Value, Fault> {
+        self.execute_traced(operation, None).await
+    }
+
+    #[doc(hidden)]
+    pub async fn execute_traced(
+        &self,
+        operation: Operation,
+        trace: Option<crate::engine::trace::Turn>,
+    ) -> Result<Value, Fault> {
         self.codex
             .engine
-            .call(&operation.method, operation.params)
+            .call_traced(&operation.method, operation.params, trace)
             .await
     }
 }

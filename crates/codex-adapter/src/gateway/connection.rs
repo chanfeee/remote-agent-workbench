@@ -122,6 +122,16 @@ impl Connection {
         self.enqueue(Message::Text(value.to_string().into()));
     }
 
+    pub(super) fn retry_request(&mut self, id: &Value, pending: Vec<Value>, message: &str) {
+        if let Some(request) = pending.into_iter().find(|request| request["id"] == *id) {
+            if let Some(thread) = crate::events::thread_id(&request) {
+                self.send(crate::events::warning(thread, message));
+            }
+            self.delivered_requests.remove(&id.to_string());
+            self.send(request);
+        }
+    }
+
     fn enqueue(&mut self, message: Message) {
         if let Err(mpsc::error::TrySendError::Full(_)) = self.outgoing.try_send(message) {
             self.failure

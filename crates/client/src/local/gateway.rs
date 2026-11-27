@@ -10,14 +10,7 @@ impl Backend for LocalRuntime {
     }
 
     fn respond(&self, response: Value) -> Result<(), Fault> {
-        LocalRuntime::respond(self, response).map_err(|error| match error {
-            crate::ClientError::RemoteFault(code, message, outcome_unknown) => Fault {
-                code,
-                message,
-                outcome_unknown,
-            },
-            _ => Fault::new("APPROVAL_RESPONSE", &error.to_string()),
-        })
+        LocalRuntime::respond(self, response).map_err(crate::ClientError::into_fault)
     }
 
     fn events(&self) -> broadcast::Receiver<Value> {
@@ -29,10 +22,7 @@ impl Backend for LocalRuntime {
             .pending_requests
             .lock()
             .map_err(|_| Fault::new("SESSION_STATE", "pending requests unavailable"))?;
-        Ok(pending
-            .values()
-            .map(|request| request.event.clone())
-            .collect())
+        Ok(pending.events().cloned().collect())
     }
     fn revoked(&self) -> watch::Receiver<bool> {
         self.lease.revoked.clone()

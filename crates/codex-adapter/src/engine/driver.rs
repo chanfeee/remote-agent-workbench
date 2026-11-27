@@ -1,10 +1,10 @@
-use super::{Answer, CommandMessage, MAX_MESSAGE_BYTES};
+use super::{Answer, CommandMessage, MAX_MESSAGE_BYTES, Request, trace::DriverTrace};
 use remote_codex_platform::process::Child;
 use remote_codex_protocol::{Fault, codec};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tokio::{
-    io::BufReader,
+    io::{AsyncWrite, BufReader},
     sync::{broadcast, mpsc, oneshot},
 };
 
@@ -21,25 +21,20 @@ pub(super) async fn run(
     };
     let mut stdout = codec::Reader::with_limit(BufReader::new(stdout), MAX_MESSAGE_BYTES);
     let mut pending: HashMap<u64, oneshot::Sender<Answer>> = HashMap::new();
+    let mut trace = DriverTrace::default();
     let mut failure = None;
     let mut expected_stop = false;
     loop {
         tokio::select! {
             command = commands.recv() => {
-                let value = match command {
-                    Some(CommandMessage::Request { id, method, params, answer }) => {
-                        pending.retain(|_, tx| !tx.is_closed());
-                        if pending.len() >= 64 {
-                            let _ = answer.send(Err(Fault::new("ENGINE_BUSY", "too many pending Codex requests")));
-                            continue;
-                        }
-                        pending.insert(id, answer);
-                        json!({"id":id,"method":method,"params":params})
-                    }
-                    Some(CommandMessage::Send(value)) => value,
+                let written = match command {
+                    Some(CommandMessage::Request(request)) => {
+                        write_request(&mut stdin, request, &mut pending, &mut trace).await
+                    },
+                    Some(CommandMessage::Send(value)) => codec::write_with_limit(&mut stdin, &value, MAX_MESSAGE_BYTES).await,
                     Some(CommandMessage::Stop) | None => { expected_stop = true; break; },
                 };
-                if let Err(error) = codec::write_with_limit(&mut stdin, &value, MAX_MESSAGE_BYTES).await {
+                if let Err(error) = written {
                     failure = Some(protocol_failure("write", &error)); break;
                 }
             }
@@ -50,8 +45,10 @@ pub(super) async fn run(
                     Err(error) => { failure = Some(protocol_failure("read", &error)); break; },
                 };
                 if value.get("method").is_some() {
+                    trace.notification(&value);
                     let _ = events.send(value);
                 } else if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    trace.response(id, value.get("result"));
                     if let Some(answer) = pending.remove(&id) {
                         let result = match (value.get("result"), value.get("error")) {
                             (Some(result), None) => Ok(result.clone()),
@@ -91,10 +88,88 @@ pub(super) async fn run(
     }
 }
 
+async fn write_request(
+    stdin: &mut (impl AsyncWrite + Unpin),
+    request: Request,
+    pending: &mut HashMap<u64, oneshot::Sender<Answer>>,
+    trace: &mut DriverTrace,
+) -> std::io::Result<()> {
+    let Request {
+        id,
+        method,
+        params,
+        answer,
+        trace: turn,
+    } = request;
+    if let Some(answer) = answer {
+        if answer.is_closed() {
+            return Ok(());
+        }
+        pending.retain(|_, tx| !tx.is_closed());
+        trace.retain_pending(|id| pending.contains_key(id));
+        if pending.len() >= 64 {
+            let _ = answer.send(Err(Fault::new(
+                "ENGINE_BUSY",
+                "too many pending Codex requests",
+            )));
+            return Ok(());
+        }
+        pending.insert(id, answer);
+    }
+    codec::write_with_limit(
+        stdin,
+        &json!({"id":id,"method":method,"params":params}),
+        MAX_MESSAGE_BYTES,
+    )
+    .await?;
+    if let Some(turn) = turn {
+        trace.written(id, turn);
+    }
+    Ok(())
+}
+
 fn protocol_failure(operation: &str, error: &std::io::Error) -> Fault {
     Fault {
         code: "CODEX_PROTOCOL_ERROR".into(),
         message: format!("local Codex protocol {operation} failed: {error}"),
         outcome_unknown: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn driver_skips_closed_waiter_but_writes_detached_interrupt() -> std::io::Result<()> {
+        let (answer, waiter) = oneshot::channel();
+        drop(waiter);
+        let mut output = Vec::new();
+        let mut pending = HashMap::new();
+        let mut trace = DriverTrace::default();
+        let request = Request {
+            id: 1,
+            method: "turn/interrupt".into(),
+            params: json!({"turnId":"test"}),
+            answer: Some(answer),
+            trace: None,
+        };
+        write_request(&mut output, request, &mut pending, &mut trace).await?;
+        assert!(output.is_empty());
+        assert!(pending.is_empty());
+        let interrupt = Request {
+            id: 2,
+            method: "turn/interrupt".into(),
+            params: json!({"turnId":"test"}),
+            answer: None,
+            trace: None,
+        };
+        write_request(&mut output, interrupt, &mut pending, &mut trace).await?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output)?,
+            json!({"id":2,"method":"turn/interrupt","params":{"turnId":"test"}})
+        );
+        assert!(pending.is_empty());
+        Ok(())
     }
 }

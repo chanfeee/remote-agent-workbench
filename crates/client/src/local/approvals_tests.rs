@@ -34,7 +34,7 @@ async fn accept(approvals: &Approvals) -> TestResult {
     approvals
         .observe(&event(), &binding()?, "channel", &permissions()?)
         .await?;
-    approvals.respond("1", true)?;
+    approvals.admit_response("1", true, || Ok(()))?;
     Ok(())
 }
 
@@ -79,11 +79,28 @@ async fn decline_cancel_and_unknown_responses_never_grant_execution() -> TestRes
         approvals
             .observe(&event(), &binding()?, "channel", &permissions()?)
             .await?;
-        approvals.respond("1", false)?;
+        approvals.admit_response("1", false, || Ok(()))?;
         assert!(approvals.take(&command())?.is_none());
     }
-    approvals.respond("1", true)?;
+    approvals.admit_response("1", true, || Ok(()))?;
     assert!(approvals.take(&command())?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_admission_keeps_the_command_grant_pending() -> TestResult {
+    let approvals = Approvals::default();
+    approvals
+        .observe(&event(), &binding()?, "channel", &permissions()?)
+        .await?;
+    assert!(
+        approvals
+            .admit_response("1", true, || Err(Fault::new("ENGINE_BUSY", "queue full")))
+            .is_err()
+    );
+    assert!(approvals.take(&command())?.is_none());
+    approvals.admit_response("1", true, || Ok(()))?;
+    assert!(approvals.take(&command())?.is_some());
     Ok(())
 }
 

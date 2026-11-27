@@ -1,15 +1,21 @@
 use super::LocalRuntime;
 use crate::ClientError;
-use remote_codex_adapter::thread::{OperationKind, Prepared};
+use remote_codex_adapter::{
+    engine::trace::Turn,
+    thread::{OperationKind, Prepared},
+};
 use remote_codex_protocol::Fault;
 use serde_json::Value;
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Instant};
 
 pub(super) async fn request(
     runtime: &LocalRuntime,
     method: &str,
     params: Value,
 ) -> Result<Value, Fault> {
+    let started = (method == "turn/start")
+        .then(super::telemetry::start)
+        .flatten();
     if runtime.closed.borrow().is_some() {
         return Err(Fault::new(
             "SESSION_CLOSED",
@@ -76,7 +82,7 @@ pub(super) async fn request(
             .await
             .map_err(ClientError::into_fault)?;
     }
-    let result = execute(runtime, &generation, prepared).await;
+    let result = execute(runtime, &generation, prepared, started).await;
     if goal_change && result.is_ok() {
         runtime
             .intent
@@ -91,8 +97,9 @@ pub(super) async fn execute(
     runtime: &LocalRuntime,
     generation: &super::Generation,
     prepared: Prepared,
+    started: Option<Instant>,
 ) -> Result<Value, Fault> {
-    dispatch(runtime, generation, prepared, None).await
+    dispatch(runtime, generation, prepared, None, started).await
 }
 
 pub(super) async fn execute_recovery(
@@ -100,8 +107,16 @@ pub(super) async fn execute_recovery(
     generation: &super::Generation,
     prepared: Prepared,
     interrupted_turn: &str,
+    started: Option<Instant>,
 ) -> Result<Value, Fault> {
-    dispatch(runtime, generation, prepared, Some(interrupted_turn)).await
+    dispatch(
+        runtime,
+        generation,
+        prepared,
+        Some(interrupted_turn),
+        started,
+    )
+    .await
 }
 
 async fn dispatch(
@@ -109,6 +124,7 @@ async fn dispatch(
     generation: &super::Generation,
     prepared: Prepared,
     recovery_turn: Option<&str>,
+    started: Option<Instant>,
 ) -> Result<Value, Fault> {
     if *runtime.lease.revoked.borrow() || runtime.closed.borrow().is_some() {
         return Err(Fault::new(
@@ -119,9 +135,8 @@ async fn dispatch(
     if runtime
         .current()
         .map_err(ClientError::into_fault)?
-        .bridge
-        .channel
-        != generation.bridge.channel
+        .generation_id
+        != generation.generation_id
     {
         return Err(Fault::new(
             "STALE_GENERATION",
@@ -148,9 +163,8 @@ async fn dispatch(
         || runtime
             .current()
             .map_err(ClientError::into_fault)?
-            .bridge
-            .channel
-            != generation.bridge.channel
+            .generation_id
+            != generation.generation_id
     {
         return Err(Fault::new(
             "SESSION_CLOSED",
@@ -239,7 +253,17 @@ async fn dispatch(
             "Message cancelled before submission.",
         ));
     }
-    let result = generation.native.execute(operation).await;
+    let trace = started
+        .filter(|_| operation.kind == OperationKind::Turn)
+        .map(|started| {
+            Turn::new(
+                started,
+                generation.generation_id,
+                operation.client_message_id(),
+                &runtime.binding.session.id,
+            )
+        });
+    let result = generation.native.execute_traced(operation, trace).await;
     if let Some(ticket) = ticket {
         generation
             .permissions

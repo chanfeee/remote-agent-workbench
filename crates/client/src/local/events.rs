@@ -5,6 +5,7 @@ use remote_codex_core::session::{EnvironmentState, SessionEvent};
 use remote_codex_protocol::Fault;
 use serde_json::Value;
 use std::sync::{Arc, Weak};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 pub(super) fn start(runtime: &Arc<LocalRuntime>) -> Result<()> {
     let generation = runtime.current()?;
@@ -20,94 +21,21 @@ pub(super) fn start(runtime: &Arc<LocalRuntime>) -> Result<()> {
         runtime.lease.revoked.clone(),
         runtime.closed.subscribe(),
     ));
-    let status = tokio::spawn(status(
+    let status = tokio::spawn(super::status::monitor(
         Arc::downgrade(runtime),
         runtime.recovery.state.subscribe(),
+    ));
+    let summary = tokio::spawn(runtime.summary.clone().run(
+        Arc::downgrade(runtime),
+        runtime.closed.subscribe(),
+        runtime.lease.revoked.clone(),
     ));
     runtime
         .event_task
         .lock()
         .map_err(|_| ClientError::RemoteResponse)?
-        .extend([task, status]);
+        .extend([task, status, summary]);
     Ok(())
-}
-
-async fn status(
-    owner: Weak<LocalRuntime>,
-    mut states: tokio::sync::watch::Receiver<EnvironmentState>,
-) {
-    let mut previous = EnvironmentState::Ready;
-    while states.changed().await.is_ok() {
-        let state = states.borrow_and_update().clone();
-        let Some(runtime) = owner.upgrade() else {
-            break;
-        };
-        // Publish the native terminal event only once the owner is waiting for
-        // Retry. A user may submit immediately after seeing the failure.
-        let failure_shown = match &state {
-            EnvironmentState::ActionRequired { code, message }
-                if code == "RECOVERY_RETRIES_EXHAUSTED" =>
-            {
-                runtime
-                    .finish_disconnected_turn(Some(message))
-                    .unwrap_or(false)
-            }
-            _ => false,
-        };
-        let _ = runtime.events.send(SessionEvent::EnvironmentChanged {
-            state: state.clone(),
-        });
-        match &state {
-            EnvironmentState::Reconnecting {
-                attempt,
-                max_attempts,
-                retry_in_ms,
-            } => {
-                if matches!(previous, EnvironmentState::Ready) {
-                    if let Err(error) = runtime.suspend_goal().await {
-                        runtime.announce(&format!("Could not suspend goal: {error}"));
-                    }
-                    if let Ok(mut intent) = runtime.intent.lock() {
-                        intent.disconnect();
-                    }
-                }
-                if !matches!(previous, EnvironmentState::Reconnecting { attempt: old, .. } if old == *attempt)
-                {
-                    let delay = if *retry_in_ms > 0 {
-                        format!(" · retry in {}s", retry_in_ms.div_ceil(1000))
-                    } else {
-                        String::new()
-                    };
-                    runtime.announce(&format!(
-                        "Connection lost. Reconnecting · attempt {attempt}/{max_attempts}{delay}"
-                    ));
-                }
-            }
-            EnvironmentState::Ready => {
-                if !matches!(previous, EnvironmentState::Ready) {
-                    let resend = runtime
-                        .intent
-                        .lock()
-                        .map(|mut intent| std::mem::take(&mut intent.resend_after_recovery))
-                        .unwrap_or(false);
-                    runtime.announce(if resend {
-                        "Execution connection restored. Send your message again."
-                    } else {
-                        "Execution connection restored."
-                    });
-                    let _ = runtime.continue_interrupted(false).await;
-                    restore_goal(&runtime).await;
-                }
-            }
-            EnvironmentState::ActionRequired { message, .. } if !failure_shown => {
-                runtime.announce(message)
-            }
-            EnvironmentState::ActionRequired { .. } => {}
-            EnvironmentState::Closed => break,
-            EnvironmentState::Recovering { .. } => {}
-        }
-        previous = state;
-    }
 }
 
 async fn pump(
@@ -119,9 +47,17 @@ async fn pump(
     let result = async {
         let mut input = generation.native.take_events()?;
         let mut finished = generation.bridge.finished.clone();
+        let mut ingress = super::telemetry::EventIngress::default();
         loop {
+            let started = super::telemetry::start();
             let incoming = tokio::select! {
-                event = input.recv() => Some(event.map_err(|_| ClientError::RemoteResponse)?),
+                event = recv_native(&mut input, |skipped| {
+                    if let Some(runtime) = owner.upgrade()
+                        && runtime.summary_live()
+                    {
+                        report_lag(&runtime, generation.generation_id, skipped);
+                    }
+                }) => Some(event?),
                 _ = finished.changed() => None,
                 _ = revoked.changed() => return if *revoked.borrow() {Err(ClientError::Argument("session control moved to another frontend"))} else {Ok(())},
                 _ = closed.changed() => return Ok(()),
@@ -138,11 +74,13 @@ async fn pump(
                 };
                 input = generation.native.take_events()?;
                 finished = generation.bridge.finished.clone();
+                ingress = super::telemetry::EventIngress::default();
                 runtime.continue_interrupted(true).await?;
                 if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) { runtime.recovery.publish(EnvironmentState::Ready); }
                 continue;
             }
             let Some(event) = incoming else { continue; };
+            ingress.observe(generation.generation_id, &runtime.binding.session.id, &event, started);
             if !process(&runtime, &generation, event).await? { return Ok(()); }
         }
     }.await;
@@ -154,6 +92,26 @@ async fn pump(
         runtime.closed.send_replace(Some(reason));
         runtime.shutdown().await;
     }
+}
+
+async fn recv_native(input: &mut Receiver<Value>, mut lagged: impl FnMut(u64)) -> Result<Value> {
+    loop {
+        match input.recv().await {
+            Ok(event) => return Ok(event),
+            Err(RecvError::Lagged(skipped)) => lagged(skipped),
+            Err(RecvError::Closed) => return Err(ClientError::RemoteResponse),
+        }
+    }
+}
+
+fn report_lag(runtime: &LocalRuntime, generation: u64, skipped: u64) {
+    super::telemetry::lag(generation, &runtime.binding.session.id, skipped);
+    runtime.mark_summary_dirty();
+    let message = format!(
+        "Missed {skipped} native session events. Session metadata is refreshing. Reload session history to reconcile the view."
+    );
+    runtime.announce(&message);
+    let _ = runtime.events.send(SessionEvent::Warning { message });
 }
 
 async fn process(
@@ -223,29 +181,19 @@ async fn process(
         Notice::Closed(None) => return Ok(false),
         _ => {}
     }
-    if let Some(id) = event.get("id") {
-        let mut pending = generation
-            .pending_requests
-            .lock()
-            .map_err(|_| ClientError::RemoteResponse)?;
-        if pending.len() >= 64 {
-            return Err(ClientError::Argument("too many pending approvals"));
-        }
-        pending.insert(
-            id.to_string(),
-            super::generation::PendingRequest {
-                event: event.clone(),
-                command_approval,
-            },
-        );
-    }
-    if event["method"] == "serverRequest/resolved" {
-        let id = event["params"]["requestId"].to_string();
+    if event.get("id").is_some() {
         generation
             .pending_requests
             .lock()
             .map_err(|_| ClientError::RemoteResponse)?
-            .remove(&id);
+            .record(generation.generation_id, &mut event, command_approval)?;
+    }
+    if event["method"] == "serverRequest/resolved" {
+        generation
+            .pending_requests
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?
+            .resolve(generation.generation_id, &mut event);
     }
     let owns_thread = events::thread_id(&event) == Some(&runtime.binding.session.id);
     let completed = owns_thread && event["method"] == "turn/completed";
@@ -261,11 +209,8 @@ async fn process(
     }
     let summary_needed = owns_thread && (completed || event_summary_needed(&event));
     let _ = runtime.native_events.send(event);
-    if summary_needed
-        && runtime.recovery.ready().is_ok()
-        && let Err(error) = runtime.refresh_summary(generation).await
-    {
-        runtime.announce(&format!("Session title could not be refreshed: {error}"));
+    if summary_needed {
+        runtime.mark_summary_dirty();
     }
     if completed && runtime.recovery.ready().is_ok() {
         runtime.continue_interrupted(false).await?;
@@ -274,7 +219,7 @@ async fn process(
     Ok(true)
 }
 
-async fn restore_goal(runtime: &LocalRuntime) {
+pub(super) async fn restore_goal(runtime: &LocalRuntime) {
     if let Err(error) = runtime.restore_goal().await {
         let message = format!(
             "Goal recovery was not confirmed: {error}. Check the goal status before resuming."
@@ -314,34 +259,36 @@ impl LocalRuntime {
         let _ = self.events.send(public);
         Ok(true)
     }
-
-    pub(super) fn respond(&self, value: Value) -> Result<()> {
-        if *self.lease.revoked.borrow() || self.closed.borrow().is_some() {
-            return Err(
-                Fault::new("SESSION_CLOSED", "session control is no longer available").into(),
-            );
-        }
-        let id = value
-            .get("id")
-            .ok_or(ClientError::RemoteResponse)?
-            .to_string();
-        let generation = self.current()?;
-        let request = generation
-            .pending_requests
-            .lock()
-            .map_err(|_| ClientError::RemoteResponse)?
-            .remove(&id)
-            .ok_or_else(|| Fault::new("STALE_APPROVAL", "approval is no longer pending"))?;
-        if request.command_approval {
-            generation
-                .approvals
-                .respond(&id, events::decision(&value)?)?;
-        }
-        Ok(generation.native.send(value)?)
-    }
 }
 
 fn event_summary_needed(event: &Value) -> bool {
     event["method"] == "thread/name/updated"
         || (event["method"] == "item/completed" && event["params"]["item"]["type"] == "userMessage")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn native_lag_reports_skipped_events_and_keeps_draining() -> Result<()> {
+        let (sender, mut input) = tokio::sync::broadcast::channel(2);
+        for value in 0..4 {
+            let _ = sender.send(json!(value));
+        }
+        drop(sender);
+        let mut skipped = 0;
+        assert_eq!(
+            recv_native(&mut input, |count| skipped += count).await?,
+            json!(2)
+        );
+        assert_eq!(skipped, 2);
+        assert_eq!(recv_native(&mut input, |_| {}).await?, json!(3));
+        assert!(matches!(
+            recv_native(&mut input, |_| {}).await,
+            Err(ClientError::RemoteResponse)
+        ));
+        Ok(())
+    }
 }

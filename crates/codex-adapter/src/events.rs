@@ -242,7 +242,8 @@ pub fn approval_response(id: &str, decision: ApprovalDecision) -> Result<Value, 
 pub fn decision(response: &Value) -> Result<bool, Fault> {
     match response.pointer("/result/decision").and_then(Value::as_str) {
         Some("accept") => Ok(true),
-        Some("cancel" | "decline") | None => Ok(false),
+        Some("cancel" | "decline") => Ok(false),
+        None if response.get("result").is_none() && response["error"].is_object() => Ok(false),
         _ => Err(Fault::new(
             "UNSUPPORTED_APPROVAL_SCOPE",
             "approve this command once or cancel it",

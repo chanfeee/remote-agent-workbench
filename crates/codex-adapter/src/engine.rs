@@ -1,4 +1,6 @@
 mod driver;
+#[doc(hidden)]
+pub mod trace;
 
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
@@ -23,14 +25,17 @@ pub type Pending = oneshot::Receiver<Answer>;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
 enum CommandMessage {
-    Request {
-        id: u64,
-        method: String,
-        params: Value,
-        answer: oneshot::Sender<Answer>,
-    },
+    Request(Request),
     Send(Value),
     Stop,
+}
+
+struct Request {
+    id: u64,
+    method: String,
+    params: Value,
+    answer: Option<oneshot::Sender<Answer>>,
+    trace: Option<trace::Turn>,
 }
 
 struct Inner {
@@ -69,7 +74,7 @@ impl Engine {
         let child = remote_codex_platform::process::Child::spawn(command)
             .map_err(|_| Fault::new("ENGINE_START_FAILED", "could not start local Codex"))?;
         let (sender, receiver) = mpsc::channel(64);
-        let (events, _) = broadcast::channel(512);
+        let (events, _) = broadcast::channel(2048);
         let task = tokio::spawn(driver::run(child, receiver, events.clone()));
         let engine = Self(Arc::new(Inner {
             sender,
@@ -90,27 +95,46 @@ impl Engine {
 
     /// Queue a request without blocking the runtime's notification consumer.
     pub fn begin(&self, method: &str, params: Value) -> Result<Pending, Fault> {
+        self.begin_traced(method, params, None)
+    }
+
+    fn begin_traced(
+        &self,
+        method: &str,
+        params: Value,
+        trace: Option<trace::Turn>,
+    ) -> Result<Pending, Fault> {
+        let (answer, pending) = oneshot::channel();
+        self.enqueue_request(method, params, Some(answer), trace)?;
+        Ok(pending)
+    }
+
+    pub(crate) fn queue_request(&self, method: &str, params: Value) -> Result<(), Fault> {
+        self.enqueue_request(method, params, None, None)
+    }
+
+    fn enqueue_request(
+        &self,
+        method: &str,
+        params: Value,
+        answer: Option<oneshot::Sender<Answer>>,
+        trace: Option<trace::Turn>,
+    ) -> Result<(), Fault> {
         let id = self
             .0
             .next
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             .map_err(|_| Fault::new("ENGINE_BUSY", "request identity exhausted"))?;
-        let (answer, pending) = oneshot::channel();
         self.0
             .sender
-            .try_send(CommandMessage::Request {
+            .try_send(CommandMessage::Request(Request {
                 id,
                 method: method.into(),
                 params,
                 answer,
-            })
-            .map_err(|_| {
-                Fault::new(
-                    "ENGINE_BUSY",
-                    "Codex is unavailable or its request queue is full",
-                )
-            })?;
-        Ok(pending)
+                trace,
+            }))
+            .map_err(|_| queue_unavailable())
     }
 
     pub async fn finish(pending: Pending) -> Answer {
@@ -125,7 +149,16 @@ impl Engine {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Answer {
-        Self::finish(self.begin(method, params)?)
+        self.call_traced(method, params, None).await
+    }
+
+    pub(crate) async fn call_traced(
+        &self,
+        method: &str,
+        params: Value,
+        trace: Option<trace::Turn>,
+    ) -> Answer {
+        Self::finish(self.begin_traced(method, params, trace)?)
             .await
             .map_err(|mut error| {
                 error.message = format!("{method}: {}", error.message);
@@ -137,7 +170,7 @@ impl Engine {
         self.0
             .sender
             .try_send(CommandMessage::Send(value))
-            .map_err(|_| Fault::unknown("Codex request queue is unavailable"))
+            .map_err(|_| queue_unavailable())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
@@ -161,4 +194,11 @@ impl Engine {
             self.0.task.abort();
         }
     }
+}
+
+fn queue_unavailable() -> Fault {
+    Fault::new(
+        "ENGINE_BUSY",
+        "Codex is unavailable or its request queue is full",
+    )
 }

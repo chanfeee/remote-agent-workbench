@@ -34,6 +34,7 @@ impl LocalRuntime {
             );
         }
         self.recovery.begin_rebuild();
+        self.advance_history_revision();
         self.intent
             .lock()
             .map_err(|_| ClientError::RemoteResponse)?
@@ -48,9 +49,9 @@ impl LocalRuntime {
         }
         // Resolve stale UI prompts before shutting down their owning native process.
         if let Ok(mut pending) = old.pending_requests.lock() {
-            for id in pending.keys() {
+            for id in pending.drain_ids() {
                 if let Ok(event) =
-                    remote_codex_adapter::events::resolved(&self.binding.session.id, id)
+                    remote_codex_adapter::events::resolved(&self.binding.session.id, &id)
                 {
                     if let Some(public) = remote_codex_adapter::events::public_event(&event) {
                         let _ = self.events.send(public);
@@ -58,7 +59,6 @@ impl LocalRuntime {
                     let _ = self.native_events.send(event);
                 }
             }
-            pending.clear();
         }
         if let Err(error) = self.suspend_goal().await {
             self.announce(&format!(
@@ -82,13 +82,26 @@ impl LocalRuntime {
             self.recovery.wait(&error).await?;
             match self.replace(old, full_access).await {
                 Ok((generation, goal)) => {
-                    if self.closed.borrow().is_some() || *self.lease.revoked.borrow() {
+                    let _summary = self.summary.barrier.lock().await;
+                    let summary = self
+                        .refresh_summary(
+                            &generation,
+                            || self.summary_live(),
+                            metadata::SummaryWrite::Replacement,
+                        )
+                        .await;
+                    if !self.summary_live() {
                         generation.close().await;
                         return Err(Fault::new(
                             "SESSION_CLOSED",
                             "session control is no longer available",
                         )
                         .into());
+                    }
+                    if let Err(fault) = summary {
+                        generation.close().await;
+                        error = fault;
+                        continue;
                     }
                     let generation = Arc::new(generation);
                     {
@@ -188,9 +201,7 @@ impl LocalRuntime {
                 &self.binding.session.id,
                 full,
             )?;
-            let goal = generation.native.goal().await?;
-            self.refresh_summary(&generation).await?;
-            Ok::<_, ClientError>(goal)
+            Ok::<_, ClientError>(generation.native.goal().await?)
         }
         .await;
         match verified {

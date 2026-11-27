@@ -9,6 +9,7 @@ mod generation;
 mod goals;
 pub(crate) mod history;
 mod intent;
+mod interactions;
 pub(crate) mod lease;
 mod message_recovery;
 mod metadata;
@@ -17,6 +18,7 @@ mod recovery;
 mod route;
 mod status;
 mod supervisor;
+mod telemetry;
 
 use crate::{
     ClientError, Result,
@@ -30,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::sync::{broadcast, watch};
@@ -44,6 +46,8 @@ pub(crate) struct LocalRuntime {
     lease: lease::Lease,
     workspace_lock: crate::workspace_lock::WorkspaceLock,
     has_history: AtomicBool,
+    history_revision: AtomicU64,
+    summary: Arc<metadata::SummaryWork>,
     recipe: Recipe,
     pub(crate) recovery: Arc<Recovery>,
     intent: Mutex<intent::Intent>,
@@ -195,6 +199,8 @@ impl LocalRuntime {
             workspace_lock,
             recovery,
             has_history: AtomicBool::new(persisted),
+            history_revision: AtomicU64::new(0),
+            summary: Arc::default(),
             intent: Mutex::new(intent::Intent::with_status(status)),
             turn_gate: tokio::sync::Mutex::new(()),
             goal_gate: tokio::sync::Mutex::new(()),
@@ -241,9 +247,16 @@ impl LocalRuntime {
             }
         });
         self.recovery.publish(EnvironmentState::Closed);
+        let _summary = self.summary.barrier.lock().await;
         if let Ok(generation) = self.current() {
             generation.detach().await;
-            let _ = self.refresh_summary(&generation).await;
+            let _ = self
+                .refresh_summary(
+                    &generation,
+                    || !*self.lease.revoked.borrow(),
+                    metadata::SummaryWrite::Display,
+                )
+                .await;
             generation.close().await;
         }
         self.lease.release();
