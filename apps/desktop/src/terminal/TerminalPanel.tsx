@@ -323,7 +323,8 @@ function TerminalView({
     <div className="terminal-view" style={{ display: active ? 'flex' : 'none' }}>
       {tab.closed && (
         <div className="terminal-ended">
-          Disconnected <button onClick={() => onReconnect(tab)}>Reconnect</button>
+          <span>Disconnected</span>
+          <button onClick={() => onReconnect(tab)}>Reconnect</button>
         </div>
       )}
       {active && searchInput && terminal.current && (
