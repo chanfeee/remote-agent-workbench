@@ -1,0 +1,51 @@
+import { useDeferredValue, useMemo } from 'react';
+import { ErrorText } from '../ui/controls';
+import { MarkdownPreview } from './MarkdownPreview';
+import { parseNotebook } from './notebook';
+import type { Buffer } from './tabs';
+
+export default function NotebookPreview({
+  file,
+  onOpenFile,
+  report,
+}: {
+  file: Buffer;
+  onOpenFile: (path: string) => Promise<void>;
+  report: (error: unknown) => void;
+}) {
+  const source = useDeferredValue(file.text);
+  const notebook = useMemo(() => {
+    try {
+      return { cells: parseNotebook(source), error: '' };
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      return { cells: [], error: error.message };
+    }
+  }, [source]);
+  return (
+    <section className="notebook-preview" aria-label="Notebook preview">
+      <ErrorText message={notebook.error} />
+      {notebook.cells.map((cell, index) => (
+        <div className="notebook-cell" key={index}>
+          {cell.kind === 'markdown' ? (
+            <MarkdownPreview file={{ ...file, text: cell.source }} onOpenFile={onOpenFile} report={report} />
+          ) : (
+            <>
+              {cell.kind === 'code' && <small>In [{cell.execution ?? ' '}]</small>}
+              <pre>
+                <code>{cell.source}</code>
+              </pre>
+              {cell.outputs.map((output, index) =>
+                output.kind === 'image' ? (
+                  <img key={index} src={output.src} alt="Notebook cell output" loading="lazy" />
+                ) : (
+                  <pre key={index}>{output.text}</pre>
+                ),
+              )}
+            </>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}

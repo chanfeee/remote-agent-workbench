@@ -16,6 +16,7 @@ import type { ChatState, ChatUpdate, Message } from './state';
 import { useConversationScroll } from './useConversationScroll';
 export function Chat({
   chat,
+  fileContext,
   update,
   onAction,
   onResume,
@@ -28,6 +29,7 @@ export function Chat({
   report,
 }: {
   chat: ChatState | undefined;
+  fileContext?: string;
   update: ChatUpdate;
   onAction: (action: SessionAction) => Promise<void>;
   onResume: () => void;
@@ -214,6 +216,7 @@ export function Chat({
         </div>
       ) : (
         <Composer
+          fileContext={fileContext}
           preparing={choosingPlan || Boolean(chat.edit)}
           onCancelPlanRevision={revision ? () => setRevisingPlan(null) : undefined}
           chat={{

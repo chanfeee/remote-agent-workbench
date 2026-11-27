@@ -102,6 +102,11 @@ impl Files {
                 revision.as_deref(),
                 &mut self.revisions,
             )?),
+            FileRequest::ReadTail {
+                path,
+                max_bytes,
+                end_offset,
+            } => encode(io::read_tail(&dir, path, *max_bytes, *end_offset)?),
             FileRequest::BeginWrite {
                 path,
                 revision,

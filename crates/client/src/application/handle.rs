@@ -82,6 +82,21 @@ impl SessionHandle {
         self.runtime.revert(before_turn).await
     }
 
+    pub async fn fork(&self) -> Result<Self> {
+        let (runtime, _) = self
+            .runtime
+            .create_from_frontend(
+                "thread/fork",
+                &serde_json::json!({"threadId": self.session().id}),
+            )
+            .await?;
+        Ok(Self::new(
+            runtime,
+            self.program.clone(),
+            self.client.clone(),
+        ))
+    }
+
     pub async fn history(&self, cursor: Option<&str>) -> Result<super::HistoryPage> {
         self.runtime.history(cursor).await
     }

@@ -70,6 +70,17 @@ impl SessionService {
         Ok(page)
     }
 
+    pub async fn tool_output(
+        &self,
+        source: super::ToolOutputSource,
+        offset: usize,
+    ) -> Result<super::ToolOutputChunk> {
+        let program = self.client.0.program().await?;
+        let binding = self.client.0.store.session_binding(&source.session).await?;
+        let output = crate::local::history::read_output(program, binding, source).await?;
+        super::output::chunk(&output, offset)
+    }
+
     pub async fn prepare(&self, options: OpenSession) -> Result<PreparedSession> {
         self.client.0.ensure_open()?;
         let program = self.client.0.program().await?;

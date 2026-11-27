@@ -4,6 +4,7 @@ pub const WORKSPACE_FILES_CAPABILITY: &str = "workspace-files-v1";
 pub const WORKSPACE_SEARCH_CAPABILITY: &str = "workspace-search-v1";
 pub const WORKSPACE_GIT_CAPABILITY: &str = "workspace-git-v1";
 pub const WORKSPACE_REMOVE_RECURSIVE_CAPABILITY: &str = "workspace-remove-recursive-v1";
+pub const WORKSPACE_TAIL_CAPABILITY: &str = "workspace-tail-v1";
 pub const FILE_CHUNK: usize = 128 * 1024;
 pub const MAX_TEXT_FILE: usize = 4 * 1024 * 1024;
 
@@ -18,6 +19,11 @@ pub enum FileRequest {
         path: String,
         offset: u64,
         revision: Option<String>,
+    },
+    ReadTail {
+        path: String,
+        max_bytes: u64,
+        end_offset: Option<u64>,
     },
     BeginWrite {
         path: String,
@@ -91,6 +97,17 @@ pub struct FileChunk {
     pub bytes: Vec<u8>,
     pub revision: String,
     pub length: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileTailChunk {
+    pub path: String,
+    pub text: String,
+    pub start_offset: u64,
+    pub end_offset: u64,
+    pub total_bytes: u64,
+    pub truncated_head: bool,
+    pub revision: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

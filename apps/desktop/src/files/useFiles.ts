@@ -4,7 +4,7 @@ import { transferStore } from '../transfers/store';
 import { overlaps, remotePath, within } from './context';
 import type { FileContext } from '../bridge/files';
 import { readFile } from './preview';
-import { FileTabs, fileKey, type Buffer } from './tabs';
+import { FileTabs, fileKey, isText, type Buffer } from './tabs';
 import { useFileWindows } from './useFileWindows';
 export interface FileChange {
   path: string;
@@ -298,7 +298,8 @@ export function useFiles() {
         if (t.active || t.direction !== 'upload') return;
         for (const tab of store.snapshot()) {
           if (
-            'preview' in tab &&
+            tab.status === 'ready' &&
+            !isText(tab) &&
             tab.server === t.server &&
             !tab.pendingMove &&
             !tab.transferring &&

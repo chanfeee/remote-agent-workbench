@@ -248,6 +248,7 @@ export interface Preferences {
   workspaces_collapsed: boolean;
   files_collapsed: boolean;
   collapsed_nodes: string[];
+  pinned_sessions: string[];
 }
 export interface NativeStatus {
   program: string;

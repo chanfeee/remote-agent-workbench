@@ -2,6 +2,8 @@ import type { CurrentWorkspace, WorkspaceTarget } from '../bridge/files';
 import type { Server, Workspace, WindowTarget } from '../bridge/types';
 import type { ChatSummary } from '../chat/store';
 
+export type SessionMenuAction = 'rename' | 'archive' | 'close' | 'pin' | 'fork' | 'export';
+
 export interface TreeActions {
   onSelectServer: (server: Server) => void;
   onSelectDirectory: (target: WorkspaceTarget) => void;
@@ -16,13 +18,14 @@ export interface TreeActions {
   onAddWorkspace: (server: Server) => void;
   onCreateFolder: (parent: WorkspaceTarget) => void;
   onRemoveWorkspace: (workspace: Workspace) => void;
-  onSessionMenu: (id: string, action: 'rename' | 'archive' | 'close') => void;
+  onSessionMenu: (id: string, action: SessionMenuAction) => void;
   onTerminal: (workspace: Workspace) => void;
   onWindow: (target: WindowTarget) => void;
   report: (error: unknown) => void;
 }
 export interface TreeSelection {
   openSessions: string[];
+  pinnedSessions: string[];
   serverHome: string | null;
   chats: Record<string, ChatSummary>;
   selected: string | null;

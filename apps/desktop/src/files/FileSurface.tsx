@@ -4,8 +4,9 @@ import { call, failure } from '../bridge/client';
 import { captureView } from './editorView';
 import { EditorSkeleton } from './FileLoading';
 import { MarkdownPreview } from './MarkdownPreview';
-import { isMarkdown } from './preview';
-import type { ReadyFile } from './tabs';
+import LogTailPreview from './LogTailPreview';
+import { isMarkdown, scientificPreview } from './preview';
+import { isText, type ReadyFile } from './tabs';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { Download, RotateCw } from 'lucide-react';
 import { ErrorText, IconButton } from '../ui/controls';
@@ -14,6 +15,8 @@ import './preview.css';
 const EditorSurface = lazy(() => import('./EditorSurface'));
 const ConflictModal = lazy(() => import('./EditorSurface').then((module) => ({ default: module.ConflictModal })));
 const ImagePreview = lazy(() => import('./ImagePreview'));
+const NotebookPreview = lazy(() => import('./NotebookPreview'));
+const TablePreview = lazy(() => import('./TablePreview'));
 const PdfPreview = lazy(() => import('./PdfPreview'));
 
 export default function FileSurface({
@@ -52,10 +55,11 @@ export default function FileSurface({
     return () => observer.disconnect();
   }, [panes]);
   const report = useCallback((error: unknown) => setError(failure(error).message), []);
-  const binary = 'preview' in active;
-  const mode = !binary ? (active.mode ?? 'edit') : 'preview';
-  const markdown = !binary && isMarkdown(active.path);
-  const sourceVisible = !markdown || mode !== 'preview';
+  const editable = isText(active);
+  const markdown = editable && isMarkdown(active.path);
+  const scientific = editable ? scientificPreview(active.path) : null;
+  const mode = editable ? (active.mode ?? (scientific ? 'preview' : 'edit')) : 'preview';
+  const sourceVisible = (!markdown && !scientific) || mode !== 'preview';
   const reload = async () => {
     if (
       await dialog.ask({
@@ -69,11 +73,14 @@ export default function FileSurface({
   };
   const actions = (
     <>
-      <IconButton label="Reload preview" disabled={!!active.transferring} onClick={() => onRetry(active.key)}>
-        <RotateCw size={14} />
-      </IconButton>
+      {'preview' in active && (
+        <IconButton label="Reload preview" disabled={!!active.transferring} onClick={() => onRetry(active.key)}>
+          <RotateCw size={14} />
+        </IconButton>
+      )}
       <IconButton
         label="Download file"
+        disabled={!active.context || !!active.transferring || !!active.pendingMove}
         onClick={() => {
           void call('transfer_download', { context: active.context, source: active.path })
             .then((task) => {
@@ -89,8 +96,8 @@ export default function FileSurface({
   return (
     <div className="file-surface">
       {(error || active.locationError) && <ErrorText message={error || active.locationError} />}
-      {!binary && active.refreshError && <ErrorText message={active.refreshError} />}
-      {!binary && active.remoteChange && (
+      {editable && active.refreshError && <ErrorText message={active.refreshError} />}
+      {editable && active.remoteChange && (
         <div className="editor-status remote-change" role="status">
           <span>Changed remotely</span>
           <button
@@ -103,9 +110,9 @@ export default function FileSurface({
         </div>
       )}
       {dialog.dialog}
-      {markdown && (
-        <div className="preview-toolbar" role="group" aria-label="Markdown view">
-          {(['edit', 'preview', 'split'] as const).map((choice) => (
+      {(markdown || scientific) && (
+        <div className="preview-toolbar" role="group" aria-label="File view">
+          {(['edit', 'preview', ...(markdown ? ['split' as const] : [])] as const).map((choice) => (
             <button
               key={choice}
               aria-pressed={mode === choice}
@@ -118,7 +125,7 @@ export default function FileSurface({
         </div>
       )}
       <Suspense fallback={<EditorSkeleton />}>
-        {!binary && compare && active.remoteChange && (!active.conflict || !sourceVisible) && (
+        {editable && compare && active.remoteChange && (!active.conflict || !sourceVisible) && (
           <ConflictModal
             active={active}
             remote={active.remoteChange.text}
@@ -134,7 +141,9 @@ export default function FileSurface({
             }}
           />
         )}
-        {binary ? (
+        {'tail' in active ? (
+          <LogTailPreview key={active.key} file={active} actions={actions} />
+        ) : 'preview' in active ? (
           active.preview.format === 'pdf' ? (
             <PdfPreview file={active} actions={actions} onView={(view) => onPreviewView(active.key, view)} />
           ) : (
@@ -176,6 +185,10 @@ export default function FileSurface({
               />
             )}
             {markdown && mode !== 'edit' && <MarkdownPreview file={active} onOpenFile={onOpenFile} report={report} />}
+            {editable && scientific === 'notebook' && mode === 'preview' && (
+              <NotebookPreview file={active} onOpenFile={onOpenFile} report={report} />
+            )}
+            {editable && scientific === 'table' && mode === 'preview' && <TablePreview file={active} />}
           </div>
         )}
       </Suspense>

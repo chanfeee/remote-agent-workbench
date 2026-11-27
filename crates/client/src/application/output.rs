@@ -106,7 +106,7 @@ impl SessionHandle {
     }
 }
 
-fn chunk(text: &str, offset: usize) -> Result<ToolOutputChunk> {
+pub(super) fn chunk(text: &str, offset: usize) -> Result<ToolOutputChunk> {
     if !text.is_char_boundary(offset) {
         return Err(ClientError::Argument("Invalid tool output offset."));
     }

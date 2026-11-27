@@ -37,7 +37,31 @@ pub(crate) async fn read(
     binding: &SessionBinding,
     cursor: Option<&str>,
 ) -> Result<HistoryPage> {
-    if codex_home()? != Path::new(&binding.codex_home) {
+    let (program, binding, cursor) = (program.clone(), binding.clone(), cursor.map(str::to_owned));
+    let home = binding.codex_home.clone();
+    offline_read(&home, async move {
+        remote_codex_adapter::thread::history::read(&program, &binding, cursor.as_deref()).await
+    })
+    .await
+}
+
+pub(crate) async fn read_output(
+    program: remote_codex_adapter::program::Launch,
+    binding: SessionBinding,
+    source: ToolOutputSource,
+) -> Result<String> {
+    let home = binding.codex_home.clone();
+    offline_read(&home, async move {
+        remote_codex_adapter::thread::history::read_output(&program, &binding, &source).await
+    })
+    .await
+}
+
+async fn offline_read<T: Send + 'static>(
+    home: &str,
+    read: impl Future<Output = std::result::Result<T, Fault>> + Send + 'static,
+) -> Result<T> {
+    if codex_home()? != Path::new(home) {
         return Err(ClientError::Argument(
             "session belongs to another local CODEX_HOME",
         ));
@@ -46,11 +70,10 @@ pub(crate) async fn read(
         .acquire()
         .await
         .expect("offline semaphore remains open");
-    let (program, binding, cursor) = (program.clone(), binding.clone(), cursor.map(str::to_owned));
     // Keep the permit through App Server shutdown even if the preview is discarded.
     Ok(tokio::spawn(async move {
         let _permit = permit;
-        remote_codex_adapter::thread::history::read(&program, &binding, cursor.as_deref()).await
+        read.await
     })
     .await
     .map_err(|_| ClientError::RemoteResponse)??)

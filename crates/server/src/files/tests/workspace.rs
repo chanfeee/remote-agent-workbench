@@ -210,3 +210,115 @@ fn git_status_and_diff_are_scoped_and_paged() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn large_utf8_log_tail_pages_back_without_splitting_characters() -> TestResult {
+    use remote_codex_protocol::FileTailChunk;
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().to_str().ok_or("invalid path")?;
+    let name = "run.log";
+    let text = "🧪\n".repeat(900_000);
+    std::fs::write(root.path().join(name), &text)?;
+    let mut files = Files::default();
+    let mut read =
+        |end_offset, max_bytes| -> std::result::Result<FileTailChunk, Box<dyn std::error::Error>> {
+            Ok(serde_json::from_value(files.dispatch(
+                "owner",
+                workspace,
+                &F::ReadTail {
+                    path: name.into(),
+                    max_bytes,
+                    end_offset,
+                },
+            )?)?)
+        };
+    let tail = read(None, u64::MAX)?;
+    assert!(tail.truncated_head);
+    assert_eq!(tail.end_offset, text.len() as u64);
+    assert_eq!(tail.total_bytes, tail.end_offset);
+    assert_eq!(tail.text, text[tail.start_offset as usize..]);
+    assert!(tail.text.len() <= 256 * 1024);
+    let earlier = read(Some(tail.start_offset), 256 * 1024)?;
+    assert_eq!(earlier.end_offset, tail.start_offset);
+    assert_eq!(earlier.revision, tail.revision);
+    assert_eq!(
+        earlier.text,
+        text[earlier.start_offset as usize..earlier.end_offset as usize]
+    );
+    let inside_scalar = read(Some(7), 64)?;
+    assert_eq!(inside_scalar.text, "🧪\n");
+    assert_eq!(inside_scalar.end_offset, 5);
+    Ok(())
+}
+
+#[test]
+fn tail_rejects_binary_and_malformed_utf8() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().to_str().ok_or("invalid path")?;
+    let mut files = Files::default();
+    let mut binary_with_text_tail = vec![b'x'; 5 * 1024 * 1024];
+    binary_with_text_tail[0] = 0;
+    for bytes in [
+        b"text\0".as_slice(),
+        b"text\xff",
+        b"text\xf0\x9f",
+        &binary_with_text_tail,
+    ] {
+        std::fs::write(root.path().join("binary"), bytes)?;
+        let error = files
+            .dispatch(
+                "owner",
+                workspace,
+                &F::ReadTail {
+                    path: "binary".into(),
+                    max_bytes: 256 * 1024,
+                    end_offset: None,
+                },
+            )
+            .err()
+            .ok_or("expected a binary error")?;
+        assert_eq!(error.code, "FILE_BINARY");
+    }
+    Ok(())
+}
+
+#[test]
+fn staged_writes_keep_binary_attachments_out_of_the_text_write_contract() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().to_str().ok_or("invalid path")?;
+    std::fs::create_dir_all(root.path().join(".remote-codex/attachments"))?;
+    let mut files = Files::default();
+    let png = b"\x89PNG\r\n\x1a\n";
+    for path in ["figure.png", ".remote-codex/attachments/figure.png"] {
+        let stage = files.dispatch(
+            "owner",
+            workspace,
+            &F::BeginWrite {
+                path: path.into(),
+                revision: None,
+                length: png.len() as u64,
+            },
+        )?;
+        let token = stage["token"].as_str().ok_or("missing token")?.to_owned();
+        files.dispatch(
+            "owner",
+            workspace,
+            &F::WriteChunk {
+                token: token.clone(),
+                offset: 0,
+                bytes: png.into(),
+            },
+        )?;
+        let commit = files.dispatch("owner", workspace, &F::CommitWrite { token });
+        if path == "figure.png" {
+            assert_eq!(
+                commit.err().ok_or("expected a text encoding error")?.code,
+                "FILE_ENCODING"
+            );
+        } else {
+            commit?;
+            assert_eq!(std::fs::read(root.path().join(path))?, png);
+        }
+    }
+    Ok(())
+}

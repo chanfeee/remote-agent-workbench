@@ -1,7 +1,7 @@
 use crate::{Checked, Result};
 use cap_std::fs::{Dir, File, MetadataExt, OpenOptions, OpenOptionsExt};
 use remote_codex_protocol::{
-    DirectoryEntry, DirectoryPage, FILE_CHUNK, Fault, FileChunk, MAX_TEXT_FILE,
+    DirectoryEntry, DirectoryPage, FILE_CHUNK, Fault, FileChunk, FileTailChunk, MAX_TEXT_FILE,
 };
 use rustix::fs::{Mode, OFlags, openat};
 use sha2::{Digest, Sha256};
@@ -109,10 +109,14 @@ pub(super) fn open(dir: &Dir, path: &Path) -> Result<File> {
 }
 
 pub(super) fn stamp(file: &File) -> Result<Stamp> {
+    file_stamp(file, MAX_TEXT_FILE as u64)
+}
+
+fn file_stamp(file: &File, max_len: u64) -> Result<Stamp> {
     let meta = file
         .metadata()
         .checked("FILE_READ", "Cannot inspect this file.")?;
-    if !meta.is_file() || meta.len() > MAX_TEXT_FILE as u64 {
+    if !meta.is_file() || meta.len() > max_len {
         return Err(Fault::new(
             "FILE_TOO_LARGE",
             "The editor supports regular UTF-8 files up to 4 MiB.",
@@ -123,6 +127,92 @@ pub(super) fn stamp(file: &File) -> Result<Stamp> {
         len: meta.len(),
         modified: (meta.mtime(), meta.mtime_nsec()),
         changed: (meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+pub(super) fn read_tail(
+    dir: &Dir,
+    path: &str,
+    max_bytes: u64,
+    end_offset: Option<u64>,
+) -> Result<FileTailChunk> {
+    let mut file = open(dir, &relative(path, false)?)?;
+    let before = file_stamp(&file, u64::MAX)?;
+    let end = end_offset.unwrap_or(before.len).min(before.len);
+    let start = end.saturating_sub(max_bytes.min(256 * 1024));
+    file.seek(SeekFrom::Start(start))
+        .checked("FILE_READ", "Cannot seek in this file.")?;
+    let mut bytes = Vec::with_capacity((end - start) as usize);
+    (&mut file)
+        .take(end - start)
+        .read_to_end(&mut bytes)
+        .checked("FILE_READ", "Cannot read this file.")?;
+    if bytes.len() as u64 != end - start {
+        return Err(super::staging::conflict());
+    }
+    // The start may fall inside a UTF-8 code point. A subsequent page ends
+    // at the adjusted start, so it can include that code point in full.
+    let skip = if start == 0 {
+        0
+    } else {
+        bytes
+            .iter()
+            .take(3)
+            .take_while(|byte| **byte & 0xc0 == 0x80)
+            .count()
+    };
+    let invalid = || Fault::new("FILE_BINARY", "The tail viewer supports UTF-8 text files.");
+    if bytes.contains(&0) {
+        return Err(invalid());
+    }
+    let text = match std::str::from_utf8(&bytes[skip..]) {
+        Ok(text) => text,
+        Err(error) if error.error_len().is_none() && end < before.len => {
+            let boundary = skip + error.valid_up_to();
+            let partial = &bytes[boundary..];
+            let width = partial[0].leading_ones() as usize;
+            let remaining = width - partial.len();
+            if before.len - end < remaining as u64 {
+                return Err(invalid());
+            }
+            let mut scalar = [0; 4];
+            scalar[..partial.len()].copy_from_slice(partial);
+            file.read_exact(&mut scalar[partial.len()..width])
+                .checked("FILE_READ", "Cannot read this file.")?;
+            std::str::from_utf8(&scalar[..width]).map_err(|_| invalid())?;
+            std::str::from_utf8(&bytes[skip..boundary]).map_err(|_| invalid())?
+        }
+        Err(_) => return Err(invalid()),
+    };
+    // Sample the header too, so a binary file with an ASCII suffix is rejected.
+    // Only the sampled ranges are inspected, even for multi-gigabyte logs.
+    if start > 0 {
+        let mut header = [0; 4096];
+        let prefix = &mut header[..start.min(4096) as usize];
+        file.seek(SeekFrom::Start(0))
+            .checked("FILE_READ", "Cannot seek in this file.")?;
+        file.read_exact(prefix)
+            .checked("FILE_READ", "Cannot read this file.")?;
+        if prefix.contains(&0) {
+            return Err(invalid());
+        }
+    }
+    if file_stamp(&file, u64::MAX)? != before {
+        return Err(super::staging::conflict());
+    }
+    let start_offset = start + skip as u64;
+    Ok(FileTailChunk {
+        path: path.into(),
+        text: text.into(),
+        start_offset,
+        end_offset: start_offset + text.len() as u64,
+        total_bytes: before.len,
+        truncated_head: start_offset > 0,
+        // This metadata revision fences paging without hashing the full log.
+        revision: format!(
+            "tail:{:?}:{:?}:{:?}:{}",
+            before.identity, before.modified, before.changed, before.len,
+        ),
     })
 }
 

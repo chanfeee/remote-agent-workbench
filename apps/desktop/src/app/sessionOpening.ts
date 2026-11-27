@@ -80,6 +80,15 @@ export async function prepareSession(
     }
   }
   if (result.status !== 'open') return null;
+  attachOpenedSession({ chats, refresh, report }, result, server);
+  return { workspace: current, id: result.session.id };
+}
+
+export function attachOpenedSession(
+  { chats, refresh, report }: Pick<Services, 'chats' | 'refresh' | 'report'>,
+  result: Extract<SessionOpened, { status: 'open' }>,
+  server: string,
+) {
   chats.register(result, server);
   void call('session_stream_ready', {
     streamId: result.stream_id,
@@ -88,5 +97,4 @@ export async function prepareSession(
   }).catch(report);
   void chats.loadHistory(result.session.id).catch(report);
   void refresh().catch(report);
-  return { workspace: current, id: result.session.id };
 }

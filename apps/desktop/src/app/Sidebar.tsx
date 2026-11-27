@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { call } from '../bridge/client';
 import type { Server, Workspace } from '../bridge/types';
 import type { WorkspaceTarget } from '../bridge/files';
+import { downloadSessionMarkdown } from '../chat/exportMarkdown';
 import type { useChats } from '../chat/useChats';
 import { FileTree } from '../files/FileTree';
 import { fileKey } from '../files/tabs';
@@ -28,6 +29,7 @@ export function Sidebar({
   fileRevision,
   transfers,
   onSettings,
+  onForkSession,
   onAddServer,
   onEditServer,
   onAddWorkspace,
@@ -56,10 +58,11 @@ export function Sidebar({
   >;
   fileActions: Pick<ReturnType<typeof useFileActions>, 'create' | 'change' | 'move'>;
   resources: Pick<ReturnType<typeof useResourceActions>, 'removeWorkspace' | 'removeServer'>;
-  chats: Pick<ReturnType<typeof useChats>, 'chats' | 'metadata'>;
+  chats: Pick<ReturnType<typeof useChats>, 'chats' | 'metadata' | 'store'>;
   files: Pick<ReturnType<typeof useFiles>, 'open' | 'moveWindow' | 'refresh'>;
   fileRevision: number;
   transfers: TransferActions;
+  onForkSession: (id: string) => void;
   onSettings: (tab?: 'General' | 'Updates') => void;
   onAddServer: () => void;
   onEditServer: (server: Server) => void;
@@ -98,6 +101,8 @@ export function Sidebar({
               catalog={app.catalog}
               openSessions={app.catalog.open_session_ids}
               chats={chats.chats}
+              store={chats.store}
+              pinnedSessions={p.pinned_sessions}
               serverHome={nav.serverHome?.id ?? null}
               onSelectServer={(server) => nav.selectServer(server.id)}
               selected={nav.opening?.id ?? nav.selected}
@@ -118,9 +123,21 @@ export function Sidebar({
               onAddWorkspace={onAddWorkspace}
               onCreateFolder={setNewFolder}
               onRemoveWorkspace={(w) => run(resources.removeWorkspace(w))}
-              onSessionMenu={(id, action) =>
-                run(chats.metadata(id, action, app.catalog.sessions.find((c) => c.session.id === id)?.session.title))
-              }
+              onSessionMenu={(id, action) => {
+                if (action === 'pin') {
+                  app.changePreferences(({ pinned_sessions }) => ({
+                    pinned_sessions: pinned_sessions.includes(id)
+                      ? pinned_sessions.filter((entry) => entry !== id)
+                      : [...pinned_sessions, id],
+                  }));
+                } else if (action === 'fork') onForkSession(id);
+                else if (action === 'export') {
+                  const server =
+                    chats.chats[id]?.server ?? app.catalog.sessions.find((c) => c.session.id === id)?.server;
+                  run(downloadSessionMarkdown(id, server));
+                } else
+                  run(chats.metadata(id, action, app.catalog.sessions.find((c) => c.session.id === id)?.session.title));
+              }}
               onTerminal={onTerminal}
               onWindow={(target) => run(call('new_window', { target }))}
               report={app.report}

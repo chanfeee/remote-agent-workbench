@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { SessionHome } from '../src/app/SessionHome';
 import type { Catalog } from '../src/bridge/types';
+import { ChatStore } from '../src/chat/store';
 import { ConnectionTree } from '../src/navigation/ConnectionTree';
 
 const noop = () => {};
@@ -25,6 +26,7 @@ const actions = {
 };
 
 export function ActivityFixture() {
+  const [store] = useState(() => new ChatStore());
   const [catalog, setCatalog] = useState<Catalog>(() => {
     const now = Math.floor(Date.now() / 1000);
     return {
@@ -77,6 +79,8 @@ export function ActivityFixture() {
             collapsed={collapsed}
             onCollapsed={setCollapsed}
             openSessions={[]}
+            pinnedSessions={[]}
+            store={store}
             serverHome={null}
             chats={{}}
             selected={selected}

@@ -11,7 +11,7 @@ import { useDirectoryFiles } from '../files/useDirectoryFiles';
 import { workspaceAncestorKeys } from '../navigation/workspaceTree';
 import type { useDialog } from '../ui/useDialog';
 import { locationTarget, type NavigationLocation } from './navigationLocation';
-import { prepareSession, type Opened } from './sessionOpening';
+import { attachOpenedSession, prepareSession, type Opened } from './sessionOpening';
 import type { useApplication } from './useApplication';
 import { useWorkspaceAccess } from './useWorkspaceAccess';
 export function useNavigation(
@@ -21,7 +21,7 @@ export function useNavigation(
   >,
   chats: Pick<
     ReturnType<typeof useChats>,
-    'store' | 'chats' | 'register' | 'action' | 'update' | 'close' | 'loadHistory'
+    'store' | 'chats' | 'register' | 'action' | 'update' | 'close' | 'loadHistory' | 'fork'
   >,
   dialog: Pick<ReturnType<typeof useDialog>, 'ask'>,
   files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts' | 'open'>,
@@ -52,6 +52,7 @@ export function useNavigation(
   const workspace =
     location.kind === 'workspace' || location.kind === 'session' ? location.workspace : (connection?.value ?? null);
   const sessions = useRef(new Map<string, Promise<Opened | null>>());
+  const forks = useRef(new Set<string>());
   const activate = (value: CurrentWorkspace, id: string | null) => {
     activeDraft.current = null;
     setBusy(false);
@@ -147,6 +148,26 @@ export function useNavigation(
       if (epoch === selection.current) setBusy(false);
     }
   };
+  const forkSession = async (id: string) => {
+    if (forks.current.has(id)) return;
+    const source = chats.store.get(id);
+    if (!source || source.closed) throw new Error('Open the source session before forking.');
+    forks.current.add(id);
+    const epoch = ++selection.current;
+    setOpening(null);
+    setBusy(true);
+    app.setError('');
+    try {
+      const current = await connect(source.server, source.session.cwd);
+      if (epoch !== selection.current) return;
+      const fork = await chats.fork(id);
+      attachOpenedSession({ chats, refresh: app.refresh, report: app.report }, fork, source.server);
+      if (epoch === selection.current) activate(current, fork.session.id);
+    } finally {
+      forks.current.delete(id);
+      if (epoch === selection.current) setBusy(false);
+    }
+  };
   const restored = useRef(false);
   useEffect(() => {
     if (!app.ready || restored.current) return;
@@ -199,6 +220,7 @@ export function useNavigation(
     drafts,
     draftKey,
     newSession,
+    forkSession,
     connectFiles: () => {
       if (browsing) return directoryFiles.connect();
       if (!target) return Promise.reject(new Error('Choose a workspace first.'));

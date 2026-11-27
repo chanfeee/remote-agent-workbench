@@ -2,15 +2,17 @@ use super::ServerService;
 use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
 use remote_codex_protocol::{
     DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
-    WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY,
+    WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY,
 };
 pub use remote_codex_protocol::{
-    FileSearchPage, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+    FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
 };
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+pub const MAX_ATTACHMENT_BYTES: usize = remote_codex_protocol::MAX_TEXT_FILE;
 
 /// Access to one remote directory, independent of saved workspaces.
 #[derive(Clone)]
@@ -130,6 +132,23 @@ impl FileHandle {
             revision: revision.ok_or(ClientError::RemoteResponse)?,
         })
     }
+    pub async fn read_tail(
+        &self,
+        path: &str,
+        max_bytes: u64,
+        end_offset: Option<u64>,
+    ) -> Result<FileTailChunk> {
+        self.capability_call(
+            WORKSPACE_TAIL_CAPABILITY,
+            FileRequest::ReadTail {
+                path: path.into(),
+                max_bytes,
+                end_offset,
+            },
+        )
+        .await
+    }
+
     /// Read a preview without exposing remote paths to the local WebView.
     pub async fn read_preview(&self, path: &str) -> Result<Vec<u8>> {
         let _guard = self.operation_lock().await?;
@@ -137,15 +156,84 @@ impl FileHandle {
         crate::transfers::preview::read(&self.0.remote, &self.0.path, path).await
     }
     pub async fn write(&self, path: &str, text: &str, revision: Option<String>) -> Result<String> {
+        self.write_binary(path, text.as_bytes(), revision).await
+    }
+
+    pub async fn upload_attachment(&self, name: &str, bytes: &[u8]) -> Result<String> {
+        let extension = match bytes {
+            [137, b'P', b'N', b'G', 13, 10, 26, 10, ..] => "png",
+            [255, 216, 255, ..] => "jpg",
+            [
+                b'R',
+                b'I',
+                b'F',
+                b'F',
+                _,
+                _,
+                _,
+                _,
+                b'W',
+                b'E',
+                b'B',
+                b'P',
+                ..,
+            ] => "webp",
+            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => "gif",
+            _ => {
+                return Err(ClientError::Argument(
+                    "Choose a PNG, JPEG, WebP, or GIF image.",
+                ));
+            }
+        };
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(ClientError::Argument("Images must be 4 MiB or smaller."));
+        }
+        for directory in [".remote-codex", ".remote-codex/attachments"] {
+            if let Err(error) = self.create_directory(directory).await {
+                // Existing directories are expected, including after a concurrent upload.
+                if error.code() != "FILE_CREATE" || self.list(directory).await.is_err() {
+                    return Err(error);
+                }
+            }
+        }
+        let stem: String = name
+            .rsplit_once('.')
+            .map_or(name, |(stem, _)| stem)
+            .chars()
+            .take(80)
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let time = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| ClientError::Argument("The local clock is before the Unix epoch."))?
+            .as_millis();
+        let id = uuid::Uuid::new_v4();
+        let path = format!(".remote-codex/attachments/{time}-{id}-{stem}.{extension}");
+        self.write_binary(&path, bytes, None).await?;
+        Ok(path)
+    }
+
+    async fn write_binary(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        revision: Option<String>,
+    ) -> Result<String> {
         let _guard = self.operation_lock().await?;
-        if text.len() > remote_codex_protocol::MAX_TEXT_FILE {
+        if bytes.len() > remote_codex_protocol::MAX_TEXT_FILE {
             return Err(ClientError::Argument("File exceeds 4 MiB."));
         }
         let opened = self
             .call(FileRequest::BeginWrite {
                 path: path.into(),
                 revision,
-                length: text.len() as u64,
+                length: bytes.len() as u64,
             })
             .await?;
         let token = opened["token"]
@@ -153,11 +241,7 @@ impl FileHandle {
             .ok_or(ClientError::RemoteResponse)?
             .to_owned();
         let result = async {
-            for (index, bytes) in text
-                .as_bytes()
-                .chunks(remote_codex_protocol::FILE_CHUNK)
-                .enumerate()
-            {
+            for (index, bytes) in bytes.chunks(remote_codex_protocol::FILE_CHUNK).enumerate() {
                 self.call(FileRequest::WriteChunk {
                     token: token.clone(),
                     offset: (index * remote_codex_protocol::FILE_CHUNK) as u64,

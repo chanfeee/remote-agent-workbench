@@ -1,9 +1,15 @@
-import { call, operationId } from '../bridge/client';
+import { call, failure, operationId } from '../bridge/client';
+import type { FileTailChunk } from '../bridge/files';
 import type { TextFile } from '../bridge/types';
 
 export interface PreviewContent {
   preview: { format: 'pdf' | 'image'; mime: string; data: ArrayBuffer };
 }
+export interface TailContent {
+  tail: FileTailChunk;
+}
+export type FileContent = TextFile | PreviewContent | TailContent;
+
 const images: Record<string, string> = {
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -35,8 +41,24 @@ export async function readPreview(context: string, path: string, signal: AbortSi
     signal.removeEventListener('abort', cancel);
   }
 }
-export async function readFile(context: string, path: string, signal: AbortSignal): Promise<TextFile | PreviewContent> {
+export function scientificPreview(path: string) {
+  if (/\.ipynb$/i.test(path)) return 'notebook';
+  if (/\.[ct]sv$/i.test(path)) return 'table';
+  return null;
+}
+
+export const readTail = (context: string, path: string, endOffset: number | null = null) =>
+  call('file_read_tail', { context, path, maxBytes: 256 * 1024, endOffset });
+
+export async function readFile(context: string, path: string, signal: AbortSignal): Promise<FileContent> {
+  signal.throwIfAborted();
   const type = previewType(path);
-  if (!type) return call('file_read', { context, path });
-  return { preview: { ...type, data: await readPreview(context, path, signal) } };
+  if (type) return { preview: { ...type, data: await readPreview(context, path, signal) } };
+  try {
+    return await call('file_read', { context, path });
+  } catch (error) {
+    if (failure(error).code !== 'FILE_TOO_LARGE') throw error;
+    signal.throwIfAborted();
+    return { tail: await readTail(context, path) };
+  }
 }

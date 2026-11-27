@@ -32,6 +32,7 @@ const preferences: Preferences = {
   workspaces_collapsed: false,
   files_collapsed: false,
   collapsed_nodes: [],
+  pinned_sessions: [],
 };
 const extensions: ExtensionCatalog = {
   local: {

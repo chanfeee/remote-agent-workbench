@@ -13,18 +13,17 @@ export function useFileWindows(store: FileTabs) {
     if (buffer.transferring) return pending.current.get(buffer.transferring) ?? Promise.resolve();
     const transfer = operationId();
     const identity = { server: buffer.server, root: buffer.root, path: buffer.path };
-    const document: FileDocument =
-      'preview' in buffer
-        ? { ...identity, kind: 'preview', previewView: buffer.previewView }
-        : {
-            ...identity,
-            kind: 'text',
-            text: buffer.text,
-            original: buffer.original,
-            revision: buffer.revision,
-            view: captureView(key) ?? buffer.view,
-            mode: buffer.mode,
-          };
+    const document: FileDocument = !isText(buffer)
+      ? { ...identity, kind: 'preview', previewView: 'preview' in buffer ? buffer.previewView : undefined }
+      : {
+          ...identity,
+          kind: 'text',
+          text: buffer.text,
+          original: buffer.original,
+          revision: buffer.revision,
+          view: captureView(key) ?? buffer.view,
+          mode: buffer.mode,
+        };
     store.setTransfer(key, transfer);
     const task = call('new_window', { target: { kind: 'file', context: buffer.context, transfer, document } })
       .then(() => {

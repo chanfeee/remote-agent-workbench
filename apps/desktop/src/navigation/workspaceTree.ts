@@ -25,6 +25,7 @@ export function buildWorkspaceTree(
   server: TreeServer,
   workspaces: Workspace[],
   sessions: CachedSession[] = [],
+  pinned: ReadonlySet<string> = new Set(),
 ): PathNode[] {
   const root = directory('/');
   for (const workspace of workspaces) {
@@ -62,7 +63,11 @@ export function buildWorkspaceTree(
       workspace: node.workspace,
       children: [...node.children.values()].sort(compare).map((child) => project(child, node.path)),
       sessions: node.workspace
-        ? (byPath.get(node.path) ?? []).sort((a, b) => compareActivity(a.session, b.session))
+        ? (byPath.get(node.path) ?? []).sort(
+            (a, b) =>
+              Number(pinned.has(b.session.id)) - Number(pinned.has(a.session.id)) ||
+              compareActivity(a.session, b.session),
+          )
         : [],
     };
   };
@@ -72,14 +77,25 @@ export function buildWorkspaceTree(
 }
 
 /** Filter the projected tree so searching never changes compact path boundaries. */
-export function filterWorkspaceTree(nodes: PathNode[], query: string): PathNode[] {
+export function filterWorkspaceTree(
+  nodes: PathNode[],
+  query: string,
+  messagesFor?: (id: string) => readonly { text: string }[] | undefined,
+): PathNode[] {
   const search = query.toLowerCase();
-  return nodes.flatMap((node) => {
-    if (node.path.toLowerCase().includes(search)) return [node];
-    const children = filterWorkspaceTree(node.children, query);
-    const sessions = node.sessions.filter((entry) => entry.session.title.toLowerCase().includes(search));
-    return children.length || sessions.length ? [{ ...node, children, sessions }] : [];
-  });
+  const matches = (text: string) => text.toLowerCase().includes(search);
+  const filter = (nodes: PathNode[]): PathNode[] =>
+    nodes.flatMap((node) => {
+      if (matches(node.path)) return [node];
+      const children = filter(node.children);
+      const sessions = node.sessions.filter(
+        ({ session }) =>
+          [session.title, session.cwd, session.id].some(matches) ||
+          messagesFor?.(session.id)?.some((item) => matches(item.text)),
+      );
+      return children.length || sessions.length ? [{ ...node, children, sessions }] : [];
+    });
+  return filter(nodes);
 }
 
 /** Include both roles: a saved workspace may also be an ancestor of another workspace. */

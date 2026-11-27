@@ -1,4 +1,7 @@
-use crate::{error::Result, state::AppState};
+use crate::{
+    error::{Error, Result},
+    state::AppState,
+};
 use remote_codex_client::application::*;
 use serde::Deserialize;
 use tauri::{State, WebviewWindow};
@@ -37,6 +40,70 @@ pub(crate) async fn file_read(
 ) -> Result<TextFile> {
     Ok(state.window(&window)?.files(&context)?.read(&path).await?)
 }
+#[tauri::command]
+pub(crate) async fn file_read_tail(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    path: String,
+    max_bytes: u64,
+    end_offset: Option<u64>,
+) -> Result<FileTailChunk> {
+    Ok(state
+        .window(&window)?
+        .files(&context)?
+        .read_tail(&path, max_bytes, end_offset)
+        .await?)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AttachmentInput {
+    Image { name: String, bytes: Vec<u8> },
+    Drop { token: String },
+}
+
+#[tauri::command]
+pub(crate) async fn file_upload_attachment(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    input: AttachmentInput,
+) -> Result<Vec<String>> {
+    use tokio::io::AsyncReadExt;
+    let owner = state.window(&window)?;
+    let files = owner.files(&context)?;
+    match input {
+        AttachmentInput::Image { name, bytes } => {
+            Ok(vec![files.upload_attachment(&name, &bytes).await?])
+        }
+        AttachmentInput::Drop { token } => {
+            let mut uploaded = Vec::new();
+            let unreadable = |_| Error::new("ATTACHMENT_READ", "Cannot read the dropped image.");
+            for path in owner.grants.take(&token)? {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or_else(|| {
+                        Error::new("ATTACHMENT_NAME", "This image filename is not supported.")
+                    })?;
+                let metadata = tokio::fs::metadata(&path).await.map_err(unreadable)?;
+                if !metadata.is_file() || metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
+                    return Err(Error::new("ATTACHMENT_SIZE", "Choose images up to 4 MiB."));
+                }
+                let file = tokio::fs::File::open(&path).await.map_err(unreadable)?;
+                let mut bytes = Vec::with_capacity(metadata.len() as usize);
+                file.take(MAX_ATTACHMENT_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+                    .await
+                    .map_err(unreadable)?;
+                uploaded.push(files.upload_attachment(name, &bytes).await?);
+            }
+            Ok(uploaded)
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn file_write(
     window: WebviewWindow,

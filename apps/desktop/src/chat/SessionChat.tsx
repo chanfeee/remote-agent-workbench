@@ -7,6 +7,7 @@ import type { useChats } from './useChats';
 
 export function SessionChat({
   id,
+  fileContext,
   controller,
   onResume,
   onFreshPlan,
@@ -15,6 +16,7 @@ export function SessionChat({
   report,
 }: {
   id: string | null;
+  fileContext?: string;
   controller: Pick<
     ReturnType<typeof useChats>,
     'store' | 'update' | 'action' | 'loadHistory' | 'revert' | 'reloadEdit'
@@ -56,6 +58,7 @@ export function SessionChat({
   );
   return (
     <Chat
+      fileContext={fileContext}
       key={id ?? 'empty'}
       chat={chat}
       update={change}

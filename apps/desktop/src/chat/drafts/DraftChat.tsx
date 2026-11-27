@@ -13,10 +13,12 @@ import type { DraftSubmission } from './submit';
 
 export function DraftChat({
   draftKey,
+  fileContext,
   store,
   submit,
 }: {
   draftKey: string;
+  fileContext?: string;
   store: DraftStore;
   submit: (key: string, action: DraftSubmission) => Promise<void>;
 }) {
@@ -89,6 +91,7 @@ export function DraftChat({
         </div>
       </div>
       <Composer
+        fileContext={fileContext}
         focusRequest={draft.focus}
         errorMessage={draft.pending ? '' : draft.error}
         ownsSubmissionDraft

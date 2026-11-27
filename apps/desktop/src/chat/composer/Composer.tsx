@@ -1,4 +1,4 @@
-import { Activity, ArrowUp, ListTodo, Square, X } from 'lucide-react';
+import { Activity, ArrowUp, Image, ListTodo, Square, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { failure } from '../../bridge/client';
@@ -9,8 +9,11 @@ import { changeMode } from './actions';
 import { GoalProgress } from './GoalProgress';
 import type { ComposerState } from './model';
 import { SettingsMenu, type SettingsMenuName } from './SettingsMenu';
+import { hasImage, hasImageItem, useAttachments } from './useAttachments';
+import { useFileCompletion } from './useFileCompletion';
 export function Composer({
   chat,
+  fileContext,
   setDraft,
   setComposerMode,
   preparing = false,
@@ -23,6 +26,7 @@ export function Composer({
   onStatus,
 }: {
   chat: ComposerState;
+  fileContext?: string;
   setDraft: (text: string, expected?: string) => void;
   setComposerMode: (mode: ComposerMode) => void;
   preparing?: boolean;
@@ -35,6 +39,10 @@ export function Composer({
   onStatus: () => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const area = useRef<HTMLDivElement>(null);
+  const attachments = useAttachments(fileContext, area);
+  const completion = useFileCompletion(fileContext, chat.draft, input, setDraft);
+  const hasMessage = !!chat.draft.trim() || attachments.files.length > 0;
   const composing = useRef(false);
   const pending = useRef(false);
   const [operation, setOperation] = useState<'action' | 'recoveryMessage' | null>(null);
@@ -96,20 +104,26 @@ export function Composer({
     setDismissed(true);
   };
   const submit = async () => {
-    if (pending.current || preparing || !chat.draft.trim()) return;
+    if (pending.current || preparing || attachments.pending || !hasMessage) return;
     const parsed = commandInput(chat.draft);
     if (parsed) {
       await command(parsed.name, parsed.argument);
       return;
     }
     if (!canSend) return;
-    const text = chat.draft.trim();
+    const paths = attachments.files;
+    const references = paths.map((path) => `@${path}`).join(' ');
+    const text = [chat.draft.trim(), references].filter(Boolean).join('\n\n');
     await execute(
       async () => {
         if (newGoal) {
           await onAction({ action: 'goal', goal: { action: 'set', objective: text, token_budget: null } });
           if (!ownsSubmissionDraft) setDraft('', chat.draft);
-        } else await onAction(chat.turn ? { action: 'steer', turn: chat.turn, text } : { action: 'submit', text });
+        } else {
+          await onAction(chat.turn ? { action: 'steer', turn: chat.turn, text } : { action: 'submit', text });
+          if (paths.length && !ownsSubmissionDraft) setDraft('', chat.draft);
+        }
+        attachments.remove(paths);
         input.current?.focus();
       },
       !ready && !chat.turn && !ownsSubmissionDraft ? 'recoveryMessage' : 'action',
@@ -131,7 +145,22 @@ export function Composer({
           }}
         />
       )}
-      <div className="composer">
+      <div
+        className="composer"
+        ref={area}
+        data-composer-drop={fileContext ? '' : undefined}
+        onDragOver={(event) => {
+          if (fileContext && (hasImageItem(event.dataTransfer) || event.dataTransfer.types.includes('Files'))) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+          }
+        }}
+        onDrop={(event) => {
+          if (!fileContext || !event.dataTransfer.files.length) return;
+          event.preventDefault();
+          void attachments.upload(Array.from(event.dataTransfer.files));
+        }}
+      >
         {onCancelPlanRevision && (
           <div className="plan-revision" role="status">
             <ListTodo size={15} />
@@ -144,7 +173,31 @@ export function Composer({
             </IconButton>
           </div>
         )}
-        {available.length > 0 && (
+        {completion.menu}
+        {!!attachments.files.length && (
+          <div className="composer-attachments" aria-label="Attached images">
+            {attachments.files.map((path) => (
+              <span className="composer-attachment" key={path}>
+                <Image size={14} aria-hidden="true" />
+                <span title={path}>
+                  {path
+                    .split('/')
+                    .at(-1)
+                    ?.replace(/^\d+-[a-f0-9-]{36}-/, '')}
+                </span>
+                <IconButton label="Remove attached image" onClick={() => attachments.remove([path])}>
+                  <X size={12} />
+                </IconButton>
+              </span>
+            ))}
+          </div>
+        )}
+        {attachments.pending && (
+          <small className="composer-uploading" role="status">
+            Uploading images…
+          </small>
+        )}
+        {!completion.controls && available.length > 0 && (
           <div className="slash-menu" role="listbox" id="composer-commands" aria-label="Commands">
             {available.map((item, index) => (
               <button
@@ -180,26 +233,47 @@ export function Composer({
                     ? 'Ask for follow-up changes…'
                     : 'Ask Codex to build, fix or explore…'
           }
-          aria-controls={available.length ? 'composer-commands' : undefined}
-          aria-expanded={available.length > 0}
+          aria-controls={completion.controls ?? (available.length ? 'composer-commands' : undefined)}
+          aria-expanded={Boolean(completion.controls || available.length)}
           aria-autocomplete="list"
-          aria-activedescendant={available[selected] ? `command-${available[selected].name}` : undefined}
+          aria-activedescendant={
+            completion.selected ?? (available[selected] ? `command-${available[selected].name}` : undefined)
+          }
           value={chat.draft}
+          onSelect={(event) => completion.selection(event.currentTarget)}
+          onFocus={(event) => completion.selection(event.currentTarget)}
+          onBlur={completion.dismiss}
+          onPaste={(event) => {
+            if (!fileContext) return;
+            const images = Array.from(event.clipboardData.items)
+              .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+              .flatMap((item) => item.getAsFile() ?? []);
+            const files = images.length ? images : Array.from(event.clipboardData.files);
+            if (!hasImage(files)) return;
+            event.preventDefault();
+            void attachments.upload(files);
+          }}
           onChange={(event) => {
             setDraft(event.target.value);
+            completion.selection(event.currentTarget);
+            completion.reset();
             setSelected(0);
             setDismissed(false);
           }}
           onCompositionStart={() => {
             composing.current = true;
+            completion.setComposing(true);
           }}
-          onCompositionEnd={() => {
+          onCompositionEnd={(event) => {
             composing.current = false;
+            completion.setComposing(false);
+            completion.selection(event.currentTarget);
           }}
           onKeyDown={(event) => {
             // WebKit can end composition before the candidate-confirming Enter.
             // That key still carries the IME marker even when isComposing is false.
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
+            if (completion.onKey(event)) return;
             if (available.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
               event.preventDefault();
               setSelected((n) => (n + (event.key === 'ArrowDown' ? 1 : -1) + available.length) % available.length);
@@ -235,7 +309,7 @@ export function Composer({
           <div className="composer-send-controls">
             {(chat.turn || reconnectingMessage) && (
               <IconButton
-                className={!chat.draft.trim() ? 'send' : ''}
+                className={!hasMessage ? 'send' : ''}
                 label={reconnectingMessage ? 'Cancel message' : 'Stop task'}
                 disabled={busy && !reconnectingMessage}
                 onClick={() => {
@@ -249,7 +323,7 @@ export function Composer({
                 <Square size={13} fill="currentColor" />
               </IconButton>
             )}
-            {(!chat.turn || chat.draft.trim()) && (
+            {(!chat.turn || hasMessage) && (
               <IconButton
                 className="send"
                 label={
@@ -261,7 +335,9 @@ export function Composer({
                         ? 'Start goal'
                         : 'Send message'
                 }
-                disabled={busy || preparing || !chat.draft.trim() || (!canSend && !commandInput(chat.draft))}
+                disabled={
+                  busy || preparing || attachments.pending || !hasMessage || (!canSend && !commandInput(chat.draft))
+                }
                 onClick={() => {
                   void submit().catch(() => {});
                 }}
@@ -273,7 +349,7 @@ export function Composer({
         </div>
       </div>
       {details}
-      <ErrorText message={errorMessage ?? error} />
+      <ErrorText message={attachments.error || completion.error || errorMessage || error} />
     </div>
   );
 }

@@ -238,6 +238,8 @@ function Fixture() {
           catalog={app.catalog}
           serverHome={null}
           openSessions={[]}
+          pinnedSessions={app.preferences.pinned_sessions}
+          store={chats.store}
           onSelectDirectory={noop}
           onSelectServer={noop}
           chats={chats.chats}

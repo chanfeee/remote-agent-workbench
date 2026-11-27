@@ -36,7 +36,8 @@ pub use authentication::ServerAuthentication;
 pub use directory::DirectoryBrowser;
 pub use extensions::{ExtensionCatalog, ExtensionEntry, ExtensionSource};
 pub use files::{
-    FileHandle, FileSearchPage, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+    FileHandle, FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, MAX_ATTACHMENT_BYTES,
+    RemoveTreeResult, TextSearchPage,
 };
 pub use native::{LoginStart, NativeHandle, NativeService, NativeStatus};
 pub use project_mcp::{ProjectMcpConfig, ProjectMcpServer};
@@ -268,5 +269,4 @@ impl State {
             sha256: &self.options.service.sha256,
         }
     }
-
 }

@@ -24,6 +24,7 @@ export const preferences: Preferences = {
   workspaces_collapsed: false,
   files_collapsed: false,
   collapsed_nodes: [],
+  pinned_sessions: [],
 };
 export const update: UpdateSnapshot = {
   mode: 'notify',

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Circle, MessageSquare } from 'lucide-react';
+import { ChevronDown, ChevronRight, Circle, MessageSquare, Pin } from 'lucide-react';
 import type { CachedSession, Workspace } from '../bridge/types';
 import { LastActive } from '../chat/LastActive';
 import { Menu, type MenuItem } from '../ui/controls';
@@ -116,6 +116,7 @@ function SessionRow({
   actions,
 }: TreeContext & { entry: CachedSession; workspace: Workspace; level: number }) {
   const chat = selection.chats[session.id];
+  const pinned = selection.pinnedSessions.includes(session.id);
   const items: MenuItem[] = [
     { label: 'Open session', action: () => actions.onSelectSession(workspace.server, session.id, workspace.path) },
     {
@@ -123,6 +124,9 @@ function SessionRow({
       action: () => actions.onWindow({ kind: 'session', id: session.id }),
       disabled: selection.openSessions.includes(session.id) || Boolean(chat && !chat.closed),
     },
+    { label: pinned ? 'Unpin' : 'Pin', action: () => actions.onSessionMenu(session.id, 'pin') },
+    { label: 'Fork session', action: () => actions.onSessionMenu(session.id, 'fork'), disabled: !chat || chat.closed },
+    { label: 'Export Markdown', action: () => actions.onSessionMenu(session.id, 'export') },
     { label: 'Rename…', action: () => actions.onSessionMenu(session.id, 'rename') },
     { label: 'Archive', action: () => actions.onSessionMenu(session.id, 'archive') },
     {
@@ -156,6 +160,7 @@ function SessionRow({
               <MessageSquare size={13} />
             )}
             <span>{session.title || 'New conversation'}</span>
+            {pinned && <Pin size={12} aria-label="Pinned session" />}
             <LastActive timestamp={session.updated_at} />
           </button>
           <Menu items={items} />

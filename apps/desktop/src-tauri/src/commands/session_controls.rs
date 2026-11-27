@@ -1,5 +1,5 @@
 use crate::{
-    error::Result,
+    error::{Error, Result},
     state::{AppState, unavailable},
 };
 use remote_codex_client::application::*;
@@ -119,11 +119,28 @@ pub(crate) async fn session_tool_output(
     source: ToolOutputSource,
     offset: usize,
 ) -> Result<ToolOutputChunk> {
-    Ok(state
-        .window(&window)?
-        .session(&id)?
-        .tool_output(source, offset)
-        .await?)
+    if id != source.session {
+        return Err(Error::new(
+            "SESSION_MISMATCH",
+            "Tool output belongs to another session.",
+        ));
+    }
+    let context = state.window(&window)?;
+    let live = context
+        .sessions
+        .lock()
+        .map_err(|_| unavailable())?
+        .get(&id)
+        .cloned();
+    Ok(if let Some(live) = live {
+        live.tool_output(source, offset).await?
+    } else {
+        context
+            .client
+            .sessions()
+            .tool_output(source, offset)
+            .await?
+    })
 }
 
 #[tauri::command]

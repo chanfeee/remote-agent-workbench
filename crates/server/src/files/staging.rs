@@ -4,7 +4,7 @@ use cap_std::fs::{Dir, File, OpenOptions, OpenOptionsExt};
 use remote_codex_protocol::{Fault, MAX_TEXT_FILE};
 use std::{
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -17,6 +17,7 @@ pub(super) struct Staged {
     temporary: Option<PathBuf>,
     file: File,
     expected: Option<String>,
+    binary_attachment: bool,
     length: u64,
     written: u64,
 }
@@ -40,6 +41,13 @@ impl Staged {
         } else {
             path
         };
+        // Preserve the editor's UTF-8 contract outside new Composer attachments.
+        let binary_attachment = expected.is_none()
+            && path.parent() == Some(Path::new(".remote-codex/attachments"))
+            && matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("png" | "jpg" | "webp" | "gif")
+            );
         let parent = dir
             .open_dir(
                 path.parent()
@@ -78,6 +86,7 @@ impl Staged {
             temporary: Some(temporary),
             file,
             expected,
+            binary_attachment,
             length,
             written: 0,
         })
@@ -111,8 +120,11 @@ impl Staged {
             .checked("FILE_WRITE", "Cannot flush file contents.")?;
         let before = io::stamp(&self.file)?;
         let staged = io::scan(&mut self.file, before, 0, MAX_TEXT_FILE)?;
-        std::str::from_utf8(&staged.bytes)
-            .map_err(|_| Fault::new("FILE_ENCODING", "The editor supports UTF-8 text files."))?;
+        if !self.binary_attachment {
+            std::str::from_utf8(&staged.bytes).map_err(|_| {
+                Fault::new("FILE_ENCODING", "The editor supports UTF-8 text files.")
+            })?;
+        }
         if io::revision(&self.parent, &self.destination)? != self.expected {
             return Err(conflict());
         }

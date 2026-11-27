@@ -56,6 +56,7 @@ export function WorkspaceCreateFixture({ app }: { app: ReturnType<typeof useAppl
         fileRevision={0}
         transfers={{ pick: done, download: done, upload: done, remove: done, resume: done, pause: done, cancel: done }}
         onSettings={noop}
+        onForkSession={noop}
         onAddServer={noop}
         onEditServer={noop}
         onAddWorkspace={noop}

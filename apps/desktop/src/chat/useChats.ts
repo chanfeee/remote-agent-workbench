@@ -337,5 +337,6 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
       }));
   };
   useEffect(() => () => store.dispose(), [store]);
-  return { chats, store, register, update, action, close, loadHistory, metadata, revert, reloadEdit };
+  const fork = (id: string) => call('session_fork', { id });
+  return { chats, store, register, update, action, close, loadHistory, metadata, revert, reloadEdit, fork };
 }

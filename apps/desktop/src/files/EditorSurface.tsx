@@ -120,6 +120,7 @@ export default function EditorSurface({
           loading={<EditorSkeleton />}
           theme={theme}
           path={fileUri(active)}
+          defaultLanguage={/\.ipynb$/i.test(active.path) ? 'json' : undefined}
           value={active.text}
           options={{ ...options, readOnly: uploading || !!active.transferring }}
           wrapperProps={{ style: { display: 'flex', position: 'absolute', inset: 0 } }}

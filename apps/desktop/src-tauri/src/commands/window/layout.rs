@@ -19,6 +19,8 @@ pub(crate) struct Preferences {
     pub workspaces_collapsed: bool,
     pub files_collapsed: bool,
     pub collapsed_nodes: Vec<String>,
+    #[serde(default)]
+    pub pinned_sessions: Vec<String>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -36,6 +38,7 @@ impl Default for Preferences {
             workspaces_collapsed: false,
             files_collapsed: false,
             collapsed_nodes: Vec::new(),
+            pinned_sessions: Vec::new(),
         }
     }
 }
@@ -79,6 +82,7 @@ mod tests {
     fn conversation_heading_defaults_open_in_older_preferences() -> serde_json::Result<()> {
         let value: Preferences = serde_json::from_str(r#"{"sidebar_width":280}"#)?;
         assert!(!value.conversation_header_collapsed);
+        assert!(value.pinned_sessions.is_empty());
         Ok(())
     }
 }

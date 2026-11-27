@@ -82,3 +82,17 @@ describe('saved workspace path tree', () => {
     expect(reveal).not.toContain(`${server.id}:/workspace/team/b`);
   });
 });
+
+it('puts pinned sessions first and finds session IDs and loaded message text', () => {
+  const path = '/work/research';
+  const older = session(path, 'Reference fits');
+  older.session.id = 'session-reference-200';
+  const newer = session(path, 'Run summary');
+  newer.session.updated_at = 100;
+  const roots = buildWorkspaceTree(server, [workspace(path)], [newer, older], new Set([older.session.id]));
+  expect(roots[0].children[0].sessions).toEqual([older, newer]);
+  const messages = (id: string) =>
+    id === newer.session.id ? [{ text: 'The DATASET includes replicates.' }] : undefined;
+  expect(filterWorkspaceTree(roots, 'dataset', messages)[0].children[0].sessions).toEqual([newer]);
+  expect(filterWorkspaceTree(roots, 'reference-200')[0].children[0].sessions).toEqual([older]);
+});

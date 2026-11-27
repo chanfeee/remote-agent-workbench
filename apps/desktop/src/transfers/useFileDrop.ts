@@ -3,8 +3,16 @@ import { call, listen, onFileDrag } from '../bridge/client';
 import type { Granted } from '../bridge/files';
 import { isMac } from '../bridge/platform';
 
+export const composerDropTarget = '[data-composer-drop]';
+
+export function fileDropElement(x: number, y: number) {
+  // Wry's macOS drag callback supplies Cocoa points. Windows supplies physical pixels.
+  const scale = isMac ? 1 : devicePixelRatio;
+  return document.elementFromPoint(x / scale, y / scale);
+}
+
 function dropTarget(element: HTMLElement, x: number, y: number): string | null {
-  const hit = document.elementFromPoint(x, y);
+  const hit = fileDropElement(x, y);
   if (!hit || !element.contains(hit)) return null;
   const row = hit.closest<HTMLElement>('[data-upload-target]');
   return row?.dataset.uploadTarget ?? '';
@@ -21,11 +29,7 @@ export function useFileDrop(
   useEffect(() => {
     let disposed = false;
     let stopNative: (() => void) | undefined;
-    // Wry's macOS drag callback supplies Cocoa points. Windows supplies physical pixels.
-    const locate = (x: number, y: number) => {
-      const scale = isMac ? 1 : devicePixelRatio;
-      return area.current ? dropTarget(area.current, x / scale, y / scale) : null;
-    };
+    const locate = (x: number, y: number) => (area.current ? dropTarget(area.current, x, y) : null);
     void onFileDrag((position) => setTarget(position ? locate(position.x, position.y) : null))
       .then((stop) => {
         if (disposed) stop();
@@ -34,6 +38,10 @@ export function useFileDrop(
       .catch(report);
     const stop = listen((event) => {
       if (event.kind !== 'files_dropped') return;
+      if (fileDropElement(event.x, event.y)?.closest(composerDropTarget)) {
+        setTarget(null);
+        return;
+      }
       const destination = locate(event.x, event.y);
       setTarget(null);
       if (destination === null || !current.current.enabled) {

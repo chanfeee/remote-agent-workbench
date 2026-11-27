@@ -10,6 +10,8 @@ export class ChatStore {
   private summaries: Record<string, ChatSummary> = {};
   private listeners = new Map<string, Set<Listener>>();
   private overview = new Set<Listener>();
+  private search = new Set<Listener>();
+  private searchRevision = 0;
   private pending = new Set<string>();
   private frame: number | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -29,6 +31,13 @@ export class ChatStore {
     this.overview.add(listener);
     return () => {
       this.overview.delete(listener);
+    };
+  };
+  getSearchRevision = () => this.searchRevision;
+  subscribeSearch = (listener: Listener) => {
+    this.search.add(listener);
+    return () => {
+      this.search.delete(listener);
     };
   };
   set(id: string, next: ChatState, deferred = false) {
@@ -99,6 +108,8 @@ export class ChatStore {
   }
   private emit(id: string) {
     for (const listener of this.listeners.get(id) ?? []) listener();
+    this.searchRevision++;
+    for (const listener of this.search) listener();
   }
   private cancelFrame() {
     if (this.frame !== null) cancelAnimationFrame(this.frame);

@@ -1,7 +1,7 @@
 import { failure } from '../bridge/client';
 import type { TextFile } from '../bridge/types';
 import type { FileDocument, EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
-import type { PreviewContent } from './preview';
+import type { FileContent, PreviewContent, TailContent } from './preview';
 import { movedPath, relativePath, remotePath, within } from './context';
 
 interface FileIdentity {
@@ -27,11 +27,14 @@ export interface PreviewBuffer extends FileIdentity, PreviewContent {
   transferring?: string;
   previewView?: PreviewView;
 }
-export type ReadyFile = (Buffer | PreviewBuffer) & { status: 'ready' };
+export interface TailBuffer extends FileIdentity, TailContent {
+  transferring?: string;
+}
+export type ReadyFile = (Buffer | PreviewBuffer | TailBuffer) & { status: 'ready' };
 export type FileTab =
   (FileIdentity & { status: 'loading' }) | (FileIdentity & { status: 'failed'; error: string }) | ReadyFile;
 export const isText = (tab: FileTab): tab is Buffer & { status: 'ready' } =>
-  tab.status === 'ready' && !('preview' in tab);
+  tab.status === 'ready' && 'original' in tab;
 const protectedTab = (tab: FileTab) =>
   Boolean(
     tab.pendingMove ||
@@ -47,9 +50,7 @@ export class FileTabs {
   private listeners = new Set<() => void>();
   private requests = new Map<symbol, { context: string; task: Promise<void>; controller: AbortController }>();
   private generations = new Map<string, symbol>();
-  constructor(
-    private read: (context: string, path: string, signal: AbortSignal) => Promise<TextFile | PreviewContent>,
-  ) {}
+  constructor(private read: (context: string, path: string, signal: AbortSignal) => Promise<FileContent>) {}
 
   snapshot = () => this.tabs;
   subscribe = (listener: () => void) => {
@@ -193,7 +194,9 @@ export class FileTabs {
   };
   retry = (key: string): Promise<void> => {
     const tab = this.get(key);
-    return tab && (tab.status === 'failed' || 'preview' in tab) ? this.load(tab) : Promise.resolve();
+    return tab && (tab.status === 'failed' || (tab.status === 'ready' && !isText(tab)))
+      ? this.load(tab)
+      : Promise.resolve();
   };
   private load({ key, context, server, root, path }: FileIdentity) {
     const token = Symbol(key);
@@ -215,7 +218,7 @@ export class FileTabs {
       .then(
         (content) =>
           settle(
-            'preview' in content
+            'preview' in content || 'tail' in content
               ? { ...content, ...file, status: 'ready' }
               : { ...content, ...file, status: 'ready', original: content.text, saving: false },
           ),

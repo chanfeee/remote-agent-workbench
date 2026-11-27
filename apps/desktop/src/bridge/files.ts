@@ -39,6 +39,17 @@ export interface SkippedTransfers {
   next: number | null;
 }
 
+export interface FileTailChunk {
+  path: string;
+  text: string;
+  start_offset: number;
+  end_offset: number;
+  total_bytes: number;
+  truncated_head: boolean;
+  revision: string;
+}
+export type AttachmentInput = { kind: 'image'; name: string; bytes: number[] } | { kind: 'drop'; token: string };
+
 export interface FileSearchPage {
   paths: string[];
   next_cursor: string | null;

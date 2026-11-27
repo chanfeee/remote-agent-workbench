@@ -3,7 +3,9 @@ import type {
   Choice,
   CurrentWorkspace,
   FileContext,
+  AttachmentInput,
   FileSearchPage,
+  FileTailChunk,
   GitDiffPage,
   GitStatusReport,
   TextSearchPage,
@@ -101,6 +103,8 @@ export interface Commands {
   file_context_close: Command<Id>;
   file_list: Command<FilePath, DirectoryPage>;
   file_read: Command<FilePath, TextFile>;
+  file_read_tail: Command<FilePath & { maxBytes: number; endOffset: number | null }, FileTailChunk>;
+  file_upload_attachment: Command<{ context: string; input: AttachmentInput }, string[]>;
   file_find: Command<
     { context: string; query: string; glob?: string; limit?: number; cursor?: string },
     FileSearchPage
@@ -153,6 +157,7 @@ export interface Commands {
   session_trust: Command<Operation & { preparation: string; accept: boolean }, SessionOpened | null>;
   session_action: Command<Id & { action: NativeAction }, Submission | null>;
   session_revert: Command<Id & { beforeTurnId: string }, { history: HistoryPage; snapshot: SessionSnapshot }>;
+  session_fork: Command<Id, Extract<SessionOpened, { status: 'open' }>>;
   session_history: Command<Id & { cursor: string | null }, HistoryPage>;
   session_tool_output: Command<
     Id & { source: ToolOutputSource; offset: number },

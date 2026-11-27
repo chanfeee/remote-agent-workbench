@@ -144,6 +144,19 @@ pub(crate) async fn session_trust(
     state.changed();
     result
 }
+#[tauri::command]
+pub(crate) async fn session_fork(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<SessionOpened> {
+    let context = state.window(&window)?;
+    let handle = context.session(&id)?.fork().await?;
+    let result = register(&context, handle, window.app_handle().clone()).await;
+    state.changed();
+    result
+}
+
 async fn opened(context: &WindowState, live: &LiveSession) -> Result<SessionOpened> {
     let models = live.models().await?;
     let (checkpoint, snapshot) = context.session_opening(live)?;

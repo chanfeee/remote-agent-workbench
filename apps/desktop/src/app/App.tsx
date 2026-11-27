@@ -164,6 +164,7 @@ function WorkspaceApp({
               files={files}
               fileRevision={fileRevision}
               transfers={transfers}
+              onForkSession={(id) => run(nav.forkSession(id))}
               onSettings={(tab = 'General') => setSettings(tab)}
               onAddServer={() => setServerDialog('new')}
               onEditServer={setServerDialog}
@@ -224,7 +225,13 @@ function WorkspaceApp({
                 {nav.opening ? (
                   <ConversationLoading opening={nav.opening} onRetry={nav.retryOpening} onBack={nav.backFromOpening} />
                 ) : nav.draftKey ? (
-                  <DraftChat key={nav.draftKey} draftKey={nav.draftKey} store={nav.drafts} submit={nav.submitDraft} />
+                  <DraftChat
+                    key={nav.draftKey}
+                    draftKey={nav.draftKey}
+                    store={nav.drafts}
+                    submit={nav.submitDraft}
+                    fileContext={nav.workspace?.id}
+                  />
                 ) : !nav.selected ? (
                   <SessionHome
                     catalog={app.catalog}
@@ -241,6 +248,7 @@ function WorkspaceApp({
                 ) : (
                   <SessionChat
                     id={nav.selected}
+                    fileContext={nav.workspace?.id}
                     controller={chats}
                     onOpenFile={nav.openSessionFile}
                     onFreshPlan={async (chat, plan) => {
