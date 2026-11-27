@@ -12,11 +12,12 @@ pub(crate) fn handler() -> AuthenticationHandler {
                     AuthenticationKind::HostKey => dialoguer::Input::<String>::new()
                         .with_prompt(prompt.message)
                         .interact_text(),
-                    AuthenticationKind::Password | AuthenticationKind::Passphrase => {
-                        dialoguer::Password::new()
-                            .with_prompt(prompt.message)
-                            .interact()
-                    }
+                    AuthenticationKind::Password
+                    | AuthenticationKind::Passphrase
+                    | AuthenticationKind::Challenge => dialoguer::Password::new()
+                        .with_prompt(prompt.message)
+                        .allow_empty_password(matches!(prompt.kind, AuthenticationKind::Challenge))
+                        .interact(),
                 }
                 .map_err(|_| ClientError::Argument("SSH authentication cancelled"))?;
                 Ok(Some(Zeroizing::new(value)))

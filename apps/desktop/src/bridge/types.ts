@@ -167,7 +167,7 @@ export type SessionEvent =
   | { type: 'closed'; reason: string | null };
 export interface AuthPrompt {
   target: string;
-  kind: 'host_key' | 'password' | 'passphrase';
+  kind: 'host_key' | 'password' | 'passphrase' | 'challenge';
   message: string;
 }
 export type ShellEvent = { type: 'output'; bytes: number[] } | { type: 'closed'; code: number | null };

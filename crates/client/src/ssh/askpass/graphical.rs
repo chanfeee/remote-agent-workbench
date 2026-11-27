@@ -12,12 +12,26 @@ pub(super) async fn prepare(
     command: &mut Command,
     handler: AuthenticationHandler,
 ) -> Result<Askpass> {
-    let target = crate::ssh::target::Target::resolve(options, endpoint).await?;
-    let expected = target.password_prompt();
     let saved = match &options.credentials {
         Some(c) => c.resolve(options, endpoint).await?,
         None => None,
     };
+    match saved {
+        Some((target, password)) => install(&target, Some(password), command, handler),
+        None => {
+            let target = Target::resolve(options, endpoint).await?;
+            install(&target, None, command, handler)
+        }
+    }
+}
+
+pub(super) fn install(
+    target: &Target,
+    mut saved: Option<Zeroizing<String>>,
+    command: &mut Command,
+    handler: AuthenticationHandler,
+) -> Result<Askpass> {
+    let expected = target.password_prompt();
     let password_only = saved.is_some();
     let directory = tempfile::Builder::new()
         .prefix("rc-gui-auth-")
@@ -27,8 +41,9 @@ pub(super) async fn prepare(
     let listener = UnixListener::bind(directory.path().join("prompt"))?;
     let broker_token = token.clone();
     let target_label = target.binding()?;
+    let saved_password_used = Arc::new(AtomicBool::new(false));
+    let delivered = saved_password_used.clone();
     let broker = broker::Broker::task(tokio::spawn(async move {
-        let mut saved = saved.map(|(_, password)| password);
         for _ in 0..8 {
             let attempt = async {
                 let (mut stream, _) = listener.accept().await?;
@@ -48,20 +63,24 @@ pub(super) async fn prepare(
                     .decode(request.trim())
                     .map_err(std::io::Error::other)?;
                 let message = String::from_utf8(bytes).map_err(std::io::Error::other)?;
-                let answer = if message == expected && saved.is_some() {
+                if message.is_empty() {
+                    return Ok(());
+                }
+                let kind = if message.ends_with(
+                    "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+                ) {
+                    AuthenticationKind::HostKey
+                } else if message.starts_with("Enter passphrase for key '") {
+                    AuthenticationKind::Passphrase
+                } else if message == expected {
+                    AuthenticationKind::Password
+                } else {
+                    AuthenticationKind::Challenge
+                };
+                let use_saved = matches!(kind, AuthenticationKind::Password) && saved.is_some();
+                let answer = if use_saved {
                     saved.take()
                 } else {
-                    let kind = if message == expected {
-                        AuthenticationKind::Password
-                    } else if message.ends_with(
-                        "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
-                    ) {
-                        AuthenticationKind::HostKey
-                    } else if message.starts_with("Enter passphrase for key '") {
-                        AuthenticationKind::Passphrase
-                    } else {
-                        return Ok(());
-                    };
                     let host = matches!(kind, AuthenticationKind::HostKey);
                     let answer = handler(AuthenticationPrompt {
                         target: target_label.clone(),
@@ -80,8 +99,12 @@ pub(super) async fn prepare(
                     if answer.contains(['\n', '\r', '\0']) || answer.len() > 4096 {
                         return Ok(());
                     }
+                    stream.write_all(b"OK\n").await?;
                     stream.write_all(answer.as_bytes()).await?;
                     stream.write_all(b"\n").await?;
+                    if use_saved {
+                        delivered.store(true, Ordering::Release);
+                    }
                 }
                 stream.shutdown().await
             };
@@ -123,5 +146,6 @@ pub(super) async fn prepare(
     Ok(Askpass {
         _broker: broker,
         directory,
+        saved_password_used,
     })
 }

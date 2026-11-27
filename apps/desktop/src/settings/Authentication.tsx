@@ -1,6 +1,20 @@
 import { useState } from 'react';
 import type { AuthPrompt } from '../bridge/types';
 import { Modal } from '../ui/controls';
+
+const titles = {
+  host_key: 'Verify SSH host',
+  password: 'SSH authentication',
+  passphrase: 'Unlock SSH key',
+  challenge: 'SSH verification',
+};
+
+const labels = {
+  password: 'Password',
+  passphrase: 'Key passphrase',
+  challenge: 'Response',
+};
+
 export function Authentication({
   request,
   onAnswer,
@@ -9,10 +23,11 @@ export function Authentication({
   onAnswer: (id: string, value: string | null) => void;
 }) {
   const [value, setValue] = useState('');
-  const host = request.prompt.kind === 'host_key';
+  const { kind, message } = request.prompt;
+  const host = kind === 'host_key';
   return (
     <Modal
-      title={host ? 'Verify SSH host' : request.prompt.kind === 'passphrase' ? 'Unlock SSH key' : 'SSH authentication'}
+      title={titles[kind]}
       description={
         host
           ? 'Compare this fingerprint with a trusted source before connecting.'
@@ -20,7 +35,7 @@ export function Authentication({
       }
       onClose={() => onAnswer(request.id, null)}
     >
-      <pre className="auth-prompt">{request.prompt.message}</pre>
+      <pre className="auth-prompt">{message}</pre>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -29,7 +44,7 @@ export function Authentication({
       >
         {!host && (
           <label className="field">
-            <span>{request.prompt.kind === 'passphrase' ? 'Key passphrase' : 'Password'}</span>
+            <span>{labels[kind]}</span>
             <input
               autoFocus
               type="password"

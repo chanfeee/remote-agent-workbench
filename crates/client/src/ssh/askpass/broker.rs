@@ -1,5 +1,12 @@
 use crate::Result;
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixListener,
@@ -12,7 +19,12 @@ impl Broker {
     pub(super) fn task(task: tokio::task::JoinHandle<()>) -> Self {
         Self(task)
     }
-    pub(super) fn start(path: &Path, token: String, password: Zeroizing<String>) -> Result<Self> {
+    pub(super) fn start(
+        path: &Path,
+        token: String,
+        password: Zeroizing<String>,
+        saved_password_used: Arc<AtomicBool>,
+    ) -> Result<Self> {
         let listener = UnixListener::bind(path)?;
         Ok(Self(tokio::spawn(async move {
             let deliver = async {
@@ -27,6 +39,7 @@ impl Broker {
                 if request.strip_suffix('\n') == Some(token.as_str()) {
                     stream.write_all(password.as_bytes()).await?;
                     stream.write_all(b"\n").await?;
+                    saved_password_used.store(true, Ordering::Release);
                 }
                 stream.shutdown().await
             };

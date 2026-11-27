@@ -112,11 +112,10 @@ pub(super) async fn start(
                 return Err(ClientError::Credentials);
             }
             let error = classify(status.code().unwrap_or(255), &detail);
-            if askpass.is_some() && error.code() == "SSH_AUTH_REQUIRED" {
-                return Err(Fault::new("SSH_SAVED_PASSWORD_REJECTED",
-                    "saved SSH password was rejected; update it with remote-codex server auth -n NAME, then reopen or resume the session").into());
-            }
-            return Err(error);
+            let saved_password_used = askpass
+                .as_ref()
+                .is_some_and(super::askpass::Askpass::saved_password_used);
+            return Err(map_auth_error(error, saved_password_used));
         }
         if socket.try_exists()? {
             visible.store(false, Ordering::Release);
@@ -126,6 +125,15 @@ pub(super) async fn start(
             return Err(ClientError::Timeout);
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn map_auth_error(error: ClientError, saved_password_used: bool) -> ClientError {
+    if saved_password_used && error.code() == "SSH_AUTH_REQUIRED" {
+        Fault::new("SSH_SAVED_PASSWORD_REJECTED",
+            "saved SSH password was rejected; update it with remote-codex server auth -n NAME, then reopen or resume the session").into()
+    } else {
+        error
     }
 }
 
@@ -165,5 +173,19 @@ mod tests {
             "SSH_IDENTITY_REQUIRED"
         );
         assert_eq!(classify(255, "Connection timed out").code(), "SSH_FAILED");
+    }
+
+    #[test]
+    fn authentication_failure_only_rejects_a_saved_password_when_used() {
+        let denied = || classify(255, "Permission denied (keyboard-interactive,password).");
+        assert_eq!(map_auth_error(denied(), false).code(), "SSH_AUTH_REQUIRED");
+        assert_eq!(
+            map_auth_error(denied(), true).code(),
+            "SSH_SAVED_PASSWORD_REJECTED"
+        );
+        assert_eq!(
+            map_auth_error(classify(255, "Host key verification failed."), true).code(),
+            "SSH_IDENTITY_REQUIRED"
+        );
     }
 }

@@ -4,7 +4,7 @@ import App from '../../src/app/App';
 import type { Commands } from '../../src/bridge/commands';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
 import { emptyStatus } from '../../src/bridge/session';
-import type { AppEvent, Catalog, Preferences, SessionOpened } from '../../src/bridge/types';
+import type { AppEvent, AuthPrompt, Catalog, Preferences, SessionOpened } from '../../src/bridge/types';
 import type { UpdateSnapshot } from '../../src/bridge/updates';
 import { catalog, preferences, settings, update, workspace } from './app-fixture';
 import { fixturesCatalog, server } from './fixtures';
@@ -190,22 +190,21 @@ it('routes the sidebar version indicator directly to the update settings', async
 });
 
 it('submits a fixture host verification and removes authentication prompts ended by the bridge', async () => {
+  const prompt = (id: string, kind: AuthPrompt['kind'], message: string) =>
+    emit({ kind: 'authentication', id, prompt: { kind, message, target: 'fixture.invalid' } });
   render(<App />);
   await expect.element(page.getByRole('region', { name: 'Start working' })).toBeVisible();
-  emit({
-    kind: 'authentication',
-    id: 'fixture-host',
-    prompt: { kind: 'host_key', message: 'Fixture fingerprint SHA256:TEST', target: 'fixture.invalid' },
-  });
+  prompt('fixture-host', 'host_key', 'Fixture fingerprint SHA256:TEST');
   const verify = page.getByRole('dialog', { name: 'Verify SSH host' });
   await expect.element(verify.getByText('Fixture fingerprint SHA256:TEST')).toBeVisible();
   await verify.getByRole('button', { name: 'Trust and connect' }).click();
   expect(bridge.invoke).toHaveBeenCalledWith('authentication_answer', { id: 'fixture-host', answer: 'yes' });
-  emit({
-    kind: 'authentication',
-    id: 'fixture-password',
-    prompt: { kind: 'password', message: 'Fixture password prompt', target: 'fixture.invalid' },
-  });
+  prompt('fixture-2fa', 'challenge', 'Press Enter');
+  const challenge = page.getByRole('dialog', { name: 'SSH verification' });
+  await expect.element(challenge.getByLabelText('Response')).toHaveAttribute('type', 'password');
+  await challenge.getByRole('button', { name: 'Connect' }).click();
+  expect(bridge.invoke).toHaveBeenCalledWith('authentication_answer', { id: 'fixture-2fa', answer: '' });
+  prompt('fixture-password', 'password', 'Fixture password prompt');
   const password = page.getByRole('dialog', { name: 'SSH authentication' });
   await expect.element(password).toBeVisible();
   emit({ kind: 'authentication_ended', id: 'fixture-password' });

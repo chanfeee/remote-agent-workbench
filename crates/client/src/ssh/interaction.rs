@@ -8,6 +8,7 @@ pub enum AuthenticationKind {
     HostKey,
     Password,
     Passphrase,
+    Challenge,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct AuthenticationPrompt {

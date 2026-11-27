@@ -1,27 +1,57 @@
-use crate::Result;
-use std::process::Command;
+use super::{Askpass, Target, graphical};
+use crate::{
+    ClientError, Result,
+    ssh::interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
+};
+use std::{
+    process::Output,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+use tokio::process::Command;
+use zeroize::Zeroizing;
 
-#[test]
-fn password_is_only_released_for_owned_master_and_exact_target_prompt() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let owner = root.path().join("owner");
-    std::fs::write(&owner, std::process::id().to_string())?;
-    let script = include_str!("../askpass.sh").replace(
-        "printf '%s\\n' \"$RC_ASKPASS_TOKEN\" | /usr/bin/nc -w 5 -U \"$RC_ASKPASS_ROOT/password\"",
-        "printf '%s' 'synthetic-test-password'",
+const PASSWORD_PROMPT: &str = "user@host's password: ";
+const SAVED_PASSWORD: &str = "synthetic-test-password";
+
+fn target() -> Target {
+    Target {
+        hostname: "host".into(),
+        user: "user".into(),
+        port: 22,
+    }
+}
+
+async fn invoke(askpass: &Askpass, message: &str, hint: &str) -> Result<Output> {
+    Ok(tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new(askpass.directory.path().join("askpass"))
+            .arg(message)
+            .env("SSH_ASKPASS_PROMPT", hint)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| ClientError::Timeout)??)
+}
+
+#[tokio::test]
+async fn password_is_only_released_for_owned_master_and_exact_target_prompt() -> Result<()> {
+    let askpass = Askpass::password_only(
+        &target(),
+        Zeroizing::new(SAVED_PASSWORD.into()),
+        false,
+        &mut Command::new("ssh"),
+    )?;
+    askpass.bind(0)?;
+    assert!(
+        !invoke(&askpass, PASSWORD_PROMPT, "")
+            .await?
+            .status
+            .success(),
+        "ProxyJump children must not receive the target password"
     );
-    let prompt = "user@host's password: ";
-    let invoke = |message: &str| -> Result<std::process::Output> {
-        Ok(Command::new("/bin/sh")
-            .args(["-c", &script, "askpass", message])
-            .env("RC_ASKPASS_ROOT", root.path())
-            .env("RC_ASKPASS_PASSWORD_PROMPT", prompt)
-            .env("RC_ASKPASS_INTERACTIVE", "0")
-            .output()?)
-    };
-    let accepted = invoke(prompt)?;
-    assert!(accepted.status.success());
-    assert_eq!(accepted.stdout, b"synthetic-test-password");
+    askpass.bind(std::process::id())?;
     for denied in [
         "user@other-host's password: ",
         "another@host's password: ",
@@ -30,15 +60,98 @@ fn password_is_only_released_for_owned_master_and_exact_target_prompt() -> Resul
         "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
         "user@host's password: $(touch /tmp/invalid-askpass-injection)",
     ] {
-        let result = invoke(denied)?;
+        let result = invoke(&askpass, denied, "").await?;
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
     }
-    std::fs::write(owner, "0")?;
-    assert!(
-        invoke(prompt)?.stdout.is_empty(),
-        "ProxyJump children must not receive the target password"
+    assert!(!askpass.saved_password_used());
+    let accepted = invoke(&askpass, PASSWORD_PROMPT, "").await?;
+    assert!(accepted.status.success());
+    assert_eq!(
+        accepted.stdout.strip_suffix(b"\n"),
+        Some(SAVED_PASSWORD.as_bytes())
     );
+    assert!(askpass.saved_password_used());
+    Ok(())
+}
+
+fn graphical_fixture(
+    saved: Option<&str>,
+    answer: Option<&'static str>,
+) -> Result<(Askpass, mpsc::Receiver<AuthenticationPrompt>)> {
+    let (sender, received) = mpsc::channel();
+    let handler: AuthenticationHandler = Arc::new(move |prompt| {
+        let sent = sender.send(prompt);
+        Box::pin(async move {
+            sent.map_err(std::io::Error::other)?;
+            Ok(answer.map(|value| Zeroizing::new(value.to_owned())))
+        })
+    });
+    let askpass = graphical::install(
+        &target(),
+        saved.map(|password| Zeroizing::new(password.to_owned())),
+        &mut Command::new("ssh"),
+        handler,
+    )?;
+    askpass.bind(std::process::id())?;
+    Ok((askpass, received))
+}
+
+#[tokio::test]
+async fn graphical_challenge_reaches_handler_without_releasing_saved_password() -> Result<()> {
+    let (askpass, received) = graphical_fixture(Some(SAVED_PASSWORD), Some(" 123456 "))?;
+    let challenge = "user@host's password: \nDuo two-factor login\nVerification code: ";
+    let response = invoke(&askpass, challenge, "").await?;
+    assert!(response.status.success());
+    assert_eq!(response.stdout, b" 123456 \n");
+    let prompt = received.try_recv().map_err(std::io::Error::other)?;
+    assert!(matches!(prompt.kind, AuthenticationKind::Challenge));
+    assert_eq!(prompt.target, target().binding()?);
+    assert_eq!(prompt.message, challenge);
+    assert!(!askpass.saved_password_used());
+
+    let response = invoke(&askpass, PASSWORD_PROMPT, "").await?;
+    assert!(response.status.success());
+    assert_eq!(
+        response.stdout.strip_suffix(b"\n"),
+        Some(SAVED_PASSWORD.as_bytes())
+    );
+    assert!(askpass.saved_password_used());
+    assert!(matches!(
+        received.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn graphical_empty_answer_is_accepted_and_cancellation_fails() -> Result<()> {
+    for answer in [Some(""), None] {
+        let (askpass, received) = graphical_fixture(None, answer)?;
+        let response = invoke(&askpass, "Press Enter to continue: ", "").await?;
+        assert_eq!(response.status.success(), answer.is_some());
+        assert_eq!(
+            response.stdout,
+            if answer.is_some() { &b"\n"[..] } else { b"" }
+        );
+        let prompt = received.try_recv().map_err(std::io::Error::other)?;
+        assert!(matches!(prompt.kind, AuthenticationKind::Challenge));
+        assert!(!askpass.saved_password_used());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn graphical_display_only_notice_does_not_invoke_handler() -> Result<()> {
+    let (askpass, received) = graphical_fixture(Some(SAVED_PASSWORD), Some("unexpected"))?;
+    let response = invoke(&askpass, "Duo Push sent", "none").await?;
+    assert!(response.status.success());
+    assert!(response.stdout.is_empty());
+    assert!(matches!(
+        received.try_recv(),
+        Err(mpsc::TryRecvError::Empty)
+    ));
+    assert!(!askpass.saved_password_used());
     Ok(())
 }
 
