@@ -31,7 +31,9 @@ fn fake_executor(program: &Path, version: &str) -> std::io::Result<()> {
             r#"#!/bin/sh
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
-    if test -n "$id"; then printf '{{"id":"%s","result":{{"version":"{version}"}}}}\n' "$id"; fi
+    if test -n "$id"; then
+        printf '{{"id":"%s","result":{{"version":"{version}","workers":"%s"}}}}\n' "$id" "$TOKIO_WORKER_THREADS"
+    fi
 done
 "#
         ),
@@ -74,7 +76,9 @@ async fn channels_keep_their_selected_runtime_across_other_session_starts() -> T
             }))
             .await?;
         let mut old = Peer::attach(&socket, &service.store.identity, &one, 0).await?;
-        assert_eq!(old.call("initialize", json!({})).await?["version"], "1.2.3");
+        let initialized = old.call("initialize", json!({})).await?;
+        assert_eq!(initialized["version"], "1.2.3");
+        assert_eq!(initialized["workers"], "4");
         service
             .dispatch(&call(Request::OpenExecution {
                 channel: two.clone(),
@@ -152,6 +156,7 @@ async fn execution_uses_only_the_configured_installed_codex() -> TestResult {
                 values: BTreeMap::from([
                     ("execution.codex_path".into(), path.clone()),
                     ("env.PATH".into(), "/usr/bin:/bin".into()),
+                    ("env.TOKIO_WORKER_THREADS".into(), "6".into()),
                 ]),
                 revision: 1,
             })))
@@ -174,10 +179,9 @@ async fn execution_uses_only_the_configured_installed_codex() -> TestResult {
             .dispatch(&call(open(channel.clone(), path.clone())))
             .await?;
         let mut peer = Peer::attach(&socket, &service.store.identity, &channel, 0).await?;
-        assert_eq!(
-            peer.call("initialize", json!({})).await?["version"],
-            "installed"
-        );
+        let initialized = peer.call("initialize", json!({})).await?;
+        assert_eq!(initialized["version"], "installed");
+        assert_eq!(initialized["workers"], "6");
         assert!(!root.path().join("runtimes").exists());
 
         std::fs::remove_file(&program)?;

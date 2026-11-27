@@ -29,6 +29,7 @@ impl Executor {
             }
         }
         command
+            .env("TOKIO_WORKER_THREADS", "4")
             .envs(env)
             .env("CODEX_HOME", home)
             .args(["exec-server", "--listen", "stdio"])
