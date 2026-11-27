@@ -1,5 +1,5 @@
 mod git;
-mod io;
+pub(crate) mod io;
 mod process;
 mod remove_tree;
 mod search;

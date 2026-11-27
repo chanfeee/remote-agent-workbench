@@ -33,9 +33,12 @@ import type {
   NativeStatus,
   Preferences,
   Server,
+  Session,
   SessionDefaults,
   SessionOpened,
   SessionSnapshot,
+  SessionSyncEntry,
+  SyncedSessionManifest,
   TextFile,
   ToolOutputSource,
   WindowTarget,
@@ -88,6 +91,9 @@ export interface Commands {
   >;
   server_remove: Command<{ name: string }>;
   server_config: Command<{ name: string; updates: [string, string][] | null; revision: number | null }, ConfigReport>;
+  session_sync_list: Command<Operation & { server: string; workspace: string | null }, SessionSyncEntry[]>;
+  session_sync_push: Command<Operation & { server: string; sessionId: string }, SyncedSessionManifest>;
+  session_sync_pull: Command<Operation & { server: string; sessionId: string }, Session>;
   server_authentication: Command<
     Operation & { name: string; change: AuthenticationChange | null },
     ServerAuthentication

@@ -1,0 +1,194 @@
+use crate::{ClientError, Result};
+use remote_codex_protocol::{MAX_SYNC_ROLLOUT, SyncedSessionManifest, valid_sync_session_id};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
+};
+
+const MAX_HEADER: u64 = 1024 * 1024;
+
+pub(super) fn find(home: &Path, id: &str) -> Result<Option<PathBuf>> {
+    if !valid_sync_session_id(id) {
+        return Err(ClientError::Argument("invalid session id"));
+    }
+    Ok(find_many(home, &HashSet::from([id]))?.remove(id))
+}
+
+pub(super) fn find_many(home: &Path, ids: &HashSet<&str>) -> Result<HashMap<String, PathBuf>> {
+    let mut found = HashMap::new();
+    if ids.is_empty() {
+        return Ok(found);
+    }
+    for archived in [false, true] {
+        let root = home.join(if archived {
+            "archived_sessions"
+        } else {
+            "sessions"
+        });
+        let Some(entries) = directory(&root)? else {
+            continue;
+        };
+        let mut stack = vec![entries];
+        while let Some(entries) = stack.pop() {
+            for entry in entries {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                if !archived && kind.is_dir() {
+                    stack.push(fs::read_dir(entry.path())?);
+                } else if let Some(name) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_prefix("rollout-")?.strip_suffix(".jsonl"))
+                    && name
+                        .rmatch_indices('-')
+                        .any(|(offset, _)| ids.contains(&name[offset + 1..]))
+                {
+                    if !kind.is_file() {
+                        return Err(ClientError::Argument("rollout must be a regular file"));
+                    }
+                    let path = entry.path();
+                    if let Some(id) = header_id(File::open(&path)?)?
+                        && ids.contains(id.as_str())
+                        && name
+                            .strip_suffix(&id)
+                            .is_some_and(|prefix| prefix.ends_with('-'))
+                        && found.insert(id, path).is_some()
+                    {
+                        return Err(ClientError::Argument(
+                            "multiple local rollouts have this session id",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn directory(path: &Path) -> Result<Option<fs::ReadDir>> {
+    match fs::symlink_metadata(path) {
+        Ok(info) if info.is_dir() => Ok(Some(fs::read_dir(path)?)),
+        Ok(_) => Err(ClientError::Argument(
+            "Codex session directories must not be symlinks",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn matches_header(reader: impl Read, id: &str) -> Result<bool> {
+    Ok(header_id(reader)?.as_deref() == Some(id))
+}
+
+fn header_id(reader: impl Read) -> Result<Option<String>> {
+    let mut line = Vec::new();
+    BufReader::new(reader)
+        .take(MAX_HEADER + 1)
+        .read_until(b'\n', &mut line)?;
+    if line.ends_with(b"\n") && line.len() as u64 <= MAX_HEADER {
+        Ok(remote_codex_adapter::rollout_session_id(&line)?)
+    } else {
+        Ok(None)
+    }
+}
+
+pub(super) fn load(path: &Path, id: &str) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_SYNC_ROLLOUT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SYNC_ROLLOUT {
+        return Err(ClientError::Argument("session rollout exceeds 64 MiB"));
+    }
+    if !matches_header(bytes.as_slice(), id)? {
+        return Err(ClientError::Argument(
+            "rollout metadata does not match the session id",
+        ));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn matches_manifest(path: &Path, manifest: &SyncedSessionManifest) -> Result<bool> {
+    let mut file = File::open(path)?;
+    if file.metadata()?.len() != manifest.rollout_bytes || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
+    {
+        return Ok(false);
+    }
+    let mut hash = Sha256::new();
+    let size = io::copy(&mut (&mut file).take(MAX_SYNC_ROLLOUT + 1), &mut hash)?;
+    Ok(size == manifest.rollout_bytes
+        && format!("{:x}", hash.finalize()) == manifest.rollout_sha256)
+}
+
+pub(super) fn import(home: &Path, manifest: &SyncedSessionManifest, bytes: &[u8]) -> Result<()> {
+    if !valid_sync_session_id(&manifest.session_id)
+        || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
+        || bytes.len() as u64 != manifest.rollout_bytes
+        || format!("{:x}", Sha256::digest(bytes)) != manifest.rollout_sha256
+        || !matches_header(bytes, &manifest.session_id)?
+    {
+        return Err(ClientError::RemoteFault(
+            "SYNC_INTEGRITY_MISMATCH".into(),
+            "rollout size, SHA-256 or session metadata does not match".into(),
+            false,
+        ));
+    }
+
+    let existing = find(home, &manifest.session_id)?;
+    let sessions = home.join("sessions");
+    let destination =
+        if let Some(path) = existing.as_ref().filter(|path| path.starts_with(&sessions)) {
+            path.clone()
+        } else {
+            let time = time::OffsetDateTime::from_unix_timestamp(manifest.created_at)
+                .ok()
+                .filter(|time| (1..=9999).contains(&time.year()))
+                .ok_or(ClientError::Argument(
+                    "invalid synced session creation time",
+                ))?;
+            let (year, month, day) = (time.year(), time.month() as u8, time.day());
+            let mut directory = home.to_owned();
+            for component in [
+                "sessions".into(),
+                format!("{year:04}"),
+                format!("{month:02}"),
+                format!("{day:02}"),
+            ] {
+                directory.push(component);
+                if self::directory(&directory)?.is_none() {
+                    match fs::create_dir(&directory) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                            self::directory(&directory)?;
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                }
+            }
+            let (hour, minute, second) = time.to_hms();
+            directory.join(format!(
+                "rollout-{year:04}-{month:02}-{day:02}T{hour:02}-{minute:02}-{second:02}-{}.jsonl",
+                manifest.session_id
+            ))
+        };
+    let parent = destination
+        .parent()
+        .ok_or(ClientError::Argument("invalid rollout destination"))?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    if existing.as_ref() == Some(&destination) {
+        staged.persist(&destination).map_err(|error| error.error)?;
+    } else {
+        staged
+            .persist_noclobber(&destination)
+            .map_err(|error| error.error)?;
+        if let Some(archived) = existing {
+            fs::remove_file(archived)?;
+        }
+    }
+    Ok(())
+}

@@ -22,12 +22,14 @@ pub struct Service {
     build_id: String,
     profiles: crate::profiles::Profiles,
     files: Arc<std::sync::Mutex<crate::files::Files>>,
+    session_sync: Arc<std::sync::Mutex<crate::session_sync::SessionSync>>,
 }
 impl Service {
     pub async fn open(root: &Path) -> Result<Arc<Self>> {
         let store = Store::open(root).await?;
         Ok(Arc::new(Self {
             files: Arc::new(std::sync::Mutex::new(crate::files::Files::default())),
+            session_sync: Arc::default(),
             profiles: crate::profiles::Profiles::new(store.clone()),
             store,
             root: root.into(),
@@ -104,6 +106,7 @@ impl Service {
                     remote_codex_protocol::EXECUTION_RECOVERY_CAPABILITY.into(),
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
                     remote_codex_protocol::BACKGROUND_JOBS_CAPABILITY.into(),
+                    remote_codex_protocol::SESSION_SYNC_CAPABILITY.into(),
                 ],
                 build_id: self.build_id.clone(),
                 service_instance: self.store.instance.clone(),
@@ -129,6 +132,23 @@ impl Service {
                 encode(crate::remote_skills::list(workspace.as_deref()).await?)
             }
             Request::RemoteUserConfig => encode(crate::remote_skills::user_config().await?),
+            Request::ListSyncedSessions { .. }
+            | Request::BeginSyncPush { .. }
+            | Request::WriteSyncChunk { .. }
+            | Request::CommitSyncPush { .. }
+            | Request::CancelSyncPush { .. }
+            | Request::ReadSyncChunk { .. } => {
+                let sync = self.session_sync.clone();
+                let owner = call.profile.clone();
+                let request = call.request.clone();
+                tokio::task::spawn_blocking(move || {
+                    sync.lock()
+                        .checked("SESSION_SYNC", "session sync is unavailable")?
+                        .dispatch(&owner, &request)
+                })
+                .await
+                .checked("SESSION_SYNC", "session sync worker stopped")?
+            }
             Request::ProjectConfig { path } => {
                 let workspace = canonical_directory(path).await?;
                 let config = Path::new(&workspace).join(".codex/config.toml");

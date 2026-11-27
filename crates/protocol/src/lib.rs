@@ -3,6 +3,7 @@ pub mod codec;
 mod files;
 mod models;
 mod service;
+mod session_sync;
 mod skills;
 pub mod transfer;
 pub use files::*;
@@ -12,6 +13,7 @@ pub use models::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use service::*;
+pub use session_sync::*;
 pub use skills::*;
 
 pub const VERSION: u32 = 4;
@@ -27,7 +29,7 @@ pub struct Call {
     pub request: Request,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum Request {
     Transfer {
@@ -51,6 +53,32 @@ pub enum Request {
         workspace: Option<String>,
     },
     RemoteUserConfig,
+    ListSyncedSessions {
+        sync_dir: Option<String>,
+        workspace: Option<String>,
+    },
+    BeginSyncPush {
+        sync_dir: Option<String>,
+        manifest: SyncedSessionManifest,
+        expected_revision: Option<u64>,
+    },
+    WriteSyncChunk {
+        token: String,
+        offset: u64,
+        bytes: Vec<u8>,
+    },
+    CommitSyncPush {
+        token: String,
+    },
+    CancelSyncPush {
+        token: String,
+    },
+    ReadSyncChunk {
+        sync_dir: Option<String>,
+        session_id: String,
+        offset: u64,
+        expected_revision: Option<u64>,
+    },
     PrepareSkill {
         digest: String,
         files: Vec<SkillFile>,

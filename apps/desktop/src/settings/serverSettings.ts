@@ -11,6 +11,8 @@ export interface ServerSettings {
   remoteCodexPath: string;
   syncSkills: boolean;
   serviceDataDir: string;
+  sessionSyncEnabled: boolean;
+  sessionSyncDir: string;
 }
 
 export function serverSettingsChanges(current: ServerSettings, saved: ConfigReport | null): [string, string][] {
@@ -49,6 +51,13 @@ export function serverSettingsChanges(current: ServerSettings, saved: ConfigRepo
   const dataDir = current.serviceDataDir || 'auto';
   if (dataDir !== (value('service.data_dir') ?? 'auto')) {
     changes.push(['service.data_dir', dataDir]);
+  }
+  if (current.sessionSyncEnabled !== (value('session_sync.enabled') === true)) {
+    changes.push(['session_sync.enabled', String(current.sessionSyncEnabled)]);
+  }
+  const syncDir = current.sessionSyncDir.trim() || 'auto';
+  if (syncDir !== (value('session_sync.dir') ?? 'auto')) {
+    changes.push(['session_sync.dir', syncDir]);
   }
   return changes;
 }

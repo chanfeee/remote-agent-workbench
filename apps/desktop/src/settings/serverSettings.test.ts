@@ -13,6 +13,8 @@ const current = {
   remoteCodexPath: '',
   syncSkills: false,
   serviceDataDir: '',
+  sessionSyncEnabled: false,
+  sessionSyncDir: '',
 } satisfies ServerSettings;
 const saved: ConfigReport = {
   saved_revision: 4,

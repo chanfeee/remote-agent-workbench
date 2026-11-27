@@ -71,6 +71,8 @@ async fn configuration_lists_the_supported_public_settings() -> TestResult {
             "execution.codex_path",
             "skills.sync",
             "service.data_dir",
+            "session_sync.enabled",
+            "session_sync.dir",
             "ssh.host",
             "ssh.user",
             "ssh.port"

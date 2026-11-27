@@ -24,6 +24,7 @@ url.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
+time = "0.3"
 tokio.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

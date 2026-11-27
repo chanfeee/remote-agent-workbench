@@ -91,6 +91,16 @@ impl ConfigKey {
                 ApplyPolicy::NextReconnect,
                 Some(ConfigValue::Text("auto".into())),
             ),
+            Self::SessionSyncEnabled => (
+                ValueKind::Boolean,
+                ApplyPolicy::NextReconnect,
+                Some(ConfigValue::Boolean(false)),
+            ),
+            Self::SessionSyncDir => (
+                ValueKind::ServiceDataDir,
+                ApplyPolicy::NextReconnect,
+                Some(ConfigValue::Text("auto".into())),
+            ),
             Self::SshHost | Self::SshUser | Self::SshPort => {
                 (ValueKind::Identity, ApplyPolicy::ReadOnly, None)
             }
@@ -104,7 +114,7 @@ impl ConfigKey {
     }
 }
 
-pub(crate) const DEFAULT_KEYS: [ConfigKey; 10] = [
+pub(crate) const DEFAULT_KEYS: [ConfigKey; 12] = [
     ConfigKey::Background,
     ConfigKey::DisconnectGraceSeconds,
     ConfigKey::ReconnectMaxAttempts,
@@ -115,4 +125,6 @@ pub(crate) const DEFAULT_KEYS: [ConfigKey; 10] = [
     ConfigKey::RemoteCodexPath,
     ConfigKey::SyncSkills,
     ConfigKey::ServiceDataDir,
+    ConfigKey::SessionSyncEnabled,
+    ConfigKey::SessionSyncDir,
 ];

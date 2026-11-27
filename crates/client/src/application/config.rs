@@ -106,19 +106,19 @@ impl ConfigService {
             .entries()
             .chain(after.effective.entries())
             .any(|(key, _)| {
-                *key != ConfigKey::ReconnectMaxAttempts
-                    && before.get(key) != after.effective.get(key)
+                !matches!(
+                    key,
+                    ConfigKey::ReconnectMaxAttempts
+                        | ConfigKey::SessionSyncEnabled
+                        | ConfigKey::SessionSyncDir
+                ) && before.get(key) != after.effective.get(key)
             });
         if !changed {
             return;
         }
         state
             .connections
-            .synchronize_after_config_change(
-                &state.store,
-                server,
-                state.options.ssh_config.clone(),
-            )
+            .synchronize_after_config_change(&state.store, server, state.options.ssh_config.clone())
             .await;
     }
 }

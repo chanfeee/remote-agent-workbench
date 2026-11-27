@@ -21,3 +21,4 @@ pub mod status;
 mod tools;
 mod usage;
 mod usage_history;
+pub use usage_history::rollout_session_id;

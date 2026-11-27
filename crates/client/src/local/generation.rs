@@ -63,7 +63,7 @@ impl Recipe {
         let generation_id = NEXT_GENERATION
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map_err(|_| ClientError::RemoteResponse)?;
-        let environment = format!("rc_{}", remote.server.id.replace('-', ""));
+        let environment = super::environment_id(&remote.server.id);
         let program = remote_codex_adapter::program::inspect(&self.program).await?;
         let runtime = if let Some(path) = self.config.remote_codex_path() {
             crate::runtime::verify_installed(

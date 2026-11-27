@@ -138,10 +138,10 @@ fn read_checked(home: &Path, thread: &str, path: &Path, budget: &Budget) -> io::
         }
         first.extend_from_slice(&chunk[..length]);
     };
-    let Ok(metadata) = serde_json::from_slice::<Value>(&first) else {
+    let Ok(id) = rollout_session_id(&first) else {
         return Ok(Scan::Error);
     };
-    if metadata["type"] != "session_meta" || metadata["payload"]["id"].as_str() != Some(thread) {
+    if id.as_deref() != Some(thread) {
         return Ok(Scan::Changed);
     }
 
@@ -195,6 +195,13 @@ fn read_checked(home: &Path, thread: &str, path: &Path, budget: &Budget) -> io::
         return Ok(Scan::Hit(usage));
     }
     Ok(Scan::Absent)
+}
+
+pub fn rollout_session_id(line: &[u8]) -> Result<Option<String>, serde_json::Error> {
+    let metadata: Value = serde_json::from_slice(line)?;
+    Ok((metadata["type"] == "session_meta")
+        .then(|| metadata["payload"]["id"].as_str().map(str::to_owned))
+        .flatten())
 }
 
 fn reversed_report(bytes: &mut [u8]) -> Option<TokenUsage> {

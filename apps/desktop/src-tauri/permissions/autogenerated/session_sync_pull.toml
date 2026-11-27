@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-sync-pull"
+description = "Enables the session_sync_pull command without any pre-configured scope."
+commands.allow = ["session_sync_pull"]
+
+[[permission]]
+identifier = "deny-session-sync-pull"
+description = "Denies the session_sync_pull command without any pre-configured scope."
+commands.deny = ["session_sync_pull"]

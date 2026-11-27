@@ -258,6 +258,10 @@ pub(crate) fn execution_mode(config: &crate::config::EffectiveConfig) -> Result<
     }
 }
 
+pub(crate) fn environment_id(server: &str) -> String {
+    format!("rc_{}", server.replace('-', ""))
+}
+
 pub(crate) fn codex_home() -> Result<PathBuf> {
     let path = match std::env::var_os("CODEX_HOME") {
         Some(value) => PathBuf::from(value),

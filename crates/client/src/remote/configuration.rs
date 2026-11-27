@@ -14,7 +14,11 @@ pub(super) async fn resolve(store: &LocalStore, record: &ConnectionRecord) -> Re
     for (key, value) in snapshot.effective.entries() {
         if matches!(
             key,
-            ConfigKey::ReconnectMaxAttempts | ConfigKey::SyncSkills | ConfigKey::ServiceDataDir
+            ConfigKey::ReconnectMaxAttempts
+                | ConfigKey::SyncSkills
+                | ConfigKey::ServiceDataDir
+                | ConfigKey::SessionSyncEnabled
+                | ConfigKey::SessionSyncDir
         ) || (*key == ConfigKey::RemoteCodexPath
             && snapshot.effective.remote_codex_path().is_none())
         {

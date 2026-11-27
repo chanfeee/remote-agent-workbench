@@ -3,6 +3,7 @@ import { call, failure, operationId } from '../bridge/client';
 import type { ConfigReport, Server } from '../bridge/types';
 import { ErrorText, Modal } from '../ui/controls';
 import { ServerAuthentication } from './ServerAuthentication';
+import { SessionSyncSection } from './SessionSyncSection';
 import { serverSettingsChanges, type ServerSettings } from './serverSettings';
 export function ServerDialog({
   server,
@@ -30,6 +31,8 @@ export function ServerDialog({
   const [remoteCodexPath, setRemoteCodexPath] = useState('');
   const [syncSkills, setSyncSkills] = useState(false);
   const [serviceDataDir, setServiceDataDir] = useState('');
+  const [sessionSyncEnabled, setSessionSyncEnabled] = useState(false);
+  const [sessionSyncDir, setSessionSyncDir] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [config, setConfig] = useState<ConfigReport | null>(null);
@@ -51,6 +54,9 @@ export function ServerDialog({
           setSyncSkills(value('skills.sync') === true);
           const dataDir = value('service.data_dir');
           setServiceDataDir(typeof dataDir === 'string' && dataDir !== 'auto' ? dataDir : '');
+          setSessionSyncEnabled(value('session_sync.enabled') === true);
+          const syncDir = value('session_sync.dir');
+          setSessionSyncDir(typeof syncDir === 'string' && syncDir !== 'auto' ? syncDir : '');
         })
         .catch((error) => setError(failure(error).message));
   }, [server]);
@@ -70,6 +76,8 @@ export function ServerDialog({
         remoteCodexPath,
         syncSkills,
         serviceDataDir,
+        sessionSyncEnabled,
+        sessionSyncDir,
       },
       config,
     );
@@ -96,6 +104,8 @@ export function ServerDialog({
       setBusy(false);
     }
   };
+  const savedSyncEnabled = config?.items.find((item) => item.key === 'session_sync.enabled')?.value === true;
+  const savedSyncDir = config?.items.find((item) => item.key === 'session_sync.dir')?.value ?? 'auto';
   return (
     <Modal
       title={server ? `Server settings · ${server.name}` : 'Add server'}
@@ -228,6 +238,33 @@ export function ServerDialog({
           <input type="checkbox" checked={syncSkills} onChange={(event) => setSyncSkills(event.target.checked)} />
           Sync local Codex Skills to this server
         </label>
+        <label className="check-field">
+          <input
+            type="checkbox"
+            checked={sessionSyncEnabled}
+            onChange={(event) => setSessionSyncEnabled(event.target.checked)}
+          />
+          Enable cross-machine session sync
+        </label>
+        {sessionSyncEnabled && (
+          <label className="field">
+            <span>
+              Remote sync directory <small>Optional absolute path on shared storage.</small>
+            </span>
+            <input
+              value={sessionSyncDir}
+              placeholder="$HOME/.remote-codex/synced-sessions"
+              onChange={(event) => setSessionSyncDir(event.target.value)}
+            />
+          </label>
+        )}
+        {server &&
+          sessionSyncEnabled &&
+          (savedSyncEnabled && savedSyncDir === (sessionSyncDir.trim() || 'auto') ? (
+            <SessionSyncSection server={server.name} />
+          ) : (
+            <p className="muted">Save settings to use this session sync directory.</p>
+          ))}
         <label className="check-field">
           <input type="checkbox" checked={useProxy} onChange={(event) => setUseProxy(event.target.checked)} />
           Use a proxy for remote commands

@@ -7,6 +7,7 @@ pub mod progress;
 mod remote;
 mod runtime;
 mod servers;
+mod session_sync;
 mod sessions;
 mod ssh;
 mod store;

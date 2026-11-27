@@ -1,0 +1,261 @@
+mod catalog;
+mod import;
+mod receipt;
+mod rollout;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    ClientError, Result,
+    config::{ConfigKey, ConfigValue, EffectiveConfig},
+    local::lease::Lease,
+    remote::Remote,
+    store::LocalStore,
+    workspace_lock::WorkspaceLock,
+};
+pub use catalog::{SessionSyncEntry, SessionSyncState};
+use import::{binding, install};
+use remote_codex_core::session::Session;
+use remote_codex_protocol::{
+    Fault, MAX_SYNC_ROLLOUT, Request, SESSION_SYNC_CAPABILITY, SYNC_CHUNK, SyncChunk,
+    SyncedSessionManifest, valid_sync_session_id,
+};
+use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub(crate) fn sync_dir(config: &EffectiveConfig) -> Result<Option<String>> {
+    if config.get(&ConfigKey::SessionSyncEnabled) != Some(&ConfigValue::Boolean(true)) {
+        return Err(Fault::new(
+            "SESSION_SYNC_DISABLED",
+            "enable session sync in this server's settings first",
+        )
+        .into());
+    }
+    match config.get(&ConfigKey::SessionSyncDir) {
+        Some(ConfigValue::Text(path)) => Ok((path != "auto").then(|| path.clone())),
+        _ => Err(ClientError::RemoteResponse),
+    }
+}
+
+pub(crate) fn require_capability(capabilities: &[String]) -> Result<()> {
+    if !capabilities
+        .iter()
+        .any(|capability| capability == SESSION_SYNC_CAPABILITY)
+    {
+        return Err(Fault::new(
+            "SERVICE_UPDATE_REQUIRED",
+            "update the remote service to use session sync",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub(crate) struct SyncSession<'a> {
+    pub store: &'a LocalStore,
+    pub remote: &'a Remote,
+    pub home: PathBuf,
+    pub dir: Option<String>,
+}
+
+impl SyncSession<'_> {
+    async fn call<T: DeserializeOwned>(&self, request: Request) -> Result<T> {
+        require_capability(&self.remote.identity.capabilities)?;
+        Ok(serde_json::from_value(self.remote.call(request).await?)?)
+    }
+
+    async fn read(
+        &self,
+        id: &str,
+        offset: u64,
+        expected_revision: Option<u64>,
+    ) -> Result<SyncChunk> {
+        self.call(Request::ReadSyncChunk {
+            sync_dir: self.dir.clone(),
+            session_id: id.into(),
+            offset,
+            expected_revision,
+        })
+        .await
+    }
+
+    fn receipt(&self, id: &str) -> PathBuf {
+        receipt::path(
+            &self.store.directory,
+            &self.remote.server.id,
+            self.dir.as_deref(),
+            &self.home,
+            id,
+        )
+    }
+
+    pub(crate) async fn push(&self, id: &str) -> Result<SyncedSessionManifest> {
+        validate_id(id)?;
+        let _lease = Lease::acquire(&self.store.directory, id, false).await?;
+        let binding = self.store.session_binding(id).await?;
+        if binding.server_id != self.remote.server.id
+            || binding.remote_identity != self.remote.identity.identity
+            || Path::new(&binding.codex_home) != self.home
+        {
+            return Err(ClientError::Argument(
+                "session is not bound to this server and local Codex home",
+            ));
+        }
+        let home = self.home.clone();
+        let thread = id.to_owned();
+        let bytes = tokio::task::spawn_blocking(move || {
+            let path = rollout::find(&home, &thread)?.ok_or(ClientError::Argument(
+                "session has no local rollout to push",
+            ))?;
+            rollout::load(&path, &thread)
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        let manifest = SyncedSessionManifest {
+            session_id: id.into(),
+            title: binding.session.title.clone(),
+            cwd: binding.session.cwd.clone(),
+            created_at: binding.session.created_at,
+            updated_at: binding.session.updated_at,
+            archived: binding.session.archived,
+            execution_mode: binding.execution_mode,
+            codex_version: binding.codex_version,
+            revision: 0,
+            rollout_sha256: format!("{:x}", Sha256::digest(&bytes)),
+            rollout_bytes: bytes.len() as u64,
+            source_installation: self.store.installation_id().await?,
+            synced_at: 0,
+        };
+        let receipt_path = self.receipt(id);
+        let seen = receipt::load(&receipt_path)?;
+        let current = match self.read(id, 0, None).await {
+            Ok(chunk) => Some(chunk.manifest),
+            Err(error) if error.code() == "SYNC_NOT_FOUND" => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(current) = &current {
+            if current.rollout_sha256 == manifest.rollout_sha256
+                && current.rollout_bytes == manifest.rollout_bytes
+                && same_metadata(&binding.session, current)
+            {
+                receipt::save(&receipt_path, current)?;
+                return Ok(current.clone());
+            }
+            if seen.as_ref().is_none_or(|seen| !seen.matches(current)) {
+                return Err(Fault::new(
+                    "SYNC_REVISION_CONFLICT",
+                    "pull the latest synced revision before replacing it",
+                )
+                .into());
+            }
+        }
+        let token: String = self
+            .call(Request::BeginSyncPush {
+                sync_dir: self.dir.clone(),
+                manifest,
+                expected_revision: current.as_ref().map(|m| m.revision),
+            })
+            .await?;
+        for (index, chunk) in bytes.chunks(SYNC_CHUNK).enumerate() {
+            if let Err(error) = self
+                .call::<serde::de::IgnoredAny>(Request::WriteSyncChunk {
+                    token: token.clone(),
+                    offset: (index * SYNC_CHUNK) as u64,
+                    bytes: chunk.to_vec(),
+                })
+                .await
+            {
+                let _ = self
+                    .call::<serde::de::IgnoredAny>(Request::CancelSyncPush { token })
+                    .await;
+                return Err(error);
+            }
+        }
+        let committed: SyncedSessionManifest = self.call(Request::CommitSyncPush { token }).await?;
+        receipt::save(&receipt_path, &committed)?;
+        Ok(committed)
+    }
+
+    pub(crate) async fn pull(&self, id: &str) -> Result<Session> {
+        validate_id(id)?;
+        let _lease = Lease::acquire(&self.store.directory, id, false).await?;
+        match self.store.session_binding(id).await {
+            Ok(binding) if binding.server_id != self.remote.server.id => {
+                return Err(ClientError::Argument(
+                    "session is already bound to another server",
+                ));
+            }
+            Ok(_) | Err(ClientError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        let mut chunk = self.read(id, 0, None).await?;
+        let manifest = chunk.manifest.clone();
+        if manifest.session_id != id
+            || manifest.rollout_bytes == 0
+            || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
+            || !remote_codex_core::path::within(&manifest.cwd, "/")
+        {
+            return Err(ClientError::RemoteResponse);
+        }
+        let _workspace = WorkspaceLock::acquire(
+            &self.store.directory,
+            &self.remote.server.id,
+            Some(&manifest.cwd),
+            false,
+        )?;
+        let mut bytes = Vec::with_capacity(manifest.rollout_bytes as usize);
+        loop {
+            let remaining = manifest.rollout_bytes - bytes.len() as u64;
+            if chunk.manifest != manifest
+                || chunk.bytes.len() as u64 != remaining.min(SYNC_CHUNK as u64)
+            {
+                return Err(ClientError::RemoteResponse);
+            }
+            bytes.append(&mut chunk.bytes);
+            if bytes.len() as u64 == manifest.rollout_bytes {
+                break;
+            }
+            chunk = self
+                .read(id, bytes.len() as u64, Some(manifest.revision))
+                .await?;
+        }
+        let config = self.store.config_snapshot(&self.remote.server.id).await?;
+        if sync_dir(&config.effective)? != self.dir {
+            return Err(ClientError::RevisionConflict);
+        }
+        let receipt_path = self.receipt(id);
+        let binding = binding(
+            &self.home,
+            &self.remote.server.id,
+            &self.remote.identity.identity,
+            &config,
+            &manifest,
+        )?;
+        let home = self.home.clone();
+        let store = self.store.clone();
+        // Once publication starts, finish rebinding even if the caller closes.
+        tokio::spawn(async move {
+            let (_lease, _workspace) = (_lease, _workspace);
+            install(&store, home, binding, manifest, bytes, &receipt_path).await
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
+}
+
+fn validate_id(id: &str) -> Result<()> {
+    if valid_sync_session_id(id) {
+        Ok(())
+    } else {
+        Err(ClientError::Argument("invalid session id"))
+    }
+}
+
+fn same_metadata(session: &Session, manifest: &SyncedSessionManifest) -> bool {
+    session.title == manifest.title
+        && session.cwd == manifest.cwd
+        && session.archived == manifest.archived
+        && session.updated_at == manifest.updated_at
+        && session.created_at == manifest.created_at
+}

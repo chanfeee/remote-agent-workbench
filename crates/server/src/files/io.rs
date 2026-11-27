@@ -78,7 +78,7 @@ impl RevisionCache {
     }
 }
 
-pub(super) fn open_dir_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<Dir> {
+pub(crate) fn open_dir_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<Dir> {
     let fd = openat(
         parent,
         name,
@@ -88,7 +88,7 @@ pub(super) fn open_dir_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<D
     Ok(Dir::from_std_file(fd.into()))
 }
 
-pub(super) fn open_file_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<File> {
+pub(crate) fn open_file_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<File> {
     let fd = openat(
         parent,
         name,

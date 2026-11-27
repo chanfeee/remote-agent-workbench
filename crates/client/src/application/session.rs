@@ -113,7 +113,7 @@ impl SessionService {
         let home = codex_home()?;
         let plan = mcp.resolve(
             &home,
-            &format!("rc_{}", remote.server.id.replace('-', "")),
+            &crate::local::environment_id(&remote.server.id),
             options.mcp_source.as_deref(),
             &program.disabled_mcp,
             &rules,

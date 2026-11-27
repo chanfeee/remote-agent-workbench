@@ -10,6 +10,7 @@ pub(crate) mod native;
 pub(crate) mod restart;
 pub(crate) mod session;
 pub(crate) mod session_controls;
+pub(crate) mod session_sync;
 pub(crate) mod terminals;
 pub(crate) mod transfer_selection;
 pub(crate) mod transfers;

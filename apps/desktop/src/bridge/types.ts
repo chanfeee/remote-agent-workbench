@@ -57,6 +57,27 @@ export interface CachedSession {
   server: string;
   session: Session;
 }
+export interface SyncedSessionManifest {
+  session_id: string;
+  title: string;
+  cwd: string;
+  created_at: number;
+  updated_at: number;
+  archived: boolean;
+  execution_mode: string;
+  codex_version: string;
+  revision: number;
+  rollout_sha256: string;
+  rollout_bytes: number;
+  source_installation: string;
+  synced_at: number;
+}
+export interface SessionSyncEntry {
+  session_id: string;
+  local: Session | null;
+  manifest: SyncedSessionManifest | null;
+  state: 'local_only' | 'synced' | 'remote_newer' | 'not_imported';
+}
 export interface Settings {
   mode: 'agent' | 'plan';
   model: string;

@@ -16,6 +16,7 @@ mod output;
 mod project_mcp;
 mod server;
 mod session;
+mod session_sync;
 mod shell;
 mod terminal;
 mod transfer_creation;
@@ -65,6 +66,9 @@ pub use remote_codex_core::session::{
 };
 pub use server::{AddServer, ServerList, ServerService, ServerSummary};
 pub use session::{OpenSession, PreparedSession, ProjectTrust, SessionService};
+pub use session_sync::{
+    SessionSyncEntry, SessionSyncService, SessionSyncState, SyncedSessionManifest,
+};
 
 use crate::{Result, progress::PrepareEvent, store::LocalStore};
 use std::{
@@ -149,6 +153,11 @@ impl Client {
     }
     pub fn sessions(&self) -> SessionService {
         SessionService {
+            client: self.clone(),
+        }
+    }
+    pub fn session_sync(&self) -> SessionSyncService {
+        SessionSyncService {
             client: self.clone(),
         }
     }

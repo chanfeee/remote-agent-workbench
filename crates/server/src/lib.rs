@@ -5,6 +5,7 @@ pub mod installation;
 pub mod paths;
 mod remote_skills;
 pub mod service;
+mod session_sync;
 mod skills;
 pub mod storage;
 
