@@ -1,5 +1,6 @@
 use super::*;
-use remote_codex_protocol::FileRequest as F;
+use remote_codex_protocol::{FILE_CHUNK, FileChunk, FileRequest as F};
+use sha2::{Digest, Sha256};
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
 #[test]
@@ -90,6 +91,13 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
             .as_str()
             .ok_or("missing revision")?
             .to_owned();
+        assert_eq!(revision, format!("{:x}", Sha256::digest(text.as_bytes())));
+        let dir = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority())?;
+        let file = dir.open(name)?;
+        assert_eq!(
+            files.revisions.get(io::stamp(&file)?),
+            Some(revision.as_str())
+        );
         let mut bytes = Vec::new();
         loop {
             let chunk: FileChunk = serde_json::from_value(files.dispatch(
@@ -108,6 +116,52 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
         }
         assert_eq!(String::from_utf8(bytes)?, text);
     }
+    Ok(())
+}
+
+#[test]
+fn chunk_reads_cache_exact_revisions_and_detect_external_edits() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().to_str().ok_or("invalid path")?;
+    let path = root.path().join("file");
+    let original = [vec![b'a'; FILE_CHUNK], b"tail".to_vec()].concat();
+    std::fs::write(&path, &original)?;
+    let mut files = Files::default();
+    let read = |files: &mut Files, offset, revision| {
+        files.dispatch(
+            "owner",
+            workspace,
+            &F::Read {
+                path: "file".into(),
+                offset,
+                revision,
+            },
+        )
+    };
+    let first: FileChunk = serde_json::from_value(read(&mut files, 0, None)?)?;
+    assert_eq!(first.bytes, original[..FILE_CHUNK]);
+    assert_eq!(first.revision, format!("{:x}", Sha256::digest(&original)));
+    let dir = Dir::open_ambient_dir(root.path(), cap_std::ambient_authority())?;
+    assert_eq!(
+        files.revisions.get(io::stamp(&dir.open("file")?)?),
+        Some(first.revision.as_str())
+    );
+    let offset = (FILE_CHUNK - 2) as u64;
+    let tail: FileChunk =
+        serde_json::from_value(read(&mut files, offset, Some(first.revision.clone()))?)?;
+    assert_eq!(tail.bytes, b"aatail");
+    assert_eq!(tail.length, original.len() as u64);
+    assert_eq!(tail.revision, first.revision);
+
+    let edited = [vec![b'b'; FILE_CHUNK], b"edit".to_vec()].concat();
+    std::fs::write(root.path().join("replacement"), &edited)?;
+    std::fs::rename(root.path().join("replacement"), path)?;
+    assert!(
+        read(&mut files, offset, Some(first.revision)).is_err_and(|e| e.code == "FILE_CONFLICT")
+    );
+    let updated: FileChunk = serde_json::from_value(read(&mut files, offset, None)?)?;
+    assert_eq!(updated.bytes, b"bbedit");
+    assert_eq!(updated.revision, format!("{:x}", Sha256::digest(&edited)));
     Ok(())
 }
 

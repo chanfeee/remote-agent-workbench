@@ -14,7 +14,7 @@ pub(super) struct Staged {
     pub expires: Instant,
     parent: Dir,
     destination: PathBuf,
-    temporary: PathBuf,
+    temporary: Option<PathBuf>,
     file: File,
     expected: Option<String>,
     length: u64,
@@ -58,7 +58,11 @@ impl Staged {
         let file = parent
             .open_with(
                 &temporary,
-                OpenOptions::new().write(true).create_new(true).mode(0o600),
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600),
             )
             .checked("FILE_WRITE", "Cannot stage this file.")?;
         if let Ok(meta) = parent.metadata(&destination) {
@@ -71,7 +75,7 @@ impl Staged {
             expires: Instant::now() + Duration::from_secs(120),
             parent,
             destination,
-            temporary,
+            temporary: Some(temporary),
             file,
             expected,
             length,
@@ -95,7 +99,7 @@ impl Staged {
         self.expires = Instant::now() + Duration::from_secs(120);
         Ok(())
     }
-    pub(super) fn commit(self) -> Result<String> {
+    pub(super) fn commit(mut self, cache: &mut io::RevisionCache) -> Result<String> {
         if self.written != self.length {
             return Err(Fault::new(
                 "FILE_WRITE_INCOMPLETE",
@@ -105,36 +109,54 @@ impl Staged {
         self.file
             .sync_all()
             .checked("FILE_WRITE", "Cannot flush file contents.")?;
-        let (bytes, revision) = io::read(&self.parent, &self.temporary)?;
-        std::str::from_utf8(&bytes)
+        let before = io::stamp(&self.file)?;
+        let staged = io::scan(&mut self.file, before, 0, MAX_TEXT_FILE)?;
+        std::str::from_utf8(&staged.bytes)
             .map_err(|_| Fault::new("FILE_ENCODING", "The editor supports UTF-8 text files."))?;
         if io::revision(&self.parent, &self.destination)? != self.expected {
             return Err(conflict());
         }
+        if staged.length != self.length || io::stamp(&self.file)? != before {
+            return Err(conflict());
+        }
+        let temporary = self.temporary.as_deref().ok_or_else(conflict)?;
         if self.expected.is_none() {
             // A concurrent creator must never be overwritten.
             self.parent
-                .hard_link(&self.temporary, &self.parent, &self.destination)
+                .hard_link(temporary, &self.parent, &self.destination)
                 .checked(
                     "FILE_CONFLICT",
                     "The destination was created by another writer.",
                 )?;
+            self.parent.remove_file(temporary).map_err(|_| {
+                Fault::unknown(
+                    "File was created but upload cleanup failed. Reload before saving again.",
+                )
+            })?;
         } else {
             self.parent
-                .rename(&self.temporary, &self.parent, &self.destination)
+                .rename(temporary, &self.parent, &self.destination)
                 .checked("FILE_WRITE", "Cannot replace this file.")?;
         }
+        self.temporary = None;
         // Linux capability directories may use O_PATH, which cannot be fsynced.
         // Reopen the same anchored directory with a readable descriptor.
         self.parent.open_with(".", OpenOptions::new().read(true))
             .and_then(|directory| directory.sync_all())
             .map_err(|_| Fault::unknown("File was replaced but directory durability could not be confirmed. Reload before saving again."))?;
-        Ok(revision)
+        if let Ok(after) = io::stamp(&self.file)
+            && after.matches_after_rename(before)
+        {
+            cache.insert(after, staged.revision.clone());
+        }
+        Ok(staged.revision)
     }
 }
 impl Drop for Staged {
     fn drop(&mut self) {
-        let _ = self.parent.remove_file(&self.temporary);
+        if let Some(temporary) = &self.temporary {
+            let _ = self.parent.remove_file(temporary);
+        }
     }
 }
 pub(super) fn conflict() -> Fault {

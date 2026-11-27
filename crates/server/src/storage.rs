@@ -4,6 +4,8 @@ mod preflight;
 mod recovery;
 mod retention;
 
+pub(crate) use execution::{Dispatch, Operation};
+
 use crate::{Checked, Result, paths};
 use remote_codex_protocol::{Fault, RemoteConfig};
 use sqlx::{
@@ -116,6 +118,7 @@ impl Store {
             .execute(&mut *tx)
             .await
             .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
+        retention::retire_old_jobs(&mut tx).await?;
         tx.commit()
             .await
             .checked("STORAGE_ERROR", "cannot commit remote initialization")?;
@@ -166,12 +169,7 @@ impl Store {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .checked("STORAGE_ERROR", "cannot record operation")?;
-        let existing: Option<(String, Option<String>)> =
-            sqlx::query_as("SELECT digest,result FROM operations WHERE id=?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot inspect operation")?;
+        let existing = execution::read_operation(&mut *tx, id).await?;
         if let Some((old, result)) = existing {
             if old != digest {
                 return Err(Fault::new(
@@ -188,12 +186,7 @@ impl Store {
                 )),
             };
         }
-        sqlx::query("INSERT INTO operations(id,digest) VALUES(?,?)")
-            .bind(id)
-            .bind(digest)
-            .execute(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot persist operation intent")?;
+        execution::insert_operation(&mut tx, id, digest).await?;
         tx.commit()
             .await
             .checked("STORAGE_ERROR", "cannot persist operation intent")?;
@@ -201,12 +194,6 @@ impl Store {
     }
 
     pub async fn complete_operation(&self, id: &str, result: &serde_json::Value) -> Result<()> {
-        sqlx::query("UPDATE operations SET result=? WHERE id=?")
-            .bind(result.to_string())
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .checked("STORAGE_ERROR", "cannot persist operation result")?;
-        Ok(())
+        execution::write_operation_result(&self.pool, id, result, None).await
     }
 }

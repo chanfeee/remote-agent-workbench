@@ -4,13 +4,14 @@ mod staging;
 mod tests;
 use crate::{Checked, Result};
 use cap_std::fs::Dir;
-use remote_codex_protocol::{FILE_CHUNK, Fault, FileChunk, FileRequest};
+use remote_codex_protocol::{Fault, FileRequest};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Instant};
 
 #[derive(Default)]
 pub(crate) struct Files {
     stages: HashMap<String, staging::Staged>,
+    revisions: io::RevisionCache,
 }
 
 impl Files {
@@ -36,22 +37,13 @@ impl Files {
                 path,
                 offset,
                 revision,
-            } => {
-                let (bytes, actual) = io::read(&dir, &io::relative(path, false)?)?;
-                if revision.as_ref().is_some_and(|old| old != &actual) {
-                    return Err(staging::conflict());
-                }
-                let start = usize::try_from(*offset)
-                    .ok()
-                    .filter(|start| *start <= bytes.len())
-                    .ok_or_else(|| Fault::new("FILE_OFFSET", "Invalid read offset."))?;
-                let end = (start + FILE_CHUNK).min(bytes.len());
-                encode(FileChunk {
-                    bytes: bytes[start..end].into(),
-                    revision: actual,
-                    length: bytes.len() as u64,
-                })
-            }
+            } => encode(io::read_chunk(
+                &dir,
+                &io::relative(path, false)?,
+                *offset,
+                revision.as_deref(),
+                &mut self.revisions,
+            )?),
             FileRequest::BeginWrite {
                 path,
                 revision,
@@ -81,7 +73,7 @@ impl Files {
             FileRequest::CommitWrite { token } => {
                 self.stage(owner, workspace, token)?;
                 let stage = self.stages.remove(token).ok_or_else(missing)?;
-                Ok(json!({"revision":stage.commit()?}))
+                Ok(json!({"revision":stage.commit(&mut self.revisions)?}))
             }
             FileRequest::CancelWrite { token } => {
                 self.stage(owner, workspace, token)?;

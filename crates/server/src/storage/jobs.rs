@@ -2,6 +2,7 @@ use super::Store;
 use crate::{Checked, Result};
 use remote_codex_protocol::{Fault, Job};
 use serde_json::{Value, json};
+use sqlx::{SqliteConnection, SqliteExecutor};
 
 type JobRow = (
     String,
@@ -67,81 +68,35 @@ impl Store {
         params: &Value,
         kind: &str,
     ) -> Result<String> {
-        let process = params["processId"]
-            .as_str()
-            .ok_or_else(|| Fault::new("INVALID_EXECUTION", "process ID missing"))?;
-        let thread = params
-            .pointer("/env/CODEX_THREAD_ID")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                params
-                    .pointer("/auditMetadata/conversationId")
-                    .and_then(Value::as_str)
-            });
-        let id = uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO jobs(id,process_id,kind,profile,channel,thread,cwd,state) VALUES(?,?,?,?,?,?,?,'starting')")
-            .bind(&id).bind(process).bind(kind).bind(profile).bind(channel).bind(thread).bind(params["cwd"].as_str().unwrap_or("")).execute(&self.pool).await.checked("JOB_CONFLICT","cannot persist process identity")?;
-        Ok(id)
+        insert_job(&self.pool, profile, channel, params, kind).await
     }
 
     pub async fn process_job(&self, channel: &str, process: &str) -> Result<Option<String>> {
-        sqlx::query_scalar(
-            "SELECT id FROM jobs WHERE channel=? AND process_id=? ORDER BY rowid DESC LIMIT 1",
-        )
-        .bind(channel)
-        .bind(process)
-        .fetch_optional(&self.pool)
-        .await
-        .checked("STORAGE_ERROR", "cannot resolve execution process")
+        find_job(&self.pool, channel, process).await
     }
 
     pub async fn set_job_state(&self, id: &str, state: &str, exit: Option<i64>) -> Result<()> {
-        // Exit notifications may precede process/start's response. Terminal
-        // states must not be resurrected by that late acknowledgement.
-        sqlx::query("UPDATE jobs SET state=?,exit_code=?,updated_at=unixepoch() WHERE id=? AND state IN ('starting','running') AND (?<>'running' OR state='starting')")
-            .bind(state)
-            .bind(exit)
-            .bind(id)
-            .bind(state)
-            .execute(&self.pool)
-            .await
-            .checked("STORAGE_ERROR", "cannot update execution process")?;
+        update_job(&self.pool, id, state, exit).await?;
         Ok(())
     }
+
     pub async fn record_output(&self, channel: &str, params: &Value) -> Result<()> {
         let Some(process) = params["processId"].as_str() else {
             return Ok(());
         };
-        let Some(id) = self.process_job(channel, process).await? else {
-            return Ok(());
-        };
-        let encoded =
-            serde_json::to_string(params).checked("PROTOCOL_ERROR", "invalid process output")?;
         let mut tx = self
             .pool
-            .begin()
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .checked("STORAGE_ERROR", "cannot save process output")?;
-        let changed=sqlx::query("UPDATE jobs SET output_bytes=output_bytes+?,updated_at=unixepoch() WHERE id=? AND output_bytes+?<=67108864")
-            .bind(encoded.len() as i64).bind(&id).bind(encoded.len() as i64).execute(&mut *tx).await.checked("STORAGE_ERROR","cannot account process output")?;
-        if changed.rows_affected() > 0 {
-            sqlx::query("INSERT INTO job_output(job,record) VALUES(?,?)")
-                .bind(&id)
-                .bind(encoded)
-                .execute(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot save process output")?;
-        } else {
-            sqlx::query("UPDATE jobs SET output_truncated=1 WHERE id=?")
-                .bind(&id)
-                .execute(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot mark truncated output")?;
+        if let Some(job) = find_job(&mut *tx, channel, process).await? {
+            append_output(&mut tx, &job, params).await?;
         }
         tx.commit()
             .await
             .checked("STORAGE_ERROR", "cannot commit process output")
     }
+
     pub async fn jobs(&self, profile: &str, thread: Option<&str>) -> Result<Vec<Job>> {
         let rows:Vec<JobRow>=sqlx::query_as("SELECT id,process_id,kind,channel,thread,cwd,state,exit_code,created_at,updated_at,output_truncated FROM jobs WHERE profile=? AND kind='command' AND (? IS NULL OR thread=?) ORDER BY created_at DESC,id LIMIT 1000")
             .bind(profile).bind(thread).bind(thread).fetch_all(&self.pool).await.checked("STORAGE_ERROR","cannot list processes")?;
@@ -178,4 +133,83 @@ impl Store {
         }
         Ok(json!({"job":job,"chunks":chunks,"next_cursor":next}))
     }
+}
+
+pub(super) async fn insert_job<'e>(
+    db: impl SqliteExecutor<'e>,
+    profile: &str,
+    channel: &str,
+    params: &Value,
+    kind: &str,
+) -> Result<String> {
+    let process = params["processId"]
+        .as_str()
+        .ok_or_else(|| Fault::new("INVALID_EXECUTION", "process ID missing"))?;
+    let thread = params
+        .pointer("/env/CODEX_THREAD_ID")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            params
+                .pointer("/auditMetadata/conversationId")
+                .and_then(Value::as_str)
+        });
+    let id = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO jobs(id,process_id,kind,profile,channel,thread,cwd,state) VALUES(?,?,?,?,?,?,?,'starting')")
+        .bind(&id).bind(process).bind(kind).bind(profile).bind(channel).bind(thread).bind(params["cwd"].as_str().unwrap_or(""))
+        .execute(db).await.checked("JOB_CONFLICT","cannot persist process identity")?;
+    Ok(id)
+}
+
+pub(super) async fn find_job<'e>(
+    db: impl SqliteExecutor<'e>,
+    channel: &str,
+    process: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT id FROM jobs WHERE channel=? AND process_id=? ORDER BY rowid DESC LIMIT 1",
+    )
+    .bind(channel)
+    .bind(process)
+    .fetch_optional(db)
+    .await
+    .checked("STORAGE_ERROR", "cannot resolve execution process")
+}
+
+pub(super) async fn update_job<'e>(
+    db: impl SqliteExecutor<'e>,
+    id: &str,
+    state: &str,
+    exit: Option<i64>,
+) -> Result<bool> {
+    // Exit notifications may precede process/start's response.
+    let changed = sqlx::query("UPDATE jobs SET state=?,exit_code=?,updated_at=unixepoch() WHERE id=? AND state IN ('starting','running') AND (?<>'running' OR state='starting')")
+        .bind(state).bind(exit).bind(id).bind(state)
+        .execute(db).await.checked("STORAGE_ERROR", "cannot update execution process")?;
+    Ok(changed.rows_affected() != 0)
+}
+
+pub(super) async fn append_output(
+    db: &mut SqliteConnection,
+    id: &str,
+    params: &Value,
+) -> Result<()> {
+    let encoded =
+        serde_json::to_string(params).checked("PROTOCOL_ERROR", "invalid process output")?;
+    let changed=sqlx::query("UPDATE jobs SET output_bytes=output_bytes+?,updated_at=unixepoch() WHERE id=? AND output_bytes+?<=67108864")
+        .bind(encoded.len() as i64).bind(id).bind(encoded.len() as i64).execute(&mut *db).await.checked("STORAGE_ERROR","cannot account process output")?;
+    if changed.rows_affected() > 0 {
+        sqlx::query("INSERT INTO job_output(job,record) VALUES(?,?)")
+            .bind(id)
+            .bind(encoded)
+            .execute(db)
+            .await
+            .checked("STORAGE_ERROR", "cannot save process output")?;
+    } else {
+        sqlx::query("UPDATE jobs SET output_truncated=1 WHERE id=?")
+            .bind(id)
+            .execute(db)
+            .await
+            .checked("STORAGE_ERROR", "cannot mark truncated output")?;
+    }
+    Ok(())
 }

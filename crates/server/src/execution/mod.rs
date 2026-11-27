@@ -100,14 +100,26 @@ impl Execution {
     }
     pub(crate) fn send(&self, input: Input) -> Result<()> {
         if !self.alive.load(Ordering::Acquire) {
-            return Err(Fault::unknown(
-                "execution backend stopped; open a new local runtime to continue",
-            ));
+            return Err(stopped());
         }
-        self.sender
-            .try_send(input)
-            .map_err(|_| Fault::new("EXECUTION_BUSY", "execution request queue is full"))
+        self.sender.try_send(input).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => {
+                Fault::new("EXECUTION_BUSY", "execution request queue is full")
+            }
+            mpsc::error::TrySendError::Closed(_) => stopped(),
+        })
     }
+
+    pub(crate) async fn send_with_backpressure(&self, input: Input) -> Result<()> {
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(stopped());
+        }
+        self.sender.send(input).await.map_err(|_| stopped())
+    }
+}
+
+fn stopped() -> Fault {
+    Fault::unknown("execution backend stopped; open a new local runtime to continue")
 }
 
 pub(crate) struct Attachment(pub(crate) Arc<Execution>, pub(crate) u64);

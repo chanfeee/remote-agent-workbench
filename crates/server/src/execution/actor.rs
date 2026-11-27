@@ -1,12 +1,8 @@
-use super::{
-    Execution, Input,
-    operations::{Pending, collect, dispatch},
-};
+use super::{Execution, Input, operations::Operations};
 use crate::{Result, config::Runtime, storage::Store};
 use remote_codex_adapter::executor::Executor;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
     sync::Weak,
     time::{Duration, Instant},
 };
@@ -22,7 +18,7 @@ pub(super) async fn run(
     handle: &Weak<Execution>,
 ) {
     let (id, profile) = identity;
-    let mut pending = HashMap::<String, Pending>::new();
+    let mut operations = Operations::default();
     let mut touched = Instant::now();
     let mut attached = true;
     let mut detached = false;
@@ -32,12 +28,11 @@ pub(super) async fn run(
             command = input.recv() => match command {
                 Some(Input::Execute { operation, message, approval, permissions }) => {
                     touched = Instant::now();
-                    dispatch(
+                    operations.dispatch(
                         (id, profile),
                         &runtime,
                         &store,
                         &mut backend,
-                        &mut pending,
                         (&operation, approval.as_deref(), permissions.as_deref()),
                         message,
                     ).await
@@ -55,7 +50,7 @@ pub(super) async fn run(
                     terminate(&store, &mut backend, id, true).await
                 }
                 Some(Input::RetireIdle) => {
-                    if detached && pending.is_empty()
+                    if detached && operations.idle()
                         && store.running_processes(id, false).await.is_ok_and(|jobs| jobs.is_empty())
                     {
                         break;
@@ -70,7 +65,7 @@ pub(super) async fn run(
                 Some(Input::Stop) | None => break,
             },
             output = backend.next() => match output {
-                Some(Ok(value)) => collect(id, &store, &mut pending, value).await,
+                Some(Ok(value)) => collect(id, &store, &mut operations, &mut backend, &input, value).await,
                 _ => break,
             },
             update = updates.changed() => {
@@ -125,13 +120,46 @@ pub(super) async fn run(
         tokio::select! {
             _ = &mut deadline => break,
             message = backend.next() => match message {
-                Some(Ok(value)) => { let _ = collect(id, &store, &mut pending, value).await; }
+                Some(Ok(value)) => { let _ = collect(id, &store, &mut operations, &mut backend, &input, value).await; }
                 _ => break,
             }
         }
     }
     backend.shutdown().await;
     let _ = store.mark_channel_lost(id).await;
+}
+
+async fn collect(
+    channel: &str,
+    store: &Store,
+    operations: &mut Operations,
+    backend: &mut Executor,
+    input: &mpsc::Receiver<Input>,
+    value: Value,
+) -> Result<()> {
+    if value["method"] != "process/output" {
+        return operations.collect(channel, store, value).await;
+    }
+    let mut batch = vec![value];
+    let following = loop {
+        if batch.len() == 32 || !input.is_empty() {
+            break None;
+        }
+        // Drain ready output only. The outer select interleaves commands and output.
+        match tokio::select! {
+            biased;
+            message = backend.next() => message,
+            _ = std::future::ready(()) => None,
+        } {
+            Some(Ok(value)) if value["method"] == "process/output" => batch.push(value),
+            other => break other,
+        }
+    };
+    operations.collect_output(channel, store, &batch).await?;
+    if let Some(message) = following {
+        operations.collect(channel, store, message?).await?;
+    }
+    Ok(())
 }
 
 async fn terminate(

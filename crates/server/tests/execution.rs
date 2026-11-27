@@ -1,8 +1,8 @@
 mod support;
-use remote_codex_protocol::{Call, RemoteConfig, Request, VERSION};
+use remote_codex_protocol::{Call, Frame, RemoteConfig, Request, VERSION, codec};
 use remote_codex_server::{paths, service::Service};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 use support::{Peer, TestResult};
 
 async fn call(service: &Arc<Service>, request: Request) -> TestResult<Value> {
@@ -66,4 +66,126 @@ async fn native_execution_survives_detach_deduplicates_and_cancels() -> TestResu
     service.shutdown().await;
     task.abort();
     test
+}
+
+#[tokio::test]
+async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let program = root.path().join("fixture");
+    std::fs::write(
+        &program,
+        r#"#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+    case "$line" in
+        *'"method":"process/start"'*)
+            printf '%s\n' \
+                '{"method":"process/output","params":{"processId":"proc","seq":1,"stream":"stdout","chunk":"YQ=="}}' \
+                '{"method":"process/output","params":{"processId":"proc","seq":2,"stream":"stderr","chunk":"Yg=="}}' \
+                '{"method":"process/exited","params":{"processId":"proc","seq":3,"exitCode":17}}'
+            printf '{"id":"%s","result":{"started":true}}\n' "$id"
+            ;;
+        *'"method":"environment/status"'*) ;;
+        *'"method":"fs/open"'*) printf '{"id":"%s","result":{"handleId":"stream"}}\n' "$id" ;;
+        *) printf '{"id":"%s","result":{}}\n' "$id" ;;
+    esac
+done
+"#,
+    )?;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))?;
+    let service = Service::open(&root.path().join("state")).await?;
+    let socket = root.path().join("peer.sock");
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let owner = service.clone();
+    let task = tokio::spawn(async move { owner.serve(listener).await });
+    let test = async {
+        call(&service, Request::Configure(RemoteConfig {
+            revision: 1,
+            values: BTreeMap::from([("execution.mode".into(), "sandboxed".into())]),
+        })).await?;
+        let channel = uuid::Uuid::new_v4().to_string();
+        call(&service, Request::OpenExecution {
+            runtime: support::runtime(root.path(), &program)?,
+            channel: channel.clone(),
+            revision: 1,
+            mcp: vec![],
+        }).await?;
+        let mut peer = Peer::attach(&socket, &service.store.identity, &channel, 0).await?;
+        let operation = uuid::Uuid::new_v4().to_string();
+        let sandbox = json!({"permissions":{"type":"managed","file_system":{"type":"restricted"}}});
+        let message = json!({"id":1,"method":"process/start","params":{"processId":"proc","sandbox":sandbox}});
+        peer.send(&operation, message.clone()).await?;
+        let result = peer.response().await?;
+        assert_eq!(result, json!({"started":true}));
+        let history = service.store.execution_events(&channel, 0).await?;
+        let [(receipt, accepted), (first, stdout), (second, stderr), (exited, exit), (last, response)] =
+            history.as_slice() else { return Err("expected receipt, two chunks, exit and response".into()) };
+        assert!(receipt < first && first < second && second < exited && exited < last);
+        assert_eq!(accepted.pointer("/params/operation").and_then(Value::as_str), Some(operation.as_str()));
+        assert_eq!(stdout["method"], "process/output");
+        assert_eq!(stderr["method"], "process/output");
+        assert_eq!(exit["method"], "process/exited");
+        assert_eq!(response, &json!({"id":1,"result":result}));
+        let jobs = service.store.jobs("test", None).await?;
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].state, "failed");
+        assert_eq!(jobs[0].exit_code, Some(17));
+        let output = service.store.job_output("test", &jobs[0].id, 0).await?;
+        assert_eq!(output["chunks"], json!([
+            {"processId":"proc","seq":1,"stream":"stdout","chunk":"YQ=="},
+            {"processId":"proc","seq":2,"stream":"stderr","chunk":"Yg=="}
+        ]));
+        assert_eq!(output["chunks"], json!([stdout["params"], stderr["params"]]));
+
+        peer.send(&operation, message.clone()).await?;
+        assert_eq!(peer.response().await?, result);
+        let replay = service.store.execution_events(&channel, *last).await?;
+        assert_eq!(replay.len(), 2);
+        assert_eq!(replay[0].1, *response);
+        assert_eq!(replay[1].1, *accepted);
+        codec::write(&mut peer.writer, &Frame::Ack { cursor: *second }).await?;
+        codec::write(&mut peer.writer, &Frame::Ack { cursor: *last }).await?;
+        heartbeat(&mut peer).await?;
+        let after_ack = replay[1].0;
+        peer.send(&operation, message).await?;
+        peer.call("capabilities/discoverV2", json!({})).await?;
+        let events = service.store.execution_events(&channel, after_ack).await?;
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].1, *accepted);
+        assert_eq!(service.store.jobs("test", None).await?.len(), 1);
+
+        let handle = json!({"handleId":"stream"});
+        let denied = peer.call("fs/writeBlock", handle.clone()).await;
+        assert!(denied.is_err_and(|e| e.to_string().contains("SANDBOX_REQUIRED")));
+        peer.call("fs/open", json!({"mode":"replace","sandbox":sandbox,"handleId":"stream"})).await?;
+        peer.call("fs/writeBlock", handle.clone()).await?;
+        peer.call("fs/close", handle.clone()).await?;
+        let denied = peer.call("fs/writeBlock", handle).await;
+        assert!(denied.is_err_and(|e| e.to_string().contains("SANDBOX_REQUIRED")));
+
+        for _ in 0..65 {
+            peer.send(&uuid::Uuid::new_v4().to_string(), json!({"id":1,"method":"environment/status"})).await?;
+        }
+        assert!(peer.response().await.is_err_and(|e| e.to_string().contains("EXECUTION_BUSY")));
+        heartbeat(&mut peer).await?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    }.await;
+    service.shutdown().await;
+    task.abort();
+    test
+}
+
+async fn heartbeat(peer: &mut Peer) -> TestResult {
+    codec::write(&mut peer.writer, &Frame::Heartbeat).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match peer.reader.next::<Frame>().await? {
+                Some(Frame::Heartbeat) => return Ok(()),
+                Some(Frame::Event { cursor, .. }) => peer.cursor = cursor,
+                Some(Frame::Error(e)) => return Err(e.into()),
+                _ => return Err("expected execution heartbeat".into()),
+            }
+        }
+    })
+    .await?
 }

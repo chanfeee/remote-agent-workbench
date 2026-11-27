@@ -6,10 +6,14 @@ use crate::{
 use remote_codex_protocol::{Call, Fault, Frame, Request, codec};
 use serde_json::json;
 use std::{
+    io,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
-use tokio::{io::BufReader, net::UnixStream};
+use tokio::{
+    io::{AsyncBufRead, BufReader},
+    net::UnixStream,
+};
 
 pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Result<()> {
     let credentials = stream
@@ -57,7 +61,7 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
         ));
     }
     let handle = service.execution(&call.profile, channel).await?;
-    handle.send(Input::Touch)?;
+    handle.send_with_backpressure(Input::Touch).await?;
     let epoch = handle.epoch.fetch_add(1, Ordering::AcqRel) + 1;
     let _attachment = Attachment(handle.clone(), epoch);
     codec::write(
@@ -67,6 +71,8 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
     .await
     .checked("CONNECTION_CLOSED", "cannot attach execution")?;
     let mut cursor = *after;
+    let mut acknowledged = 0;
+    let mut deferred = None;
     let mut timer = tokio::time::interval(Duration::from_millis(250));
     loop {
         if handle.epoch.load(Ordering::Acquire) != epoch {
@@ -89,14 +95,26 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
             return Err(Fault::unknown("execution backend closed"));
         }
         tokio::select! {
-            frame=reader.next::<Frame>()=>match frame.checked("CONNECTION_CLOSED","execution subscriber disconnected")? {
+            frame=async {
+                match deferred.take() {
+                    Some(frame) => frame,
+                    None => reader.next::<Frame>().await,
+                }
+            }=>match frame.checked("CONNECTION_CLOSED","execution subscriber disconnected")? {
                 Some(Frame::Execute{operation,message,approval,permissions})=>{
                     uuid::Uuid::parse_str(&operation).map_err(|_|Fault::new("INVALID_REQUEST","invalid execution operation identity"))?;
-                    handle.send(Input::Execute{operation,message,approval,permissions})?;
+                    handle.send_with_backpressure(Input::Execute{operation,message,approval,permissions}).await?;
                 }
-                Some(Frame::Ack{cursor:ack}) if ack<=cursor=>service.store.acknowledge_events(channel,ack).await?,
-                Some(Frame::Heartbeat)=>{handle.send(Input::Touch)?;codec::write(&mut write, &Frame::Heartbeat).await.checked("CONNECTION_CLOSED", "cannot acknowledge heartbeat")?;},
-                Some(Frame::Detach)=>{handle.send(Input::Detached)?;return Ok(())},
+                Some(Frame::Ack{cursor:ack}) if ack<=cursor=>{
+                    let (highest, next) = coalesce_acks(&mut reader, ack, cursor).await;
+                    deferred = next;
+                    if highest > acknowledged {
+                        service.store.acknowledge_events(channel, highest).await?;
+                        acknowledged = highest;
+                    }
+                }
+                Some(Frame::Heartbeat)=>{handle.send_with_backpressure(Input::Touch).await?;codec::write(&mut write, &Frame::Heartbeat).await.checked("CONNECTION_CLOSED", "cannot acknowledge heartbeat")?;},
+                Some(Frame::Detach)=>{handle.send_with_backpressure(Input::Detached).await?;return Ok(())},
                 None=>return Ok(()),
                 _=>return Err(Fault::new("INVALID_REQUEST","unexpected execution frame")),
             },
@@ -109,4 +127,25 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
         let _ = codec::write(&mut write, &Frame::Error(error.clone())).await;
     }
     result
+}
+
+async fn coalesce_acks(
+    reader: &mut codec::Reader<impl AsyncBufRead + Unpin>,
+    mut highest: i64,
+    sent: i64,
+) -> (i64, Option<io::Result<Option<Frame>>>) {
+    for _ in 1..64 {
+        let next = tokio::select! {
+            biased;
+            frame = reader.next::<Frame>() => Some(frame),
+            _ = std::future::ready(()) => None,
+        };
+        match next {
+            Some(Ok(Some(Frame::Ack { cursor }))) if cursor <= sent => {
+                highest = highest.max(cursor);
+            }
+            other => return (highest, other),
+        }
+    }
+    (highest, None)
 }
