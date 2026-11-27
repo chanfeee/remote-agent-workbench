@@ -9,6 +9,7 @@ use tokio::io::{AsyncRead, AsyncWriteExt};
 
 #[cfg(unix)]
 mod askpass;
+#[cfg(any(windows, test))]
 mod authentication_flow;
 mod capture;
 pub(crate) mod credentials;
