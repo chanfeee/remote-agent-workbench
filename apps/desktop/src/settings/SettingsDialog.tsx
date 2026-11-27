@@ -9,6 +9,7 @@ import { useDialog } from '../ui/useDialog';
 import { ArchivedSessions } from './ArchivedSessions';
 import { CodexSettings } from './CodexSettings';
 import { GeneralSettings } from './GeneralSettings';
+import { ExtensionsSettings } from './ExtensionsSettings';
 import { UpdatesSettings } from './UpdatesSettings';
 import { McpSettings } from './McpSettings';
 
@@ -39,7 +40,7 @@ export function SettingsDialog({
     !dirty ||
     Boolean(
       await dialog.ask({
-        title: 'Discard MCP changes?',
+        title: 'Discard extension changes?',
         message: 'Save your configuration before leaving, or discard these changes.',
         choices: ['Discard changes'],
       }),
@@ -54,7 +55,7 @@ export function SettingsDialog({
       <Modal title="Settings" className="settings-modal" onClose={close} closeDisabled={busy} wide>
         <div className="settings-layout">
           <nav className="settings-nav" aria-label="Settings sections">
-            {['General', 'Codex', 'MCP', 'Sessions', 'Updates'].map((name) => (
+            {['General', 'Codex', 'Extensions', 'MCP', 'Sessions', 'Updates'].map((name) => (
               <button
                 key={name}
                 className={tab === name ? 'selected' : ''}
@@ -78,6 +79,7 @@ export function SettingsDialog({
             {tab === 'General' && <GeneralSettings report={(error) => setError(failure(error).message)} />}
             {tab === 'Updates' && <UpdatesSettings ask={dialog.ask} onBusy={setBusy} />}
             {tab === 'Codex' && <CodexSettings preferences={preferences} onPreferences={onPreferences} />}
+            {tab === 'Extensions' && <ExtensionsSettings onDirty={setDirty} onBusy={setBusy} />}
             {tab === 'Sessions' && <ArchivedSessions />}
             {tab === 'MCP' && (
               <>
@@ -123,9 +125,7 @@ export function SettingsDialog({
                     onDirty={setDirty}
                   />
                 ) : (
-                  <p className="muted">
-                    Choose a workspace to manage its remote MCP servers. Local MCP is managed by Codex.
-                  </p>
+                  <p className="muted">Choose a workspace to manage its remote MCP servers.</p>
                 )}
               </>
             )}

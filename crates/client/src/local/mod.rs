@@ -84,6 +84,7 @@ impl LocalRuntime {
             &home,
             &format!("rc_{}", remote.server.id.replace('-', "")),
             options.mcp_source.as_deref(),
+            &options.program.disabled_mcp,
         )?;
         let lease = match &options.existing {
             Some(binding) => Some(

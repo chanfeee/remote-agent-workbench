@@ -55,6 +55,7 @@ impl LocalRuntime {
             &self.recipe.home,
             &self.binding.environment_id,
             self.recipe.mcp_source.as_deref(),
+            &self.recipe.program.disabled_mcp,
         )?;
         let workspace_lock = crate::workspace_lock::WorkspaceLock::acquire(
             &self.store.directory,

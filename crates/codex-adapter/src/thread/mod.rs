@@ -103,6 +103,16 @@ impl Codex {
     }
 
     pub async fn enabled_skills(&self, home: &Path) -> Result<Vec<PathBuf>, Fault> {
+        Ok(self
+            .skills(home)
+            .await?
+            .into_iter()
+            .filter(|skill| skill["enabled"] != false)
+            .filter_map(|skill| skill["path"].as_str().map(PathBuf::from))
+            .collect())
+    }
+
+    pub async fn skills(&self, home: &Path) -> Result<Vec<Value>, Fault> {
         let result = self
             .engine
             .call("skills/list", json!({"cwds":[home],"forceReload":true}))
@@ -112,8 +122,7 @@ impl Codex {
             .into_iter()
             .flatten()
             .flat_map(|group| group["skills"].as_array().into_iter().flatten())
-            .filter(|skill| skill["enabled"] != false)
-            .filter_map(|skill| skill["path"].as_str().map(PathBuf::from))
+            .cloned()
             .collect())
     }
 

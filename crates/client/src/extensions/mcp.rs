@@ -6,7 +6,10 @@ use crate::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
@@ -27,7 +30,12 @@ pub(crate) struct McpPlan {
     pub(crate) commands: Vec<ExecutionCommand>,
 }
 
-pub(crate) async fn inspect(store: &LocalStore, remote: &Remote, path: &str) -> Result<ProjectMcp> {
+pub(crate) async fn inspect(
+    store: &LocalStore,
+    remote: &Remote,
+    path: &str,
+    disabled: &BTreeSet<String>,
+) -> Result<ProjectMcp> {
     let response = remote
         .call(Request::ProjectConfig { path: path.into() })
         .await?;
@@ -54,7 +62,7 @@ pub(crate) async fn inspect(store: &LocalStore, remote: &Remote, path: &str) -> 
                 return Err(ClientError::Argument("invalid project MCP server name"));
             }
             let value = serde_json::to_value(value)?;
-            if value["enabled"] == false {
+            if value["enabled"] == false || disabled.contains(name) {
                 continue;
             }
             validate(&value)?;
@@ -86,24 +94,14 @@ impl ProjectMcp {
         home: &Path,
         environment: &str,
         conflict_source: Option<&str>,
+        disabled: &BTreeSet<String>,
     ) -> Result<McpPlan> {
         if !self.names.is_empty() && !self.trusted {
             return Err(ClientError::Argument(
                 "project MCP configuration requires trust; rerun with --trust-project-mcp after reviewing .codex/config.toml",
             ));
         }
-        let local = match std::fs::read_to_string(home.join("config.toml")) {
-            Ok(text) => toml::from_str::<toml::Value>(&text)
-                .map_err(|_| invalid_local("local Codex config.toml contains invalid TOML"))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                toml::Value::Table(Default::default())
-            }
-            Err(error) => {
-                return Err(invalid_local(&format!(
-                    "cannot read local Codex config.toml: {error}"
-                )));
-            }
-        };
+        let local = local_config(home)?;
         if local
             .get("mcp_servers")
             .is_some_and(|value| !value.is_table())
@@ -113,6 +111,9 @@ impl ProjectMcp {
         let mut plan = McpPlan::default();
         if let Some(servers) = local.get("mcp_servers").and_then(toml::Value::as_table) {
             for (name, definition) in servers {
+                if disabled.contains(name) {
+                    continue;
+                }
                 if !definition.is_table() {
                     return Err(invalid_local("local MCP server settings must be a table"));
                 }
@@ -169,6 +170,19 @@ impl ProjectMcp {
             plan.config.insert(format!("mcp_servers.{name}"), settings);
         }
         Ok(plan)
+    }
+}
+
+pub(crate) fn local_config(home: &Path) -> Result<toml::Value> {
+    match std::fs::read_to_string(home.join("config.toml")) {
+        Ok(text) => toml::from_str(&text)
+            .map_err(|_| invalid_local("local Codex config.toml contains invalid TOML")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(toml::Value::Table(Default::default()))
+        }
+        Err(error) => Err(invalid_local(&format!(
+            "cannot read local Codex config.toml: {error}"
+        ))),
     }
 }
 

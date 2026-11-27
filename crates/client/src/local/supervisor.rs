@@ -157,6 +157,7 @@ impl LocalRuntime {
             &self.recipe.home,
             &self.binding.environment_id,
             self.recipe.mcp_source.as_deref(),
+            &self.recipe.program.disabled_mcp,
         )?;
         self.remote.synchronize(&self.store).await?;
         let mut recipe = self.recipe.clone();

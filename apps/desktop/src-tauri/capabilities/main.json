@@ -34,6 +34,8 @@
     "allow-terminal-resize",
     "allow-terminal-close",
     "allow-native-status",
+    "allow-local-extensions",
+    "allow-save-local-extensions",
     "allow-native-usage",
     "allow-session-defaults",
     "allow-app-preferences",

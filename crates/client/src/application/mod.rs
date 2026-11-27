@@ -4,6 +4,7 @@ mod config;
 mod directory;
 mod files;
 mod handle;
+mod local_extensions;
 mod native;
 mod notice;
 mod output;
@@ -43,6 +44,7 @@ pub use crate::credentials::validate_password as validate_ssh_password;
 pub use crate::servers::status::ServerStatus;
 pub use config::ConfigService;
 pub use handle::{SessionHandle, TerminalAttachment};
+pub use local_extensions::{ExtensionSelection, LocalExtensions};
 pub use notice::{ClientNotice, NoticeHandler};
 pub use remote_codex_core::session::{
     ApprovalDecision, CachedSession, HistoryPage, Session, SessionEvent, SessionSettings,
@@ -68,6 +70,7 @@ pub type Progress = Arc<dyn Fn(PrepareEvent) + Send + Sync>;
 pub struct ClientOptions {
     pub codex_program: Option<PathBuf>,
     pub desktop_discovery: bool,
+    pub local_extensions: Option<PathBuf>,
     pub authentication: Option<AuthenticationHandler>,
     pub data_dir: Option<PathBuf>,
     pub ssh_config: Option<PathBuf>,
@@ -186,6 +189,14 @@ impl Client {
 
 impl State {
     async fn program(&self) -> Result<remote_codex_adapter::program::Launch> {
+        let mut program = self.base_program().await?;
+        if let Some(path) = &self.options.local_extensions {
+            local_extensions::apply(path, &mut program)?;
+        }
+        Ok(program)
+    }
+
+    async fn base_program(&self) -> Result<remote_codex_adapter::program::Launch> {
         let selected = self
             .selected_program
             .lock()

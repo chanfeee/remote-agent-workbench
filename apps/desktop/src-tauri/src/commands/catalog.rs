@@ -33,8 +33,16 @@ pub(crate) async fn attach(
         *context.events.lock().map_err(|_| unavailable())? = channel;
     } else {
         let preferences = super::window::load_preferences(&window)?;
-        let context =
-            Arc::new(WindowState::new(channel, preferences.codex_program.map(Into::into)).await?);
+        let local_extensions =
+            super::window::preferences_root(&window)?.join("local-extensions.json");
+        let context = Arc::new(
+            WindowState::new(
+                channel,
+                preferences.codex_program.map(Into::into),
+                local_extensions,
+            )
+            .await?,
+        );
         if window
             .app_handle()
             .get_webview_window(window.label())

@@ -22,6 +22,7 @@ async fn local_mcp_path_works_for_new_and_cold_resumed_sessions() -> ProbeResult
             std::path::Path::new("/bin"),
             &bin,
         ])?),
+        ..Launch::default()
     };
     let model = ModelFixture::start().await?;
     let config = format!(

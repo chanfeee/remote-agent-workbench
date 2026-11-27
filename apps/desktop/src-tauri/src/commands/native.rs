@@ -1,6 +1,28 @@
 use crate::{error::Result, state::AppState};
-use remote_codex_client::application::{LoginStart, NativeStatus};
+use remote_codex_client::application::{
+    ExtensionSelection, LocalExtensions, LoginStart, NativeStatus,
+};
 use tauri::{State, WebviewWindow};
+
+#[tauri::command]
+pub(crate) async fn local_extensions(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<LocalExtensions> {
+    Ok(state.window(&window)?.client.local_extensions().await?)
+}
+
+#[tauri::command]
+pub(crate) async fn save_local_extensions(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    selection: ExtensionSelection,
+) -> Result<()> {
+    Ok(state
+        .window(&window)?
+        .client
+        .save_local_extensions(&selection)?)
+}
 
 #[tauri::command]
 pub(crate) async fn native_status(

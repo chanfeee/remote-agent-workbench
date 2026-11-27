@@ -14,29 +14,32 @@ fn local_mcp_is_pinned_locally_and_conflicts_require_source_choice() -> Result<(
         digest: String::new(),
         servers: BTreeMap::new(),
     };
-    let local = project.resolve(home.path(), "rc_dev", None)?;
+    let local = project.resolve(home.path(), "rc_dev", None, &BTreeSet::new())?;
     assert_eq!(
         local.config["mcp_servers.shared"]["environment_id"],
         "local"
     );
     assert!(local.commands.is_empty());
+    let disabled = BTreeSet::from(["shared".into()]);
+    let excluded = project.resolve(home.path(), "rc_dev", None, &disabled)?;
+    assert!(!excluded.config.contains_key("mcp_servers.shared"));
     project.names.push("shared".into());
     project
         .servers
         .insert("shared".into(), json!({"command":"remote-command"}));
     let error = project
-        .resolve(home.path(), "rc_dev", None)
+        .resolve(home.path(), "rc_dev", None, &BTreeSet::new())
         .err()
         .ok_or(ClientError::RemoteResponse)?;
     assert_eq!(error.code(), "MCP_NAME_CONFLICT");
     assert_eq!(error.exit_code(), 2);
-    let preferred = project.resolve(home.path(), "rc_dev", Some("local"))?;
+    let preferred = project.resolve(home.path(), "rc_dev", Some("local"), &BTreeSet::new())?;
     assert!(preferred.commands.is_empty());
     assert_eq!(
         preferred.config["mcp_servers.shared"]["command"],
         "local-command"
     );
-    let remote = project.resolve(home.path(), "rc_dev", Some("remote"))?;
+    let remote = project.resolve(home.path(), "rc_dev", Some("remote"), &BTreeSet::new())?;
     assert_eq!(
         remote.config["mcp_servers.shared"]["environment_id"],
         "rc_dev"
@@ -45,7 +48,7 @@ fn local_mcp_is_pinned_locally_and_conflicts_require_source_choice() -> Result<(
     project.trusted = false;
     assert!(
         project
-            .resolve(home.path(), "rc_dev", Some("remote"))
+            .resolve(home.path(), "rc_dev", Some("remote"), &BTreeSet::new())
             .is_err()
     );
     Ok(())
@@ -78,7 +81,7 @@ fn recovery_resolves_current_local_mcp_without_changing_project_trust() -> Resul
         ("", None),
     ] {
         std::fs::write(&config, text)?;
-        let resolved = project.resolve(home.path(), "rc_dev", None)?;
+        let resolved = project.resolve(home.path(), "rc_dev", None, &BTreeSet::new())?;
         let actual = resolved.config.get("mcp_servers.local").map(|settings| {
             (
                 settings["command"].as_str().unwrap_or_default(),
@@ -101,7 +104,7 @@ fn recovery_resolves_current_local_mcp_without_changing_project_trust() -> Resul
         std::fs::write(&config, text)?;
         assert!(
             project
-                .resolve(home.path(), "rc_dev", None)
+                .resolve(home.path(), "rc_dev", None, &BTreeSet::new())
                 .err()
                 .is_some_and(|error| error.code() == "MCP_CONFIGURATION_INVALID")
         );

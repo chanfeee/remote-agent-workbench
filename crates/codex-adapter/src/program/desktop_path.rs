@@ -168,6 +168,7 @@ done
         let launch = Launch {
             path: program,
             search_path: Some(search_path),
+            ..Launch::default()
         };
         let (engine, initialized) = Engine::local(&launch, home.path()).await?;
         engine.shutdown().await;

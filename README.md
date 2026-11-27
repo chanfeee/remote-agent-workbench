@@ -209,6 +209,11 @@ An unusable path or version mismatch
 stops startup. Changing the path takes effect the next time you open a session.
 The Remote Codex service still handles the SSH session, files, and execution.
 
+Each new remote Codex executor defaults to four Tokio worker threads. To change
+the worker count for a particular server, run
+`remote-codex config set env.TOKIO_WORKER_THREADS 6 -n dev` before opening a new
+execution channel. Codex may also create threads outside the worker pool.
+
 **Remote service data directory.** When the remote home is on a network
 filesystem, select a private directory on the SSH host's local disk in
 **Add server** or **Server settings**. The service keeps its SQLite WAL database
@@ -224,6 +229,10 @@ remote-codex config set service.data_dir /var/tmp/remote-codex-developer -n dev
 ```
 
 **Skills and MCP.** Local Skill resources stay on the local machine by default.
+In the desktop app, use **Settings → Extensions** to choose which enabled local
+MCP servers and Skills are available in App sessions. `remote-workbench` starts
+unchecked. Changes apply when you reopen a session and leave the local Codex
+configuration file intact.
 To copy enabled Skill resources for new sessions on a specific server, turn on
 **Sync local Codex Skills to this server** in its settings or run
 `remote-codex config set skills.sync true -n dev`. Install any required Skill

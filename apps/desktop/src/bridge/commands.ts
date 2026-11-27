@@ -32,6 +32,9 @@ import type { AccountUsage, SessionAction, Submission } from './session';
 import type { RestartResult, UpdateMode, UpdateProgress, UpdateSnapshot } from './updates';
 
 type Command<Args, Result = void> = { args: Args; result: Result };
+export type ExtensionSelection = { disabled_mcp: string[]; disabled_skills: string[] };
+export type LocalExtension = { id: string; name: string; enabled_in_codex: boolean };
+export type LocalExtensions = { mcp: LocalExtension[]; skills: LocalExtension[]; selection: ExtensionSelection };
 type Operation = { operationId: string };
 type Id = { id: string };
 type FilePath = { context: string; path: string };
@@ -90,6 +93,8 @@ export interface Commands {
   file_write: Command<FilePath & { text: string; revision: string | null | undefined }, string>;
   file_change: Command<{ context: string; change: FileChange }>;
   project_mcp: Command<{ workspace: string; servers: McpConfig['servers'] | null; revision: string | null }, McpConfig>;
+  local_extensions: Command<Record<string, never>, LocalExtensions>;
+  save_local_extensions: Command<{ selection: ExtensionSelection }>;
   terminal_open: Command<
     Operation & {
       target: { kind: 'server'; server: string } | { kind: 'files'; context: string };

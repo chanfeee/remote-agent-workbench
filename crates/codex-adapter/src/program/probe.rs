@@ -66,6 +66,7 @@ pub async fn inspect(program: &Launch) -> Result<Program, Fault> {
     let launch = Launch {
         path: path.clone(),
         search_path: program.search_path.clone(),
+        ..Launch::default()
     };
     static CACHE: OnceLock<Mutex<HashMap<Launch, Program>>> = OnceLock::new();
     let mut cache = CACHE.get_or_init(Mutex::default).lock().await;

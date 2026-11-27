@@ -71,6 +71,7 @@ impl WindowState {
     pub(crate) async fn new(
         channel: Channel<Event>,
         program: Option<std::path::PathBuf>,
+        local_extensions: std::path::PathBuf,
     ) -> Result<Self> {
         let events = Arc::new(Mutex::new(channel));
         let authentication = Arc::new(Mutex::new(HashMap::<
@@ -79,7 +80,7 @@ impl WindowState {
         >::new()));
         let notice = events.clone();
         let client = Client::open(ClientOptions {
-            desktop_discovery: true, codex_program: program,
+            desktop_discovery: true, codex_program: program, local_extensions: Some(local_extensions),
             service: ServiceBundle { bytes: Arc::from(SERVICE), sha256: SERVICE_SHA.into() },
             authentication: Some(crate::authentication::handler(authentication.clone(), events.clone())),
             notice: Some(Arc::new(move |_| { if let Ok(channel) = notice.lock() { let _ = channel.send(Event::Notice { message: "Some retired credentials could not be removed. Cleanup will retry later.".into() }); } })),

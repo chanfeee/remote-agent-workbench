@@ -40,6 +40,8 @@ pub(crate) const COMMANDS: &[&str] = &[
     "terminal_resize",
     "terminal_close",
     "native_status",
+    "local_extensions",
+    "save_local_extensions",
     "native_usage",
     "session_defaults",
     "app_preferences",

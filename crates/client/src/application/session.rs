@@ -86,7 +86,13 @@ impl SessionService {
             ));
         }
         let remote = state.connect(record).await?;
-        let project = crate::extensions::mcp::inspect(&state.store, &remote, &options.path).await?;
+        let project = crate::extensions::mcp::inspect(
+            &state.store,
+            &remote,
+            &options.path,
+            &program.disabled_mcp,
+        )
+        .await?;
         Ok(PreparedSession {
             client: self.client.clone(),
             options,

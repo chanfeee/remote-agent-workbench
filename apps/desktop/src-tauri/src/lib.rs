@@ -102,6 +102,8 @@ pub fn run() {
             commands::terminals::terminal_resize,
             commands::terminals::terminal_close,
             commands::native::native_status,
+            commands::native::local_extensions,
+            commands::native::save_local_extensions,
             commands::native::native_usage,
             commands::native::session_defaults,
             commands::app_preferences::app_preferences,

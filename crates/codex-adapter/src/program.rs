@@ -7,20 +7,22 @@ mod desktop_path;
 mod probe;
 mod schema;
 pub use probe::{Program, inspect};
-use std::{ffi::OsString, path::PathBuf, process::Command};
+use std::{collections::BTreeSet, ffi::OsString, path::PathBuf, process::Command};
 
 /// Local process settings, kept separate from the inspected executable identity.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Launch {
     pub path: PathBuf,
     pub search_path: Option<OsString>,
+    pub disabled_mcp: BTreeSet<String>,
+    pub config_overrides: Vec<String>,
 }
 
 impl Launch {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            search_path: None,
+            ..Self::default()
         }
     }
 
@@ -60,6 +62,7 @@ async fn discover_with_path(search_path: Option<OsString>) -> Result<Launch, Fau
     validate(Launch {
         path: std::path::absolute(program).map_err(|_| missing())?,
         search_path,
+        ..Launch::default()
     })
     .await
 }
@@ -67,7 +70,12 @@ async fn discover_with_path(search_path: Option<OsString>) -> Result<Launch, Fau
 pub async fn discover_desktop(selected: Option<PathBuf>) -> Result<Launch, Fault> {
     let search_path = desktop_path::get().await;
     if let Some(path) = selected {
-        return validate(Launch { path, search_path }).await;
+        return validate(Launch {
+            path,
+            search_path,
+            ..Launch::default()
+        })
+        .await;
     }
     match discover_with_path(search_path.clone()).await {
         Ok(path) => return Ok(path),
@@ -91,7 +99,12 @@ pub async fn discover_desktop(selected: Option<PathBuf>) -> Result<Launch, Fault
         .into_iter()
         .find(|path| path.is_file())
         .ok_or_else(missing)?;
-    validate(Launch { path, search_path }).await
+    validate(Launch {
+        path,
+        search_path,
+        ..Launch::default()
+    })
+    .await
 }
 
 pub async fn validate(program: Launch) -> Result<Launch, Fault> {
