@@ -30,7 +30,7 @@ pub(crate) async fn attach(
 ) -> Result<Option<super::window::WindowTarget>> {
     let _gate = state.initialization.lock().await;
     if let Ok(context) = state.window(&window) {
-        *context.events.lock().map_err(|_| unavailable())? = channel;
+        context.attach_channel(channel)?;
     } else {
         let preferences = super::window::load_preferences(&window)?;
         let local_extensions =

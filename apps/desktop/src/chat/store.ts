@@ -1,5 +1,5 @@
 import type { SessionEvent } from '../bridge/types';
-import { reduceEvent, type ChatState } from './state';
+import { reduceBatch, type ChatState } from './state';
 
 export type ChatSummary = Pick<ChatState, 'session' | 'server' | 'closed' | 'turn' | 'environment' | 'questions'>;
 type Listener = () => void;
@@ -74,14 +74,18 @@ export class ChatStore {
     if (previous) this.set(id, change(previous));
   };
   receive(id: string, event: SessionEvent) {
+    this.receiveBatch(id, [event]);
+  }
+  receiveBatch(id: string, events: readonly SessionEvent[]) {
     const previous = this.get(id);
     if (!previous) return;
-    const deferred =
-      event.type === 'tool_output' ||
-      event.type === 'tool_changed' ||
-      event.type === 'usage_changed' ||
-      ((event.type === 'message' || event.type === 'plan_message') && !event.complete);
-    this.set(id, reduceEvent(previous, event), deferred);
+    const deferred = events.every(
+      (event) =>
+        event.type === 'tool_output' ||
+        event.type === 'usage_changed' ||
+        ((event.type === 'message' || event.type === 'plan_message') && !event.complete),
+    );
+    this.set(id, reduceBatch(previous, events), deferred);
   }
   flush = () => {
     this.cancelFrame();

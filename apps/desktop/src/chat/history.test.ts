@@ -23,6 +23,14 @@ const session = {
   archived: false,
   state: 'idle',
 };
+const settings = {
+  mode: 'agent' as const,
+  model: 'fixture',
+  effort: null,
+  full_access: false,
+  approval_policy: 'on-request',
+  reviewer: 'user',
+};
 const page = (ids: string[], before = false): HistoryPage => ({
   session,
   next_cursor: before ? 'older' : null,
@@ -45,19 +53,7 @@ it('keeps failed history local to its session and discards older requests after 
   }
   renderToString(createElement(Harness));
   const chats = controller!;
-  const initial = initialChat(
-    session,
-    'dev',
-    {
-      mode: 'agent',
-      model: 'fixture',
-      effort: null,
-      full_access: false,
-      approval_policy: 'on-request',
-      reviewer: 'user',
-    },
-    [],
-  );
+  const initial = initialChat(session, 'dev', settings, []);
   initial.historyReady = false;
   initial.draft = 'Unsent draft';
   chats.store.set(session.id, initial);
@@ -70,6 +66,7 @@ it('keeps failed history local to its session and discards older requests after 
     historyLoading: false,
     historyError: { message: 'Read failed', cursor: null },
   });
+  chats.update(session.id, (chat) => ({ ...chat, nextCursor: 'older' }));
   let finishOld!: (value: HistoryPage) => void;
   vi.mocked(call).mockImplementationOnce(
     () =>
@@ -78,6 +75,7 @@ it('keeps failed history local to its session and discards older requests after 
       }) as never,
   );
   const old = chats.loadHistory(session.id, 'older');
+  expect(chats.loadHistory(session.id, 'older')).toBe(old);
   vi.mocked(call).mockResolvedValueOnce(page(['new'], true) as never);
   await chats.loadHistory(session.id);
   finishOld(page(['stale']));
@@ -98,28 +96,41 @@ it('keeps failed history local to its session and discards older requests after 
       }) as never,
   );
   const cancelled = chats.loadHistory(session.id, 'older', () => active);
+  const finishInactive = finishOld;
   active = false;
-  finishOld(page(['hidden']));
+  vi.mocked(call).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOld = resolve;
+      }) as never,
+  );
+  const replacement = chats.loadHistory(session.id, 'older');
+  finishInactive(page(['hidden']));
   await cancelled;
-  expect(chats.store.get(session.id)?.messages.map((m) => m.id)).toEqual(['new']);
+  expect(chats.store.get(session.id)?.historyLoading).toBe(true);
+  const finishBeforeClose = finishOld;
+  vi.mocked(call).mockResolvedValueOnce(undefined);
+  await chats.close(session.id);
+  vi.mocked(call).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishOld = resolve;
+      }) as never,
+  );
+  const reopened = chats.loadHistory(session.id);
+  finishBeforeClose(page(['stale-before-close']));
+  await replacement;
+  expect(chats.store.get(session.id)?.historyLoading).toBe(true);
+  expect(chats.store.get(session.id)?.nextCursor).toBe('older');
+  finishOld(page(['reopened']));
+  await reopened;
+  expect(chats.store.get(session.id)?.messages.map((m) => m.id)).toEqual(['new', 'reopened']);
   expect(chats.store.get(session.id)?.historyLoading).toBe(false);
   chats.store.dispose();
 });
 
 it('merges older fragments and refreshed tails in native order without duplicates or invented timestamps', () => {
-  let chat = initialChat(
-    session,
-    'dev',
-    {
-      mode: 'agent',
-      model: 'fixture',
-      effort: null,
-      full_access: false,
-      approval_policy: 'on-request',
-      reviewer: 'user',
-    },
-    [],
-  );
+  let chat = initialChat(session, 'dev', settings, []);
   chat = mergeHistory(chat, page(['b', 'c'], true));
   expect(chat.messages[0].sentAt).toBeUndefined();
   expect(chat.messages[0].canEdit).toBe(false);
@@ -132,4 +143,22 @@ it('merges older fragments and refreshed tails in native order without duplicate
   expect(chat.messages.map((m) => m.id)).toEqual(['a', 'b', 'c', 'd', 'live']);
   chat = mergeHistory(chat, page(['a', 'b']), true);
   expect(chat.messages.map((m) => m.id)).toEqual(['a', 'b', 'c', 'd', 'live']);
+});
+
+it('retains live title, turn status and completed text when an older page is stale', () => {
+  const tail = page(['answer'], true);
+  const item = { ...tail.turns[0].items[0], kind: 'agentMessage', text: 'complete' };
+  let chat = mergeHistory(initialChat(session, 'dev', settings, []), {
+    ...tail,
+    turns: [{ ...tail.turns[0], items: [item] }],
+  });
+  chat = { ...chat, session: { ...session, title: 'Live title' } };
+  const older = {
+    ...tail,
+    turns: [{ ...tail.turns[0], status: 'inProgress', items: [{ ...item, text: 'longer stale fragment' }] }],
+  };
+  const merged = mergeHistory(chat, older, true);
+  expect(merged.session.title).toBe('Live title');
+  expect(merged.turns.turn.status).toBe('completed');
+  expect(merged.messages[0]).toMatchObject({ text: 'complete', complete: true });
 });

@@ -1,0 +1,258 @@
+import { emptyTiming } from '../bridge/session';
+import type { SessionEvent } from '../bridge/types';
+import type { ChatState, Message, Question } from './state';
+import { mergeTool } from './toolState';
+
+export function reduceEvent(state: ChatState, event: SessionEvent): ChatState {
+  return reduceBatch(state, [event]);
+}
+
+export function reduceBatch(state: ChatState, events: readonly SessionEvent[]): ChatState {
+  let next = state;
+  let messages: BatchMessages | undefined;
+  for (const event of events) {
+    const turn =
+      'turn_id' in event
+        ? event.turn_id
+        : event.type === 'plan_changed'
+          ? event.plan.turn
+          : event.type === 'turn_started' || event.type === 'turn_completed'
+            ? event.id
+            : undefined;
+    if (turn && next.discardedTurns.includes(turn)) continue;
+    switch (event.type) {
+      case 'user_message':
+      case 'message':
+      case 'plan_message':
+      case 'tool_changed':
+      case 'tool_output':
+        messages ??= new BatchMessages(state.messages);
+        messages.receive(next, event);
+        break;
+      default:
+        next = reduceControl(next, event);
+    }
+  }
+  return messages ? { ...next, messages: messages.finish() } : next;
+}
+
+type MessageEvent = Extract<
+  SessionEvent,
+  { type: 'user_message' | 'message' | 'plan_message' | 'tool_changed' | 'tool_output' }
+>;
+interface Edit {
+  message: Message;
+  text?: string[];
+  output?: string[];
+}
+
+class BatchMessages {
+  private messages: (Message | undefined)[] = [];
+  private hasDuplicate = false;
+  private indexes = new Map<string, number>();
+  private edits = new Map<number, Edit>();
+  private userTurns = new Set<string>();
+
+  constructor(initial: Message[]) {
+    initial.forEach((message, index) => {
+      this.messages.push(message);
+      this.indexes.set(`item:${message.id}`, index);
+      if (message.clientId) this.indexes.set(`client:${message.clientId}`, index);
+      if (message.role === 'user' && message.turn) this.userTurns.add(message.turn);
+    });
+  }
+
+  private edit(id: string, clientId?: string): Edit {
+    const key = `item:${id}`;
+    const byId = this.indexes.get(key);
+    const byClient = clientId ? this.indexes.get(`client:${clientId}`) : undefined;
+    const index = Math.min(byId ?? this.messages.length, byClient ?? this.messages.length);
+    const existing = this.messages[index];
+    let edit = this.edits.get(index);
+    if (!edit) {
+      edit = { message: existing ? { ...existing } : { id, role: 'assistant', text: '' } };
+      this.edits.set(index, edit);
+      this.messages[index] = edit.message;
+    }
+    if (byId !== undefined && byClient !== undefined && byId !== byClient) {
+      const duplicate = Math.max(byId, byClient);
+      const alias = this.messages[duplicate]?.clientId;
+      if (alias) this.indexes.delete(`client:${alias}`);
+      this.indexes.delete(`item:${this.messages[duplicate]!.id}`);
+      this.messages[duplicate] = undefined;
+      this.hasDuplicate = true;
+      this.edits.delete(duplicate);
+    }
+    if (edit.message.id !== id) this.indexes.delete(`item:${edit.message.id}`);
+    this.indexes.set(key, index);
+    if (clientId) this.indexes.set(`client:${clientId}`, index);
+    edit.message.id = id;
+    return edit;
+  }
+
+  receive(state: ChatState, event: MessageEvent) {
+    const edit = this.edit(
+      event.type === 'tool_changed' ? event.item.id : event.item_id,
+      event.type === 'user_message' ? (event.client_id ?? undefined) : undefined,
+    );
+    const message = edit.message;
+    switch (event.type) {
+      case 'user_message': {
+        if (message.clientId && message.clientId !== event.client_id) this.indexes.delete(`client:${message.clientId}`);
+        message.clientId = event.client_id ?? undefined;
+        message.role = 'user';
+        message.text = event.text;
+        edit.text = undefined;
+        message.turn = event.turn_id;
+        if (!this.userTurns.has(event.turn_id)) {
+          message.sentAt ??= state.turns[event.turn_id]?.timing.started_at ?? undefined;
+        }
+        this.userTurns.add(event.turn_id);
+        break;
+      }
+      case 'message':
+      case 'plan_message':
+        message.role = 'assistant';
+        message.turn = event.turn_id || message.turn || state.turn || undefined;
+        message.phase = event.type === 'message' ? (event.phase ?? message.phase) : undefined;
+        message.plan = event.type === 'plan_message';
+        message.delivery = event.type === 'message' ? (event.delivery ?? message.delivery) : undefined;
+        message.complete = event.complete;
+        if (event.complete) {
+          if (event.type === 'message') message.questions = event.questions;
+          message.text = event.text;
+          edit.text = undefined;
+        } else {
+          (edit.text ??= [message.text]).push(event.text);
+        }
+        break;
+      case 'tool_changed':
+        this.flushOutput(edit);
+        message.role = 'assistant';
+        message.text = '';
+        edit.text = undefined;
+        message.tool = mergeTool(message.tool, event.item);
+        message.turn = event.turn_id || state.turn || undefined;
+        break;
+      case 'tool_output':
+        message.role = 'assistant';
+        message.text = '';
+        edit.text = undefined;
+        message.turn = event.turn_id || state.turn || undefined;
+        message.tool ??= {
+          id: event.item_id,
+          kind: 'commandExecution',
+          title: 'Command',
+          status: 'inProgress',
+          output: '',
+          changes: [],
+        };
+        (edit.output ??= [message.tool.output]).push(event.text);
+        break;
+    }
+  }
+
+  finish(): Message[] {
+    for (const edit of this.edits.values()) {
+      if (edit.text) edit.message.text = edit.text.join('');
+      this.flushOutput(edit);
+    }
+    if (this.hasDuplicate) {
+      let length = 0;
+      for (const message of this.messages) {
+        if (message) this.messages[length++] = message;
+      }
+      this.messages.length = length;
+    }
+    return this.messages as Message[];
+  }
+
+  private flushOutput(edit: Edit) {
+    if (!edit.output) return;
+    edit.message.tool = { ...edit.message.tool!, output: edit.output.join('').slice(-262144) };
+    edit.output = undefined;
+  }
+}
+
+function reduceControl(state: ChatState, event: SessionEvent): ChatState {
+  switch (event.type) {
+    case 'session_updated':
+      return { ...state, session: event.session };
+    case 'activity_changed':
+      return { ...state, status: { ...state.status, activity: event.activity, active_flags: event.active_flags } };
+    case 'usage_changed':
+      return { ...state, status: { ...state.status, usage: event.usage } };
+    case 'rate_limits_changed':
+      return {
+        ...state,
+        status: { ...state.status, limits: event.limits, limits_error: null, limits_updated_at: Date.now() / 1000 },
+      };
+    case 'goal_changed':
+      return { ...state, goal: event.goal };
+    case 'plan_changed':
+      return { ...state, plan: event.plan };
+    case 'approval_requested':
+      return {
+        ...state,
+        questions: uniqueQuestion(state.questions, { id: event.request_id, description: event.description }),
+      };
+    case 'interaction_requested':
+      return {
+        ...state,
+        questions: uniqueQuestion(state.questions, { id: event.request_id, interaction: event.interaction }),
+      };
+    case 'interaction_required':
+      return { ...state, warning: `Unsupported interaction: ${event.kind}` };
+    case 'interaction_resolved':
+      return { ...state, questions: state.questions.filter((q) => q.id !== event.request_id) };
+    case 'turn_started':
+      return {
+        ...state,
+        turn: event.id,
+        warning: null,
+        plan: null,
+        turns: { ...state.turns, [event.id]: { id: event.id, status: 'inProgress', timing: event.timing } },
+      };
+    case 'turn_completed': {
+      const previous = state.turns[event.id]?.timing ?? emptyTiming();
+      return {
+        ...state,
+        turn: state.turn === event.id ? null : state.turn,
+        turns: {
+          ...state.turns,
+          [event.id]: {
+            id: event.id,
+            status: event.outcome.status,
+            timing: { ...event.timing, started_at: event.timing.started_at ?? previous.started_at },
+          },
+        },
+        warning: event.outcome.status === 'failed' ? (event.outcome.message ?? 'Task failed.') : state.warning,
+      };
+    }
+    case 'settings_changed':
+      return {
+        ...state,
+        settings: event.settings,
+        composerMode:
+          event.settings.mode === 'plan' ? 'plan' : state.composerMode === 'plan' ? 'code' : state.composerMode,
+      };
+    case 'environment_changed':
+      return { ...state, environment: event.state };
+    case 'warning':
+      return { ...state, warning: event.message };
+    case 'closed':
+      return {
+        ...state,
+        closed: true,
+        turn: null,
+        environment: { status: 'closed' },
+        questions: [],
+        warning: event.reason,
+      };
+    default:
+      return state;
+  }
+}
+function uniqueQuestion(questions: Question[], question: Question): Question[] {
+  return [...questions.filter((q) => q.id !== question.id), question];
+}

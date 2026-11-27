@@ -3,10 +3,9 @@ import { page, userEvent } from 'vitest/browser';
 import App from '../../src/app/App';
 import type { Commands } from '../../src/bridge/commands';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
-import { emptyStatus } from '../../src/bridge/session';
-import type { AppEvent, AuthPrompt, Catalog, Preferences, SessionOpened } from '../../src/bridge/types';
+import type { AppEvent, AuthPrompt, Catalog, Preferences, SessionEvent, SessionOpened } from '../../src/bridge/types';
 import type { UpdateSnapshot } from '../../src/bridge/updates';
-import { catalog, preferences, settings, update, workspace } from './app-fixture';
+import { catalog, opened, preferences, sessionBatch, settings, update, workspace } from './app-fixture';
 import { fixturesCatalog, server } from './fixtures';
 import { render } from './render';
 
@@ -36,29 +35,16 @@ let current: Catalog;
 let currentUpdate: UpdateSnapshot;
 const openSession = vi.fn();
 const confirmTrust = vi.fn();
-const opened: SessionOpened = {
-  status: 'open',
-  session: catalog.sessions[0].session,
-  settings,
-  models: [],
-  snapshot: {
-    settings,
-    environment: { status: 'ready' },
-    status: emptyStatus(),
-    goal: null,
-    plan: null,
-    turn: null,
-    current_turn: null,
-    pending: [],
-    closed: false,
-  },
-};
+const readHistory = vi.fn();
+let seq: number;
 
 beforeEach(() => {
   current = fixturesCatalog;
   currentUpdate = update;
   openSession.mockReset().mockResolvedValue(opened);
   confirmTrust.mockReset().mockResolvedValue(opened);
+  readHistory.mockReset().mockResolvedValue({ session: opened.session, turns: [], next_cursor: null });
+  seq = 0;
   bridge.attach.mockReset().mockResolvedValue(null);
   bridge.invoke
     .mockReset()
@@ -79,7 +65,7 @@ beforeEach(() => {
         case 'session_trust':
           return confirmTrust(args);
         case 'session_history':
-          return { session: opened.session, turns: [], next_cursor: null };
+          return readHistory(args);
         case 'session_status':
           return opened.snapshot;
         case 'workspace_open':
@@ -90,6 +76,9 @@ beforeEach(() => {
           return { entries: [], truncated: false };
         case 'transfer_list':
           return [];
+        case 'session_stream_ready':
+        case 'session_ack':
+        case 'session_stream_resync':
         case 'authentication_answer':
         case 'close_window':
         case 'new_window':
@@ -108,6 +97,10 @@ beforeEach(() => {
 
 function emit(event: AppEvent) {
   for (const listener of bridge.listeners) listener(event);
+}
+
+function emitSession(event: SessionEvent, sessionId = opened.session.id) {
+  emit(sessionBatch(event, sessionId, sessionId === opened.session.id ? ++seq : 1));
 }
 
 it('opens and cancels the server form from the empty application home', async () => {
@@ -300,20 +293,16 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
   await openSavedSession();
   const input = page.getByRole('textbox', { name: 'Message Codex' });
   await input.fill('Fixture draft stays here');
-  emit({
-    kind: 'session',
-    id: opened.session.id,
-    event: {
-      type: 'tool_changed',
-      turn_id: 'fixture-turn',
-      item: {
-        id: 'patch',
-        kind: 'fileChange',
-        title: 'Fixture changes',
-        status: 'completed',
-        output: '',
-        changes: [{ path: 'src/fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after' }],
-      },
+  emitSession({
+    type: 'tool_changed',
+    turn_id: 'fixture-turn',
+    item: {
+      id: 'patch',
+      kind: 'fileChange',
+      title: 'Fixture changes',
+      status: 'completed',
+      output: '',
+      changes: [{ path: 'src/fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after' }],
     },
   });
   await page.getByRole('button', { name: /^Fixture changes/ }).click();
@@ -330,7 +319,14 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
   expect(bridge.invoke.mock.calls.some(([name]) => name === 'new_window')).toBe(false);
 });
 
-it('retries a failed session open and waits for its history before showing the composer', async () => {
+it('activates the composer after a successful retry while history is still loading', async () => {
+  let rejectHistory!: (error: Error) => void;
+  readHistory.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectHistory = reject;
+      }),
+  );
   openSession.mockRejectedValueOnce(new Error('Fixture session disconnected'));
   await openSavedSession();
   await expect.element(page.getByText('Fixture session disconnected', { exact: true })).toBeVisible();
@@ -338,6 +334,11 @@ it('retries a failed session open and waits for its history before showing the c
   await expect.element(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible();
   expect(openSession).toHaveBeenCalledTimes(2);
   expect(bridge.invoke).toHaveBeenCalledWith('session_history', { id: 'saved-session', cursor: null });
+  await expect.element(page.getByText('Loading history…', { exact: true })).toBeVisible();
+  await expect.element(page.getByText('What would you like to work on?')).not.toBeInTheDocument();
+  rejectHistory(new Error('Read failed'));
+  await page.getByRole('button', { name: 'Retry loading history' }).click();
+  await expect.element(page.getByText('What would you like to work on?')).toBeVisible();
 });
 
 it('offers takeover for an occupied session and retries with the acknowledged flag', async () => {
@@ -446,13 +447,9 @@ it('keeps streamed replies in their conversation through a simulated reconnect',
   await expect.element(input).toBeVisible();
   const id = opened.session.id;
   const environment = (state: typeof opened.snapshot.environment) =>
-    emit({ kind: 'session', id, event: { type: 'environment_changed', state } });
+    emitSession({ type: 'environment_changed', state });
   const message = (id: string, text: string, complete: boolean) =>
-    emit({
-      kind: 'session',
-      id,
-      event: { type: 'message', item_id: 'stream', turn_id: 'fixture-turn', phase: null, text, complete },
-    });
+    emitSession({ type: 'message', item_id: 'stream', turn_id: 'fixture-turn', phase: null, text, complete }, id);
   await input.fill('Draft during reconnect');
   environment({ status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 });
   await expect.element(page.getByLabelText('Workspace status').getByText(/^Reconnecting · attempt 1/)).toBeVisible();

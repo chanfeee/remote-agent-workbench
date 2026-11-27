@@ -10,6 +10,12 @@ export function attach(): Promise<WindowTarget | null> {
     const channel = new Channel<AppEvent>();
     channel.onmessage = (message) => {
       const event = message.kind === 'delivery' ? message.event : message;
+      // Session listeners own their commit and ACK. Keep listener exceptions from
+      // interrupting the Tauri channel's message dispatch.
+      if (event.kind === 'session_batch' || event.kind === 'session_checkpoint') {
+        void Promise.all([...listeners].map(async (listener) => listener(event))).catch(console.error);
+        return;
+      }
       void Promise.all([...listeners].map((listener) => listener(event))).finally(() => {
         if (message.kind === 'delivery') void call('acknowledge', { id: message.id }).catch(() => {});
       });

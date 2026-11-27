@@ -1,6 +1,7 @@
 import { failure } from '../../bridge/client';
 import type { WorkspaceTarget } from '../../bridge/files';
 import type { SessionAction } from '../../bridge/session';
+import { markTtft, startTtft } from '../ttft';
 import type { useChats } from '../useChats';
 import type { DraftStore, OpenedDraft } from './store';
 
@@ -15,8 +16,12 @@ export async function submitDraft(
 ) {
   const draft = store.get(key);
   if (!draft || draft.preparing) return;
+  const trace = (draft.pending?.action ?? action).action === 'submit' ? startTtft() : undefined;
   const submission = draft.pending ?? {
-    action: structuredClone(action),
+    action:
+      action.action === 'submit'
+        ? { ...action, client_id: action.client_id ?? crypto.randomUUID() }
+        : structuredClone(action),
     text: action.action === 'submit' ? action.text : action.goal.action === 'set' ? action.goal.objective : draft.text,
     mode: draft.mode,
     settings: { ...draft.settings },
@@ -34,6 +39,7 @@ export async function submitDraft(
     let opened = draft.opened;
     if (!opened || chats.store.get(opened.id)?.closed) opened = await open(draft.target);
     if (!opened) throw new Error('Session setup was cancelled. Your draft is saved.');
+    markTtft(trace, 'open_complete');
     if (!store.get(key)) {
       await chats.close(opened.id);
       return;
@@ -44,10 +50,11 @@ export async function submitDraft(
       action: 'settings',
       settings: { ...submission.settings, mode: submission.mode === 'plan' ? 'plan' : 'agent' },
     });
+    markTtft(trace, 'settings_complete');
     chats.update(bound.id, (chat) => ({ ...chat, draft: '', composerMode: submission.mode }));
     store.update(key, (current) => ({ ...current, phase: 'submitting' }));
     try {
-      await chats.action(bound.id, structuredClone(submission.action));
+      await chats.action(bound.id, structuredClone(submission.action), trace);
     } catch (error) {
       if (failure(error).outcome_unknown) {
         chats.update(bound.id, (chat) => ({

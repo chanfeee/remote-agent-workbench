@@ -41,9 +41,15 @@ export async function conversationLoading(session: string) {
     await browser.waitUntil(() =>
       browser.execute((stage) => Boolean(window.conversationLoadingGate.pending[stage]), stage),
     );
-    await expect($(loading)).toBeDisplayed();
-    await expect($('[aria-label="Conversation"]')).toHaveAttribute('data-loading-phase', stage);
-    await expect($(input)).not.toExist();
+    if (stage === 'opening') {
+      await expect($(loading)).toBeDisplayed();
+      await expect($('[aria-label="Conversation"]')).toHaveAttribute('data-loading-phase', stage);
+      await expect($(input)).not.toExist();
+    } else {
+      await expect($(loading)).not.toExist();
+      await expect($('.messages [role="status"]')).toHaveText('Loading history…');
+      await expect($(input)).toBeDisplayed();
+    }
     await expect($(row)).toHaveAttribute('aria-selected', 'true');
   };
   await browser.execute(
@@ -102,7 +108,6 @@ export async function conversationLoading(session: string) {
     await expect($('[aria-label="Conversation heading"]')).toHaveText(expect.stringContaining('desktop-test'));
     await settle('opening');
     await waitFor('history');
-    await expect($('footer')).toHaveText(expect.stringContaining('Loading conversation history…'));
     // Repeated selection shares the native open and the initial history request.
     await $(row).click();
     expect(await browser.execute(() => window.conversationLoadingGate.counts)).toEqual({ opening: 1, history: 1 });
@@ -138,8 +143,8 @@ export async function conversationLoading(session: string) {
     await $(row).click();
     await waitFor('history');
     await settle('history', 'OPERATION_CANCELLED');
-    await expect($(input)).toHaveValue('Preserve this unsent draft.');
-    expect(await alerts()).toEqual([]);
+    await $('button=Retry loading history').waitForDisplayed();
+    await expect($(input)).toBeDisplayed();
 
     await $(row).click();
     await waitFor('history');

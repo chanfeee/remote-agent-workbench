@@ -1,6 +1,7 @@
 use crate::{
     error::{Error, Result},
-    state::{AppState, Event, operation, owned_elsewhere, unavailable},
+    session_streams::{LiveSession, SessionCheckpoint},
+    state::{AppState, WindowState, operation, owned_elsewhere, unavailable},
 };
 use remote_codex_client::application::*;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,9 @@ pub(crate) enum SessionOpened {
         settings: ConfirmedSettings,
         models: Vec<ModelOption>,
         snapshot: Box<SessionSnapshot>,
+        has_history: bool,
+        #[serde(flatten)]
+        checkpoint: SessionCheckpoint,
     },
 }
 #[tauri::command]
@@ -51,8 +55,8 @@ pub(crate) async fn session_open(
                 "This session is open in another window.",
             ));
         }
-        if let Ok(handle) = context.session(id) {
-            return opened(&handle).await;
+        if let Ok(live) = context.live_session(id) {
+            return opened(&context, &live).await;
         }
     }
     let result = operation(&context, operation_id, async {
@@ -137,83 +141,35 @@ pub(crate) async fn session_trust(
     state.changed();
     result
 }
-async fn opened(handle: &SessionHandle) -> Result<SessionOpened> {
+async fn opened(context: &WindowState, live: &LiveSession) -> Result<SessionOpened> {
+    let models = live.models().await?;
+    let (checkpoint, snapshot) = context.session_opening(live)?;
     Ok(SessionOpened::Open {
-        session: handle.session().clone(),
-        settings: handle.current_settings()?,
-        models: handle.models().await?,
-        snapshot: Box::new(handle.snapshot()?),
+        session: live.session().clone(),
+        settings: snapshot.settings.clone(),
+        models,
+        snapshot: Box::new(snapshot),
+        has_history: live.persisted_id().is_some(),
+        checkpoint,
     })
 }
+
 async fn register(
-    context: &Arc<crate::state::WindowState>,
+    context: &Arc<WindowState>,
     handle: SessionHandle,
     app: tauri::AppHandle,
 ) -> Result<SessionOpened> {
-    let mut receiver = handle.events();
-    let id = handle.session().id.clone();
-    let result = match opened(&handle).await {
-        Ok(result) => result,
-        Err(error) => {
-            handle.close().await;
-            return Err(error);
-        }
-    };
-    context
-        .sessions
-        .lock()
-        .map_err(|_| unavailable())?
-        .insert(id.clone(), handle);
-    let owner = Arc::downgrade(context);
-    let stream_id = id.clone();
-    let events_app = app.clone();
-    let task = tokio::spawn(async move {
-        loop {
-            let received = receiver.recv().await;
-            let Some(context) = owner.upgrade() else {
-                break;
-            };
-            match received {
-                Ok(event) => {
-                    if matches!(event, SessionEvent::SessionUpdated { .. }) {
-                        events_app.state::<AppState>().changed();
-                    }
-                    let closed = matches!(event, SessionEvent::Closed { .. });
-                    if !context
-                        .deliver(Event::Session {
-                            id: id.clone(),
-                            event,
-                        })
-                        .await
-                    {
-                        break;
-                    }
-                    if closed {
-                        if let Ok(mut sessions) = context.sessions.lock() {
-                            sessions.remove(&id);
-                        }
-                        events_app.state::<AppState>().changed();
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    receiver = match context.session(&id) {
-                        Ok(handle) => handle.events(),
-                        Err(_) => break,
-                    };
-                    if !context.deliver(Event::Resync { id: id.clone() }).await {
-                        break;
-                    }
-                }
-                Err(_) => break,
+    let result = match context.install_session(handle.clone(), app.clone()) {
+        Ok(live) => match opened(context, &live).await {
+            Ok(result) => return Ok(result),
+            Err(error) => {
+                context.remove_live_session(&live);
+                context.retire_session_stream(&live.stream_id);
+                error
             }
-        }
-    });
-    context
-        .streams
-        .lock()
-        .map_err(|_| unavailable())?
-        .insert(stream_id, task.abort_handle());
-    app.state::<AppState>().changed();
-    Ok(result)
+        },
+        Err(error) => error,
+    };
+    handle.close().await;
+    Err(result)
 }

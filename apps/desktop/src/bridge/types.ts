@@ -185,13 +185,12 @@ export type AppEvent =
   | { kind: 'delivery'; id: string; event: AppEvent }
   | { kind: 'authentication_ended'; id: string }
   | { kind: 'operation_finished'; id: string }
-  | { kind: 'session'; id: string; event: SessionEvent }
+  | SessionDelivery
   | { kind: 'terminal'; id: string; event: ShellEvent }
   | { kind: 'progress'; operation: string; event: Progress }
   | { kind: 'authentication'; id: string; prompt: AuthPrompt }
   | { kind: 'notice'; message: string }
-  | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' }
-  | { kind: 'resync'; id: string };
+  | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' };
 export interface Preferences {
   sidebar_width: number;
   editor_width: number;
@@ -212,8 +211,28 @@ export interface NativeStatus {
   version: string;
   account: { logged_in: boolean; email: string | null; plan: string | null };
 }
+export interface SessionStreamOpening {
+  stream_id: string;
+  epoch: string;
+  checkpoint_seq: string;
+}
+export type SessionDelivery = {
+  stream_id: string;
+  session_id: string;
+  epoch: string;
+} & (
+  | { kind: 'session_batch'; first_seq: string; last_seq: string; entries: SessionEvent[] }
+  | { kind: 'session_checkpoint'; through_seq: string; snapshot: SessionSnapshot; pending_controls: SessionEvent[] }
+);
 export type SessionOpened =
-  | { status: 'open'; session: Session; settings: Settings; models: Model[]; snapshot: SessionSnapshot }
+  | (SessionStreamOpening & {
+      status: 'open';
+      has_history: boolean;
+      session: Session;
+      settings: Settings;
+      models: Model[];
+      snapshot: SessionSnapshot;
+    })
   | { status: 'trust'; preparation: string; server: string; path: string; names: string[] };
 export interface HistoryPage {
   session: Session;

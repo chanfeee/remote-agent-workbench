@@ -31,7 +31,12 @@ function historyMessages(page: HistoryPage): Message[] {
     })
     .filter((item) => item.text || item.tool || item.questions?.length);
 }
-export function mergeHistory(chat: ChatState, page: HistoryPage, older = false): ChatState {
+export function mergeHistory(
+  chat: ChatState,
+  page: HistoryPage,
+  older = false,
+  sessionAtRequest = chat.session,
+): ChatState {
   const items = historyMessages(page);
   const live = new Map(
     chat.messages.flatMap((message) => [
@@ -42,8 +47,12 @@ export function mergeHistory(chat: ChatState, page: HistoryPage, older = false):
   const history = items.map((item) => {
     const current = live.get(item.id) ?? (item.clientId ? live.get(item.clientId) : undefined);
     if (!current) return item;
+    const liveTurn = current.turn && chat.turns[current.turn];
+    const preserveLive = !item.complete && Boolean(liveTurn);
     const source =
-      item.complete || item.text.length > current.text.length ? { ...current, ...item } : { ...item, ...current };
+      !preserveLive && (item.complete || item.text.length > current.text.length)
+        ? { ...current, ...item }
+        : { ...item, ...current };
     return {
       ...source,
       id: item.id,
@@ -74,16 +83,17 @@ export function mergeHistory(chat: ChatState, page: HistoryPage, older = false):
   }
   return {
     ...chat,
-    session: page.session,
+    session:
+      !older && chat.session === sessionAtRequest && page.session.updated_at >= chat.session.updated_at
+        ? page.session
+        : chat.session,
     nextCursor: page.next_cursor,
     turns: {
       ...chat.turns,
       ...Object.fromEntries(
         page.turns.map(({ id, status, timing }) => [
           id,
-          status === 'inProgress' && chat.turns[id]?.status !== 'inProgress' && chat.turns[id]
-            ? chat.turns[id]
-            : { id, status, timing },
+          chat.turns[id] && (chat.turn === id || status === 'inProgress') ? chat.turns[id] : { id, status, timing },
         ]),
       ),
     },
@@ -96,6 +106,7 @@ export function replaceHistory(chat: ChatState, page: HistoryPage, removed: stri
   return mergeHistory(
     {
       ...chat,
+      session: page.session,
       messages: [],
       turns: {},
       turn: null,

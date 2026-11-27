@@ -119,6 +119,24 @@ it('separates the submitted snapshot from an identical next draft while setup is
   ready(opened);
   await operation;
   expect(chats.action.mock.calls[0][1]).toMatchObject({ settings: { model: 'selected-model' } });
-  expect(chats.action.mock.calls[1][1]).toEqual({ action: 'submit', text: 'Build this.' });
+  expect(chats.action.mock.calls[1][1]).toEqual({
+    action: 'submit',
+    text: 'Build this.',
+    client_id: expect.any(String),
+  });
   expect(chats.store.get(opened.id)?.draft).toBe('Build this.');
+});
+
+it('keeps the same client ID after a retryable submission failure', async () => {
+  const { drafts, key, chats, opened } = fixture();
+  const open = vi.fn().mockResolvedValue(opened);
+  const activate = vi.fn();
+  const action = { action: 'submit' as const, text: 'Build this.' };
+  chats.action.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Submit failed'));
+  await expect(submitDraft(drafts, key, action, open, chats, activate)).rejects.toThrow('Submit failed');
+  const pending = drafts.get(key)?.pending?.action;
+  expect(pending).toMatchObject({ action: 'submit', client_id: expect.any(String) });
+  await submitDraft(drafts, key, action, open, chats, activate);
+  expect(chats.action.mock.calls[1][1]).toEqual(pending);
+  expect(chats.action.mock.calls[3][1]).toEqual(pending);
 });

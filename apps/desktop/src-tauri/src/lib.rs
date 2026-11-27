@@ -6,6 +6,7 @@ mod error;
 mod events;
 mod menu;
 mod opening;
+mod session_streams;
 mod state;
 mod streams;
 mod transfer_grants;
@@ -118,6 +119,9 @@ pub fn run() {
             commands::native::native_login,
             commands::native::native_select,
             commands::session::session_open,
+            commands::window::session_stream_ready,
+            commands::window::session_ack,
+            commands::window::session_stream_resync,
             commands::session::session_trust,
             commands::session_controls::session_action,
             commands::session_controls::session_history,

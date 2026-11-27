@@ -79,6 +79,53 @@ pub(crate) async fn acknowledge(
     Ok(())
 }
 #[tauri::command]
+pub(crate) async fn session_stream_ready(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    stream_id: String,
+    epoch: String,
+    checkpoint_seq: String,
+) -> Result<()> {
+    use crate::session_streams::{Flow, sequence};
+    state.window(&window)?.session_flow(
+        &stream_id,
+        sequence(&epoch)?,
+        Flow::Ready(sequence(&checkpoint_seq)?),
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn session_ack(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    stream_id: String,
+    epoch: String,
+    applied_through: String,
+) -> Result<()> {
+    use crate::session_streams::{Flow, sequence};
+    state.window(&window)?.session_flow(
+        &stream_id,
+        sequence(&epoch)?,
+        Flow::Ack(sequence(&applied_through)?),
+    )
+}
+
+#[tauri::command]
+pub(crate) async fn session_stream_resync(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    stream_id: String,
+    epoch: String,
+    applied_through: String,
+) -> Result<()> {
+    use crate::session_streams::{Flow, sequence};
+    state.window(&window)?.session_flow(
+        &stream_id,
+        sequence(&epoch)?,
+        Flow::Resync(sequence(&applied_through)?),
+    )
+}
+#[tauri::command]
 pub(crate) async fn cancel_operation(
     window: WebviewWindow,
     state: State<'_, AppState>,

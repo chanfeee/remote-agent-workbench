@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { emptyTiming } from '../bridge/session';
-import type { HistoryPage } from '../bridge/types';
+import type { HistoryPage, SessionEvent } from '../bridge/types';
 import { mergeHistory, replaceHistory } from './history';
-import { initialChat, reduceEvent } from './state';
+import { initialChat, reduceBatch, reduceEvent } from './state';
 const session = {
   id: 'thread',
   title: '',
@@ -220,4 +220,43 @@ it('preserves known usage across empty snapshots and ignores restoration overtak
   const stale = { ...older, current_turn: { id: 'removed', status: 'completed', timing: emptyTiming() } };
   expect(applySnapshot(reverted, stale).turns).toEqual({});
   expect(applySnapshot(reverted, stale).status.usage).toBeNull();
+});
+
+it('applies message and tool deltas, optimistic IDs and control barriers in one batch', () => {
+  const initial = initialChat(session, 'dev', settings, []);
+  initial.messages = [{ id: 'optimistic', clientId: 'optimistic', role: 'user', text: 'Question', sentAt: 7 }];
+  const delta = (text: string, complete = false): SessionEvent => ({
+    type: 'message',
+    item_id: 'answer',
+    turn_id: 'turn',
+    phase: null,
+    text,
+    complete,
+  });
+  const output = (text: string): SessionEvent => ({ type: 'tool_output', item_id: 'tool', turn_id: 'turn', text });
+  const events: SessionEvent[] = [
+    { type: 'turn_started', id: 'turn', timing: emptyTiming() },
+    { type: 'user_message', item_id: 'user', client_id: 'optimistic', turn_id: 'turn', text: 'Question' },
+    delta('old'),
+    { type: 'approval_requested', request_id: 'approval', description: 'Approve command' },
+    output('one'),
+    output('two'),
+    delta('Final', true),
+    delta(' more'),
+    delta(' text'),
+    { type: 'interaction_resolved', request_id: 'approval' },
+    { type: 'turn_completed', id: 'turn', outcome: { status: 'completed' }, timing: emptyTiming() },
+  ];
+  const batch = reduceBatch(initial, events);
+  expect(batch).toEqual(events.reduce(reduceEvent, initial));
+  expect(batch.messages).toMatchObject([
+    { id: 'user', clientId: 'optimistic', sentAt: 7 },
+    { id: 'answer', text: 'Final more text' },
+    { id: 'tool', tool: { output: 'onetwo' } },
+  ]);
+  expect(batch.questions).toEqual([]);
+  expect(batch.turn).toBeNull();
+  expect(initial.messages).toEqual([
+    { id: 'optimistic', clientId: 'optimistic', role: 'user', text: 'Question', sentAt: 7 },
+  ]);
 });

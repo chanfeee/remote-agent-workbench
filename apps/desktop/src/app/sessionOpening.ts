@@ -20,16 +20,12 @@ export async function prepareSession(
   server: string,
   resume: string | null,
   path: string,
-  onPhase: (phase: 'history') => void,
   allowTakeover = true,
 ): Promise<Opened | null> {
   const current = await connect(server, path);
   const existing = resume ? chats.store.get(resume) : undefined;
   if (resume && existing && !existing.closed) {
-    if (!existing.historyReady) {
-      onPhase('history');
-      await chats.loadHistory(resume);
-    }
+    if (!existing.historyReady) void chats.loadHistory(resume).catch(report);
     return { workspace: current, id: resume };
   }
   let takeover = false;
@@ -78,11 +74,13 @@ export async function prepareSession(
     }
   }
   if (result.status !== 'open') return null;
-  chats.register(result, server, Boolean(resume));
-  if (resume) {
-    onPhase('history');
-    await chats.loadHistory(result.session.id);
-  }
+  chats.register(result, server);
+  void call('session_stream_ready', {
+    streamId: result.stream_id,
+    epoch: result.epoch,
+    checkpointSeq: result.checkpoint_seq,
+  }).catch(report);
+  void chats.loadHistory(result.session.id).catch(report);
   void refresh().catch(report);
   return { workspace: current, id: result.session.id };
 }

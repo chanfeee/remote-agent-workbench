@@ -58,6 +58,9 @@ export interface Commands {
   restart_app: Command<{ force: boolean }, RestartResult>;
   attach: Command<{ channel: Channel<AppEvent> }, WindowTarget | null>;
   acknowledge: Command<Id>;
+  session_stream_ready: Command<{ streamId: string; epoch: string; checkpointSeq: string }>;
+  session_ack: Command<{ streamId: string; epoch: string; appliedThrough: string }>;
+  session_stream_resync: Command<{ streamId: string; epoch: string; appliedThrough: string }>;
   catalog: Command<{ archived: boolean }, Catalog>;
   server_save: Command<
     Operation & {

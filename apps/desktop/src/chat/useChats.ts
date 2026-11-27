@@ -1,78 +1,146 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { call, failure, listen } from '../bridge/client';
 import type { SessionAction } from '../bridge/session';
-import type { SessionEvent, SessionOpened } from '../bridge/types';
+import { SessionStreams } from '../bridge/sessionStream';
+import type { SessionOpened } from '../bridge/types';
 import type { Ask } from '../ui/useDialog';
 import { mergeHistory, replaceHistory } from './history';
-import { applySnapshot, initialChat, reduceEvent } from './state';
+import { applySnapshot, initialChat, reduceBatch } from './state';
 import { ChatStore } from './store';
+import { markTtft, startTtft, type TtftTrace } from './ttft';
+
+interface HistoryChain {
+  epoch: number;
+  mutating?: boolean;
+  request?: { id: number; cursor: string | null; task: Promise<void>; active: () => boolean };
+}
 
 export function useChats(report: (error: unknown) => void, ask: Ask) {
   const [store] = useState(() => new ChatStore());
   const chats = useSyncExternalStore(store.subscribeSummaries, store.getSummaries);
-  const pending = useRef(new Map<string, SessionEvent[]>());
+  const [streams] = useState(() => new SessionStreams());
+  const traces = useRef(new Map<string, TtftTrace>());
   const update = store.update;
-  const historyEpoch = useRef(new Map<string, number>());
-  const historyRequests = useRef(new Map<string, Promise<void>>());
+  const history = useRef(new Map<string, HistoryChain>());
+  const requestId = useRef(0);
+  const newThreads = useRef(new Set<string>());
+  const invalidateHistory = useCallback(
+    (id: string, mutating = false) => {
+      const epoch = (history.current.get(id)?.epoch ?? 0) + 1;
+      history.current.set(id, { epoch, mutating });
+      update(id, (chat) => (chat.historyLoading ? { ...chat, historyLoading: false } : chat));
+      return epoch;
+    },
+    [update],
+  );
   const loadHistory = useCallback(
-    (id: string, cursor: string | null = null, active: () => boolean = () => true) => {
-      let epoch = historyEpoch.current.get(id) ?? 0;
-      const existing = historyRequests.current.get(JSON.stringify([id, cursor, epoch]));
-      if (existing) return existing;
-      // A refreshed tail supersedes an older in-flight page and its cursor.
-      if (cursor === null) historyEpoch.current.set(id, ++epoch);
-      const key = JSON.stringify([id, cursor, epoch]);
+    (id: string, cursor: string | null = null, active: () => boolean = () => true, refresh = false) => {
+      const chat = store.get(id);
+      if (!chat || !active()) return Promise.resolve();
+      let chain = history.current.get(id);
+      if (chain?.mutating || (cursor !== null && cursor !== chat.nextCursor)) return Promise.resolve();
+      const running = chain?.request;
+      if (!refresh && running?.active() && (cursor !== null || cursor === running.cursor)) return running.task;
+      if (cursor === null || !chain) {
+        chain = { epoch: (chain?.epoch ?? 0) + 1 };
+        history.current.set(id, chain);
+      }
+      const epoch = chain.epoch;
+      const request = ++requestId.current;
+      const current = () => {
+        const latest = history.current.get(id);
+        return latest?.epoch === epoch && latest.request?.id === request;
+      };
       update(id, (chat) => ({ ...chat, historyLoading: true, historyError: null }));
-      const task = call('session_history', { id, cursor })
+      // The open response establishes an empty first tail for a thread with no persisted binding.
+      const tail =
+        cursor === null && newThreads.current.delete(id)
+          ? Promise.resolve({ session: chat.session, turns: [], next_cursor: null })
+          : call('session_history', { id, cursor });
+      const task = tail
         .then((page) => {
-          if (active() && (historyEpoch.current.get(id) ?? 0) === epoch)
-            update(id, (chat) => ({
-              ...mergeHistory(chat, page, cursor !== null),
-              historyReady: cursor === null || chat.historyReady,
+          if (current() && active())
+            update(id, (latest) => ({
+              ...mergeHistory(latest, page, cursor !== null, chat.session),
+              historyReady: cursor === null || latest.historyReady,
             }));
         })
         .catch((error) => {
-          if (!active()) return;
-          if (failure(error).code === 'OPERATION_CANCELLED') throw error;
-          if ((historyEpoch.current.get(id) ?? 0) === epoch)
-            update(id, (chat) => ({ ...chat, historyError: { message: failure(error).message, cursor } }));
+          if (!current() || !active()) return;
+          update(id, (chat) => ({ ...chat, historyError: { message: failure(error).message, cursor } }));
         })
         .finally(() => {
-          historyRequests.current.delete(key);
-          if ((historyEpoch.current.get(id) ?? 0) === epoch) update(id, (chat) => ({ ...chat, historyLoading: false }));
+          if (!current()) return;
+          delete chain.request;
+          update(id, (chat) => ({ ...chat, historyLoading: false }));
         });
-      historyRequests.current.set(key, task);
+      chain.request = { id: request, cursor, task, active };
       return task;
     },
-    [update],
+    [store, update],
   );
   useEffect(
     () =>
       listen((event) => {
-        if (event.kind === 'session') {
-          if (!store.get(event.id)) {
-            const queue = pending.current.get(event.id) ?? [];
-            pending.current.set(event.id, [...queue.slice(-255), event.event]);
-          } else store.receive(event.id, event.event);
-        }
-        if (event.kind === 'resync')
-          return (async () => {
-            await loadHistory(event.id);
-            const usage = store.get(event.id)?.status.usage;
-            const snapshot = await call('session_snapshot', { id: event.id });
-            update(event.id, (chat) => applySnapshot(chat, snapshot, usage));
-          })().catch(report);
+        if (event.kind !== 'session_batch' && event.kind !== 'session_checkpoint') return;
+        return streams.receive(
+          event,
+          (delivery) => {
+            const id = delivery.session_id;
+            const wasClosed = store.get(id)?.closed;
+            if (delivery.kind === 'session_batch') {
+              store.receiveBatch(id, delivery.entries);
+              const trace = traces.current.get(id);
+              if (
+                trace &&
+                delivery.entries.some(
+                  (entry) =>
+                    (entry.type === 'message' || entry.type === 'plan_message') &&
+                    entry.text &&
+                    (!trace.turn || trace.turn === entry.turn_id) &&
+                    !store.get(id)?.discardedTurns.includes(entry.turn_id),
+                )
+              ) {
+                markTtft(trace, 'first_assistant_batch');
+                traces.current.delete(id);
+              }
+            } else {
+              // Snapshot pending requests are authoritative. Journaled terminals and
+              // metadata still carry information that an active-turn snapshot omits.
+              const controls = delivery.pending_controls.filter(
+                (entry) =>
+                  entry.type === 'turn_completed' ||
+                  entry.type === 'closed' ||
+                  entry.type === 'session_updated' ||
+                  entry.type === 'interaction_required',
+              );
+              update(id, (chat) => reduceBatch(applySnapshot(chat, delivery.snapshot), controls));
+            }
+            if (!wasClosed && store.get(id)?.closed) {
+              invalidateHistory(id);
+              traces.current.delete(id);
+            }
+            if (delivery.kind === 'session_checkpoint') void loadHistory(id, null, undefined, true).catch(report);
+          },
+          (position) => call('session_ack', position),
+          (position) => call('session_stream_resync', position),
+          report,
+        );
       }),
-    [loadHistory, report, update, store],
+    [invalidateHistory, loadHistory, report, update, store, streams],
   );
   const register = useCallback(
-    (opened: Extract<SessionOpened, { status: 'open' }>, server: string, resumed = false) => {
+    (opened: Extract<SessionOpened, { status: 'open' }>, server: string) => {
       const id = opened.session.id;
       const previous = store.get(id);
-      if (previous && !previous.closed)
-        return store.set(id, { ...previous, settings: opened.settings, models: opened.models });
+      const stream = streams.current(id);
+      if (previous && stream?.id === opened.stream_id && stream.epoch === opened.epoch)
+        return store.set(id, { ...previous, models: opened.models });
+      invalidateHistory(id);
+      if (opened.has_history) newThreads.current.delete(id);
+      else newThreads.current.add(id);
       let chat = applySnapshot(initialChat(opened.session, server, opened.settings, opened.models), opened.snapshot);
-      chat.historyReady = !resumed;
+      chat.historyReady = false;
       if (previous)
         chat = {
           ...chat,
@@ -88,37 +156,48 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
           discardedTurns: previous.discardedTurns,
           scroll: previous.scroll,
         };
-      for (const event of [...opened.snapshot.pending, ...(pending.current.get(id) ?? [])])
-        chat = reduceEvent(chat, event);
-      pending.current.delete(id);
       store.set(id, chat);
+      streams.register(id, opened);
     },
-    [store],
+    [invalidateHistory, store, streams],
   );
   const action = useCallback(
-    async (id: string, action: SessionAction) => {
+    async (id: string, action: SessionAction, sendTrace?: TtftTrace) => {
+      const stream = streams.current(id);
+      const current = () => streams.current(id) === stream;
+      const trace = action.action === 'submit' ? (sendTrace ?? startTtft()) : undefined;
       const message = action.action === 'submit' || action.action === 'steer' ? action : null;
       const clientId = message ? (message.client_id ?? crypto.randomUUID()) : null;
       if (message && clientId) {
-        update(id, (chat) => ({
-          ...chat,
-          messages: [
-            ...chat.messages,
-            {
-              id: clientId,
-              clientId,
-              role: 'user',
-              text: message.text,
-              sentAt: Math.floor(Date.now() / 1000),
-              turn: message.action === 'steer' ? message.turn : undefined,
-            },
-          ],
-        }));
+        update(id, (chat) =>
+          chat.messages.some((item) => item.clientId === clientId)
+            ? chat
+            : {
+                ...chat,
+                messages: [
+                  ...chat.messages,
+                  {
+                    id: clientId,
+                    clientId,
+                    role: 'user',
+                    text: message.text,
+                    sentAt: Math.floor(Date.now() / 1000),
+                    turn: message.action === 'steer' ? message.turn : undefined,
+                  },
+                ],
+              },
+        );
       }
       try {
         const wireAction =
           action.action === 'submit' || action.action === 'steer' ? { ...action, client_id: clientId! } : action;
+        if (trace) traces.current.set(id, trace);
         const receipt = await call('session_action', { id, action: wireAction });
+        if (trace) {
+          trace.turn = receipt?.turn_id;
+          markTtft(trace, 'invoke_receipt');
+        }
+        if (!current()) return;
         if (action.action === 'goal' && action.goal.action === 'set')
           update(id, (chat) => ({
             ...chat,
@@ -135,7 +214,8 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
             ),
           }));
       } catch (error) {
-        if (clientId)
+        if (trace && traces.current.get(id) === trace) traces.current.delete(id);
+        if (clientId && current())
           update(id, (chat) => ({ ...chat, messages: chat.messages.filter((item) => item.id !== clientId) }));
         throw error;
       }
@@ -143,7 +223,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         try {
           const usage = store.get(id)?.status.usage;
           const snapshot = await call('session_snapshot', { id });
-          update(id, (chat) => applySnapshot(chat, snapshot, usage));
+          if (current()) update(id, (chat) => (chat.closed ? chat : applySnapshot(chat, snapshot, usage)));
         } catch (error) {
           if (action.action === 'goal' && action.goal.action === 'set')
             throw {
@@ -158,41 +238,64 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
       if (action.action === 'approve' || action.action === 'interact')
         update(id, (chat) => ({ ...chat, questions: chat.questions.filter((q) => q.id !== action.request) }));
     },
-    [update],
+    [store, streams, update],
   );
   const revert = useCallback(
     async (id: string, turn: string) => {
-      historyEpoch.current.set(id, (historyEpoch.current.get(id) ?? 0) + 1);
-      const result = await call('session_revert', { id, beforeTurnId: turn });
-      update(id, (chat) => ({
-        ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot),
-        edit: chat.edit && { ...chat.edit, reverted: true, uncertain: false },
-      }));
+      const epoch = invalidateHistory(id, true);
+      try {
+        const result = await call('session_revert', { id, beforeTurnId: turn });
+        if (history.current.get(id)?.epoch === epoch)
+          update(id, (chat) => ({
+            ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot),
+            edit: chat.edit && { ...chat.edit, reverted: true, uncertain: false },
+          }));
+      } finally {
+        const chain = history.current.get(id);
+        if (chain?.epoch === epoch) chain.mutating = false;
+      }
     },
-    [update],
+    [invalidateHistory, update],
   );
   const reloadEdit = useCallback(
     async (id: string) => {
-      historyEpoch.current.set(id, (historyEpoch.current.get(id) ?? 0) + 1);
-      const page = await call('session_history', { id, cursor: null });
-      const snapshot = await call('session_snapshot', { id });
-      update(id, (chat) => {
-        const submitted = page.turns.some((t) => t.items.some((i) => i.client_id === chat.edit?.clientId));
-        const reverted = !page.turns.some((t) => chat.edit?.removedTurns.includes(t.id));
-        return {
-          ...applySnapshot(replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []), snapshot),
-          edit: !submitted && chat.edit ? { ...chat.edit, reverted, uncertain: false } : undefined,
-        };
-      });
+      const epoch = invalidateHistory(id, true);
+      try {
+        const page = await call('session_history', { id, cursor: null });
+        const snapshot = await call('session_snapshot', { id });
+        if (history.current.get(id)?.epoch === epoch)
+          update(id, (chat) => {
+            const submitted = page.turns.some((t) => t.items.some((i) => i.client_id === chat.edit?.clientId));
+            const reverted = !page.turns.some((t) => chat.edit?.removedTurns.includes(t.id));
+            return {
+              ...applySnapshot(replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []), snapshot),
+              edit: !submitted && chat.edit ? { ...chat.edit, reverted, uncertain: false } : undefined,
+            };
+          });
+      } finally {
+        const chain = history.current.get(id);
+        if (chain?.epoch === epoch) chain.mutating = false;
+      }
     },
-    [update],
+    [invalidateHistory, update],
   );
   const close = useCallback(
     async (id: string) => {
-      await call('session_close', { id });
-      update(id, (chat) => ({ ...chat, closed: true, turn: null, questions: [] }));
+      const stream = streams.current(id);
+      const epoch = invalidateHistory(id, true);
+      try {
+        await call('session_close', { id });
+        if (streams.current(id) !== stream) return;
+        streams.retire(id);
+        traces.current.delete(id);
+        invalidateHistory(id);
+        update(id, (chat) => ({ ...chat, closed: true, turn: null, questions: [], environment: { status: 'closed' } }));
+      } finally {
+        const chain = history.current.get(id);
+        if (chain?.epoch === epoch) chain.mutating = false;
+      }
     },
-    [update],
+    [invalidateHistory, streams, update],
   );
   const metadata = async (id: string, action: 'rename' | 'archive' | 'close', savedTitle = '') => {
     if (action === 'close') {

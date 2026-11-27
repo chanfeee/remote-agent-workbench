@@ -98,6 +98,10 @@ function Fixture() {
     chats.register(
       {
         status: 'open',
+        stream_id: 'performance-stream',
+        epoch: '1',
+        checkpoint_seq: '0',
+        has_history: true,
         session,
         settings,
         models: [],

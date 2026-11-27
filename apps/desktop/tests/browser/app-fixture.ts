@@ -1,4 +1,12 @@
-import type { Catalog, Preferences, Settings } from '../../src/bridge/types';
+import { emptyStatus } from '../../src/bridge/session';
+import type {
+  Catalog,
+  Preferences,
+  SessionDelivery,
+  SessionEvent,
+  SessionOpened,
+  Settings,
+} from '../../src/bridge/types';
 import type { UpdateSnapshot } from '../../src/bridge/updates';
 import { fixturesCatalog, server } from './fixtures';
 
@@ -58,3 +66,37 @@ export const catalog: Catalog = {
     },
   ],
 };
+
+export const opened: Extract<SessionOpened, { status: 'open' }> = {
+  status: 'open',
+  stream_id: 'fixture-stream',
+  epoch: '1',
+  checkpoint_seq: '0',
+  has_history: true,
+  session: catalog.sessions[0].session,
+  settings,
+  models: [],
+  snapshot: {
+    settings,
+    environment: { status: 'ready' },
+    status: emptyStatus(),
+    goal: null,
+    plan: null,
+    turn: null,
+    current_turn: null,
+    pending: [],
+    closed: false,
+  },
+};
+
+export function sessionBatch(event: SessionEvent, sessionId: string, seq: number): SessionDelivery {
+  return {
+    kind: 'session_batch',
+    stream_id: opened.stream_id,
+    session_id: sessionId,
+    epoch: opened.epoch,
+    first_seq: String(seq),
+    last_seq: String(seq),
+    entries: [event],
+  };
+}

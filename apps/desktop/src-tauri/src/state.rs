@@ -1,10 +1,13 @@
-use crate::error::{Error, Result};
+use crate::{
+    error::{Error, Result},
+    session_streams::LiveSession,
+};
 use remote_codex_client::application::*;
 use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tauri::{Manager, WebviewWindow, ipc::Channel};
@@ -32,7 +35,7 @@ pub(crate) struct AppState {
 pub(crate) struct WindowState {
     pub client: Client,
     pub grants: crate::transfer_grants::Grants,
-    pub sessions: Mutex<HashMap<String, SessionHandle>>,
+    pub sessions: Mutex<HashMap<String, LiveSession>>,
     pub workspaces: Mutex<HashMap<String, WorkspaceHandle>>,
     pub file_contexts: Mutex<HashMap<String, FileHandle>>,
     pub browsers: Mutex<HashMap<String, DirectoryBrowser>>,
@@ -44,6 +47,9 @@ pub(crate) struct WindowState {
     pub operations: Mutex<HashMap<String, futures_util::future::AbortHandle>>,
     pub closing: AtomicBool,
     pub deliveries: Mutex<HashMap<String, oneshot::Sender<()>>>,
+    pub attachment_epoch: AtomicU64,
+    pub session_streams: Mutex<crate::session_streams::SessionStreams>,
+    pub session_wake: tokio::sync::Notify,
     pub streams: Mutex<HashMap<String, tokio::task::AbortHandle>>,
 }
 
@@ -101,6 +107,9 @@ impl WindowState {
             operations: Mutex::new(HashMap::new()),
             closing: AtomicBool::new(false),
             deliveries: Mutex::new(HashMap::new()),
+            attachment_epoch: AtomicU64::new(1),
+            session_streams: Default::default(),
+            session_wake: Default::default(),
             streams: Mutex::new(HashMap::new()),
         })
     }
@@ -110,6 +119,9 @@ impl WindowState {
         }
     }
     pub(crate) fn session(&self, id: &str) -> Result<SessionHandle> {
+        Ok(self.live_session(id)?.handle)
+    }
+    pub(crate) fn live_session(&self, id: &str) -> Result<LiveSession> {
         self.sessions
             .lock()
             .map_err(|_| unavailable())?
@@ -183,6 +195,10 @@ impl WindowState {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
+        if let Ok(mut streams) = self.session_streams.lock() {
+            streams.retire_all();
+        }
+        self.session_wake.notify_waiters();
         if let Ok(mut streams) = self.streams.lock() {
             for (_, stream) in streams.drain() {
                 stream.abort();

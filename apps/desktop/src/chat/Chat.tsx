@@ -124,7 +124,7 @@ export function Chat({
         onTouchMoveCapture={pauseFollow}
       >
         <div className="messages" ref={messages}>
-          {chat.historyLoading && (
+          {(chat.historyLoading || (!chat.historyReady && !chat.historyError && !chat.closed)) && (
             <small className="load-history" role="status">
               Loading history…
             </small>

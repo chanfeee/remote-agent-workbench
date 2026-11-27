@@ -38,9 +38,21 @@ pub(crate) enum Event {
     AuthenticationEnded {
         id: String,
     },
-    Session {
-        id: String,
-        event: SessionEvent,
+    SessionBatch {
+        stream_id: String,
+        session_id: String,
+        epoch: String,
+        first_seq: String,
+        last_seq: String,
+        entries: Vec<SessionEvent>,
+    },
+    SessionCheckpoint {
+        stream_id: String,
+        session_id: String,
+        epoch: String,
+        through_seq: String,
+        snapshot: Box<SessionSnapshot>,
+        pending_controls: Vec<SessionEvent>,
     },
     Terminal {
         id: String,
@@ -60,9 +72,6 @@ pub(crate) enum Event {
     CatalogChanged,
     UpdatesChanged,
     OperationFinished {
-        id: String,
-    },
-    Resync {
         id: String,
     },
     CloseRequested,

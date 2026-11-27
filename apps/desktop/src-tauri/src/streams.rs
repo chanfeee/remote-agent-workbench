@@ -5,7 +5,7 @@ impl WindowState {
     /// Each producer has at most one unacknowledged event in the WebView.
     pub(crate) async fn deliver(&self, event: Event) -> bool {
         let owner = match &event {
-            Event::Session { id, .. } | Event::Terminal { id, .. } | Event::Resync { id } => id,
+            Event::Terminal { id, .. } => id,
             _ => return false,
         };
         let id = format!("{owner}:{}", uuid::Uuid::new_v4());
@@ -37,6 +37,10 @@ impl WindowState {
     }
 
     pub(crate) fn close_stream(&self, id: &str) {
+        if let Ok(mut streams) = self.session_streams.lock() {
+            streams.retire_session(id);
+        }
+        self.session_wake.notify_waiters();
         if let Ok(mut streams) = self.streams.lock()
             && let Some(stream) = streams.remove(id)
         {

@@ -89,11 +89,18 @@ export async function conversationHeading() {
             case '/session_open':
               result = {
                 status: 'open',
+                stream_id: args.input.resume,
+                epoch: '1',
+                checkpoint_seq: '0',
+                has_history: true,
                 session: catalog.sessions.find((s) => s.session.id === args.input.resume)!.session,
                 settings: snapshot.settings,
                 models: [],
                 snapshot,
               };
+              break;
+            case '/session_stream_ready':
+              result = null;
               break;
             case '/session_history':
               result = { ...history, session: catalog.sessions.find((s) => s.session.id === args.id)!.session };

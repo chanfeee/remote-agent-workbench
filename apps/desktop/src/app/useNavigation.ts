@@ -83,15 +83,6 @@ export function useNavigation(
       server,
       resume,
       path,
-      (phase) =>
-        setOpening((current) =>
-          current?.id === resume &&
-          current.target.server === server &&
-          current.target.path === path &&
-          current.phase !== 'failed'
-            ? { ...current, phase }
-            : current,
-        ),
       allowTakeover(resume),
     );
   const newSession = (server: string, path: string, key = drafts.ensure({ server, path })) => {
@@ -115,9 +106,10 @@ export function useNavigation(
     const epoch = ++selection.current;
     const current = workspaces.get(server, path)?.value;
     const existing = chats.store.get(resume);
-    if (current && existing && !existing.closed && existing.historyReady) {
+    if (current && existing && !existing.closed) {
       setOpening(null);
       activate(current, resume);
+      if (!existing.historyReady) void chats.loadHistory(resume).catch(app.report);
       setBusy(false);
       return;
     }
@@ -130,7 +122,7 @@ export function useNavigation(
         existing?.session.title ||
         app.catalog.sessions.find((item) => item.session.id === resume)?.session.title ||
         'Conversation',
-      phase: existing && !existing.closed ? 'history' : 'opening',
+      phase: 'opening',
       error: null,
     });
     const key = JSON.stringify([server, resume, path]);
