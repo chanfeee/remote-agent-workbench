@@ -46,7 +46,24 @@ export default defineConfig(({ mode }) => ({
   ...(mode === 'test' && { cacheDir: '../../.artifacts/test/desktop-unit/vite' }),
   build: {
     target: 'safari15',
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'monaco',
+              test: /\/node_modules\/(?:monaco-editor|@monaco-editor)\//,
+              maxSize: 1_700_000,
+              entriesAware: true,
+            },
+            { name: 'xterm', test: /\/node_modules\/@xterm\// },
+            { name: 'markdown', test: /\/node_modules\/(?:react-markdown|remark-[^/]+|rehype-[^/]+|katex)\// },
+            { name: 'pdf', test: /\/node_modules\/pdfjs-dist\// },
+          ],
+        },
+      },
+    },
     outDir: mode === 'e2e' ? '../../.artifacts/test/desktop-e2e/frontend' : '../../target/desktop-frontend',
     emptyOutDir: true,
   },

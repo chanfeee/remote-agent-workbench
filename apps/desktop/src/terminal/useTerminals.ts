@@ -1,10 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { call, operationId } from '../bridge/client';
-import type { CurrentWorkspace } from '../bridge/files';
-
 import type { TerminalTab } from './TerminalPanel';
 
-type TerminalContext = CurrentWorkspace | { server: string };
+type TerminalContext = { server: string; id?: string };
 
 export function useTerminals({
   visible,
@@ -18,8 +16,9 @@ export function useTerminals({
   const current = useRef(tabs);
   current.current = tabs;
   const pending = useRef(new Map<string, Promise<void>>());
-  const open = (workspace: TerminalContext, force = false): Promise<void> => {
-    const running = pending.current.get(workspace.server);
+  const open = (workspace: TerminalContext, force = false, replace?: TerminalTab): Promise<void> => {
+    const key = replace ? `tab:${replace.id}` : `server:${workspace.server}`;
+    const running = pending.current.get(key);
     if (running) return running;
     onVisibility(true);
     const existing = current.current.filter((t) => t.server === workspace.server && !t.closed);
@@ -33,27 +32,36 @@ export function useTerminals({
     const task = (async () => {
       const operation = operationId();
       try {
+        if (replace) await call('terminal_close', { id: replace.id });
         const result = await call('terminal_open', {
           operationId: operation,
-          target:
-            'id' in workspace ? { kind: 'files', context: workspace.id } : { kind: 'server', server: workspace.server },
+          target: workspace.id
+            ? { kind: 'files', context: workspace.id }
+            : { kind: 'server', server: workspace.server },
           columns: 100,
           rows: 20,
         });
+        const previous = replace && current.current.find((tab) => tab.id === replace.id);
+        if (replace && !previous) {
+          await call('terminal_close', { id: result.id });
+          return;
+        }
         const tab: TerminalTab = {
           ...result,
-          workspace: 'id' in workspace ? workspace.id : null,
-          title: result.path,
+          workspace: workspace.id ?? null,
+          title: previous && previous.title !== previous.path ? previous.title : result.path,
           closed: false,
         };
-        current.current = [...current.current, tab];
+        current.current = previous
+          ? current.current.map((entry) => (entry.id === previous.id ? tab : entry))
+          : [...current.current, tab];
         setTabs(current.current);
         setSelected((previous) => ({ ...previous, [workspace.server]: result.id }));
       } finally {
-        pending.current.delete(workspace.server);
+        pending.current.delete(key);
       }
     })();
-    pending.current.set(workspace.server, task);
+    pending.current.set(key, task);
     return task;
   };
   const close = async (id: string) => {
@@ -69,6 +77,13 @@ export function useTerminals({
     tabs,
     selected,
     open,
+    reconnect: (tab: TerminalTab) => open({ server: tab.server, id: tab.workspace ?? undefined }, true, tab),
+    rename: (id: string, title: string) => {
+      const name = title.trim();
+      if (!name) return;
+      current.current = current.current.map((tab) => (tab.id === id ? { ...tab, title: name } : tab));
+      setTabs(current.current);
+    },
     close,
     ended,
     select: (workspace: string, id: string) => setSelected((previous) => ({ ...previous, [workspace]: id })),

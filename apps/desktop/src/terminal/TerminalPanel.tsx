@@ -1,11 +1,14 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { Minus, Plus, Terminal, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Minus, Plus, Search, Terminal, X } from 'lucide-react';
+import { useEffect, useRef, useState, type Ref } from 'react';
 import { call, listen, openLink } from '../bridge/client';
 import type { ShellEvent } from '../bridge/types';
 import { IconButton } from '../ui/controls';
+import { TerminalSearch } from './TerminalSearch';
+
+const DEFAULT_FONT_SIZE = 12;
 
 export interface TerminalTab {
   id: string;
@@ -73,6 +76,8 @@ export function TerminalPanel({
   dark,
   onSelect,
   onNew,
+  onReconnect,
+  onRename,
   onClose,
   onHide,
   onEnded,
@@ -85,6 +90,8 @@ export function TerminalPanel({
   dark: boolean;
   onSelect: (id: string) => void;
   onNew: () => void;
+  onReconnect: (tab: TerminalTab) => void;
+  onRename: (id: string, title: string) => void;
   onClose: (id: string) => void;
   onHide: () => void;
   onEnded: (id: string) => void;
@@ -92,18 +99,66 @@ export function TerminalPanel({
 }) {
   const visible = tabs.filter((tab) => tab.server === server);
   const active = visible.find((tab) => tab.id === selected)?.id ?? visible.at(-1)?.id;
+  const [editing, setEditing] = useState<string | null>(null);
+  const [searching, setSearching] = useState<string | null>(null);
+  const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const showSearch = () => {
+    if (!active) return;
+    if (searchInput.current) searchInput.current.focus();
+    else setSearching(active);
+  };
   return (
-    <section className="terminal-panel" aria-label="Remote terminal">
+    <section
+      className="terminal-panel"
+      aria-label="Remote terminal"
+      onKeyDownCapture={(event) => {
+        if (!panelVisible || !active || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
+        event.preventDefault();
+        event.stopPropagation();
+        showSearch();
+      }}
+    >
       <div className="pane-toolbar">
         <Terminal size={14} />
         <span>Terminal</span>
         <div className="terminal-tabs">
           {visible.map((tab) => (
             <div key={tab.id} className={`terminal-tab ${active === tab.id ? 'selected' : ''}`}>
-              <button title={`${tab.server} · ${tab.path}`} onClick={() => onSelect(tab.id)}>
-                {tab.title}
-                {tab.closed ? ' · Ended' : ''}
-              </button>
+              {editing === tab.id ? (
+                <input
+                  aria-label="Terminal tab name"
+                  autoFocus
+                  defaultValue={tab.title}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onBlur={(event) => {
+                    if (event.currentTarget.value !== tab.title) onRename(tab.id, event.currentTarget.value);
+                    setEditing(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') event.currentTarget.value = tab.title;
+                    if (event.key === 'Escape' || event.key === 'Enter') {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  title={`${tab.server} · ${tab.path}`}
+                  onClick={() => onSelect(tab.id)}
+                  onDoubleClick={() => setEditing(tab.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'F2') {
+                      event.preventDefault();
+                      setEditing(tab.id);
+                    }
+                  }}
+                >
+                  {tab.title}
+                  {tab.closed ? ' · Ended' : ''}
+                </button>
+              )}
               <IconButton label="Close terminal" onClick={() => onClose(tab.id)}>
                 <X size={12} />
               </IconButton>
@@ -111,6 +166,31 @@ export function TerminalPanel({
           ))}
         </div>
         <div className="spacer" />
+        <IconButton label="Find in terminal" disabled={!active} onClick={showSearch}>
+          <Search size={14} />
+        </IconButton>
+        <div className="terminal-font-controls" role="group" aria-label="Terminal font size">
+          <IconButton
+            label="Decrease terminal font size"
+            disabled={fontSize <= 10}
+            onClick={() => setFontSize((size) => Math.max(10, size - 1))}
+          >
+            A−
+          </IconButton>
+          <IconButton
+            label={`Reset terminal font size (${fontSize} px)`}
+            onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
+          >
+            {fontSize}
+          </IconButton>
+          <IconButton
+            label="Increase terminal font size"
+            disabled={fontSize >= 22}
+            onClick={() => setFontSize((size) => Math.min(22, size + 1))}
+          >
+            A+
+          </IconButton>
+        </div>
         <IconButton label="New terminal" disabled={!server} onClick={onNew}>
           <Plus size={15} />
         </IconButton>
@@ -125,8 +205,12 @@ export function TerminalPanel({
             tab={tab}
             active={panelVisible && tab.id === active}
             dark={dark}
+            fontSize={fontSize}
+            searchInput={searching === tab.id ? searchInput : null}
+            onCloseSearch={() => setSearching(null)}
             report={report}
             onEnded={onEnded}
+            onReconnect={onReconnect}
           />
         ))}
       </div>
@@ -137,24 +221,31 @@ function TerminalView({
   tab,
   active,
   dark,
+  fontSize,
+  searchInput,
+  onCloseSearch,
   report,
   onEnded,
+  onReconnect,
 }: {
   tab: TerminalTab;
   onEnded: (id: string) => void;
   active: boolean;
   dark: boolean;
+  fontSize: number;
+  searchInput: Ref<HTMLInputElement> | null;
+  onCloseSearch: () => void;
   report: (error: unknown) => void;
+  onReconnect: (tab: TerminalTab) => void;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const terminal = useRef<Xterm | null>(null);
   const fit = useRef<FitAddon | null>(null);
-  const [closed, setClosed] = useState(false);
   useEffect(() => {
     if (!element.current) return;
     const term = new Xterm({
       fontFamily: 'SFMono-Regular, Menlo, monospace',
-      fontSize: 12,
+      fontSize: DEFAULT_FONT_SIZE,
       cursorBlink: true,
       scrollback: 3000,
       allowProposedApi: false,
@@ -169,9 +260,8 @@ function TerminalView({
     const consume = (event: ShellEvent) => {
       if (event.type === 'output') return write(new Uint8Array(event.bytes));
       ended = true;
-      setClosed(true);
       onEnded(tab.id);
-      return write('\r\n\x1b[90mConnection ended. Open a new terminal to reconnect.\x1b[0m\r\n');
+      return write('\r\n\x1b[90mConnection ended.\x1b[0m\r\n');
     };
     const unmountConsumer = mountTerminalConsumer(tab.id, consume, report);
     const input = term.onData((data) => {
@@ -210,6 +300,7 @@ function TerminalView({
       resize.dispose();
       term.dispose();
       terminal.current = null;
+      fit.current = null;
     };
   }, [tab.id, report, onEnded]);
   useEffect(() => {
@@ -222,14 +313,22 @@ function TerminalView({
       };
   }, [dark]);
   useEffect(() => {
-    if (active) {
-      fit.current?.fit();
-      terminal.current?.focus();
-    }
+    if (terminal.current) terminal.current.options.fontSize = fontSize;
+    if (active) fit.current?.fit();
+  }, [active, fontSize]);
+  useEffect(() => {
+    if (active && !searchInput) terminal.current?.focus();
   }, [active]);
   return (
     <div className="terminal-view" style={{ display: active ? 'flex' : 'none' }}>
-      {closed && <div className="terminal-ended">Disconnected</div>}
+      {tab.closed && (
+        <div className="terminal-ended">
+          Disconnected <button onClick={() => onReconnect(tab)}>Reconnect</button>
+        </div>
+      )}
+      {active && searchInput && terminal.current && (
+        <TerminalSearch term={terminal.current} input={searchInput} onClose={onCloseSearch} />
+      )}
       <div className="xterm-host" ref={element} />
     </div>
   );

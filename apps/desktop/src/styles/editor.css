@@ -163,6 +163,32 @@
   font-size: 10px;
   padding: 2px 6px;
 }
+.terminal-tab > input {
+  width: 120px;
+  font-size: 10px;
+}
+.terminal-font-controls,
+.terminal-search,
+.terminal-ended {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.terminal-font-controls {
+  gap: 0;
+}
+.terminal-search {
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.terminal-search input {
+  min-width: 0;
+  width: 180px;
+}
+.terminal-search .icon-button {
+  flex-shrink: 0;
+}
 .terminal-surfaces {
   position: relative;
   flex: 1;

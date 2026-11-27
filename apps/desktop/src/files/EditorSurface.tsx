@@ -1,6 +1,35 @@
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
-import * as monaco from 'monaco-editor';
+import * as monaco from 'monaco-editor/editor/editor.api.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
+import JsonWorker from 'monaco-editor/languages/features/json/json.worker?worker';
+import 'monaco-editor/editor/browser/coreCommands.js';
+import 'monaco-editor/editor/browser/widget/diffEditor/diffEditor.contribution.js';
+import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js';
+import 'monaco-editor/editor/contrib/clipboard/browser/clipboard.js';
+import 'monaco-editor/editor/contrib/comment/browser/comment.js';
+import 'monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js';
+import 'monaco-editor/editor/contrib/folding/browser/folding.js';
+import 'monaco-editor/editor/contrib/hover/browser/hoverContribution.js';
+import 'monaco-editor/editor/contrib/linesOperations/browser/linesOperations.js';
+import 'monaco-editor/editor/contrib/multicursor/browser/multicursor.js';
+import 'monaco-editor/features/codicon/register.js';
+import 'monaco-editor/features/find/register.js';
+import 'monaco-editor/languages/definitions/cpp/register.js';
+import 'monaco-editor/languages/definitions/css/register.js';
+import 'monaco-editor/languages/definitions/dockerfile/register.js';
+import 'monaco-editor/languages/definitions/html/register.js';
+import 'monaco-editor/languages/definitions/ini/register.js';
+import 'monaco-editor/languages/definitions/javascript/register.js';
+import 'monaco-editor/languages/definitions/markdown/register.js';
+import 'monaco-editor/languages/definitions/python/register.js';
+import 'monaco-editor/languages/definitions/r/register.js';
+import 'monaco-editor/languages/definitions/rust/register.js';
+import 'monaco-editor/languages/definitions/shell/register.js';
+import 'monaco-editor/languages/definitions/sql/register.js';
+import 'monaco-editor/languages/definitions/typescript/register.js';
+import 'monaco-editor/languages/definitions/xml/register.js';
+import 'monaco-editor/languages/definitions/yaml/register.js';
+import 'monaco-editor/languages/features/json/register.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { registerEditor } from './editorView';
 import { useTransferLock } from '../transfers/store';
@@ -8,8 +37,14 @@ import { ErrorText, Modal } from '../ui/controls';
 import { EditorSkeleton } from './FileLoading';
 import { fileUri } from './context';
 import type { Buffer } from './tabs';
-self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+import { editorThemes } from './editorThemes';
+
+self.MonacoEnvironment = { getWorker: (_id, label) => (label === 'json' ? new JsonWorker() : new EditorWorker()) };
 loader.config({ monaco });
+for (const [name, theme] of Object.entries(editorThemes)) monaco.editor.defineTheme(name, theme);
+
+// Monaco's INI grammar also provides basic highlighting for TOML files.
+monaco.languages.register({ id: 'ini', extensions: ['.toml'] });
 const options: monaco.editor.IStandaloneEditorConstructionOptions = {
   minimap: { enabled: false },
   fontSize: 13,
@@ -71,30 +106,6 @@ export default function EditorSurface({
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   useEffect(() => (editor ? registerEditor(active.key, editor, active.view) : undefined), [editor, active.key]);
   const uploading = useTransferLock(active.server, active.root, active.path);
-  useEffect(() => {
-    for (const [name, base, background, foreground, border] of [
-      ['remote-light', 'vs', '#FFFFFF', '#0D0D0D', '#E5E5E5'],
-      ['remote-dark', 'vs-dark', '#212121', '#ECECEC', '#3B3B3B'],
-    ]) {
-      monaco.editor.defineTheme(name, {
-        base: base as 'vs' | 'vs-dark',
-        inherit: true,
-        rules: [],
-        colors: {
-          'editor.background': background,
-          'editor.foreground': foreground,
-          'editorLineNumber.foreground': dark ? '#777777' : '#999999',
-          'editorWidget.background': background,
-          'editorWidget.border': border,
-          'editorGutter.background': background,
-          'scrollbarSlider.background': base === 'vs-dark' ? '#a3a3a373' : '#66666673',
-          'scrollbarSlider.hoverBackground': base === 'vs-dark' ? '#a3a3a3a6' : '#666666a6',
-          'scrollbarSlider.activeBackground': base === 'vs-dark' ? '#a3a3a3cc' : '#666666cc',
-          'scrollbar.shadow': '#00000000',
-        },
-      });
-    }
-  }, [dark]);
   const theme = dark ? 'remote-dark' : 'remote-light';
   return (
     <>

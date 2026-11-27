@@ -2,10 +2,17 @@ use crate::{
     error::Result,
     state::{AppState, Event, operation, unavailable},
 };
+use futures_util::FutureExt;
 use remote_codex_client::application::*;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tauri::{State, WebviewWindow};
+
+const OUTPUT_BATCH_BYTES: usize = 16 * 1024;
+const OUTPUT_BATCH_TIME: Duration = Duration::from_millis(4);
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -64,7 +71,39 @@ pub(crate) async fn terminal_open(
     let stream_id = id.clone();
     let owner = Arc::downgrade(&context);
     let task = tokio::spawn(async move {
-        while let Some(event) = terminal.next().await {
+        let mut pending = None;
+        loop {
+            let mut event = match pending.take() {
+                Some(event) => event,
+                None => match terminal.next().await {
+                    Some(event) => event,
+                    None => break,
+                },
+            };
+            if let ShellEvent::Output { bytes } = &mut event {
+                if bytes.len() > OUTPUT_BATCH_BYTES {
+                    pending = Some(ShellEvent::Output {
+                        bytes: bytes.split_off(OUTPUT_BATCH_BYTES),
+                    });
+                }
+                let deadline = Instant::now() + OUTPUT_BATCH_TIME;
+                while bytes.len() < OUTPUT_BATCH_BYTES && Instant::now() < deadline {
+                    let Some(Some(next)) = terminal.next().now_or_never() else {
+                        break;
+                    };
+                    match next {
+                        ShellEvent::Output { bytes: more }
+                            if more.len() <= OUTPUT_BATCH_BYTES - bytes.len() =>
+                        {
+                            bytes.extend(more);
+                        }
+                        next => {
+                            pending = Some(next);
+                            break;
+                        }
+                    }
+                }
+            }
             let ended = matches!(event, ShellEvent::Closed { .. });
             if let Some(context) = owner.upgrade() {
                 if !context

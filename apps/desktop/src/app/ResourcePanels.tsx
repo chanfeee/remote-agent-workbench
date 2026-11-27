@@ -26,7 +26,10 @@ interface Props {
     | 'moveWindow'
   >;
   fileActions: Pick<ReturnType<typeof useFileActions>, 'save' | 'close'>;
-  terminals: Pick<ReturnType<typeof useTerminals>, 'tabs' | 'selected' | 'select' | 'open' | 'close' | 'ended'>;
+  terminals: Pick<
+    ReturnType<typeof useTerminals>,
+    'tabs' | 'selected' | 'select' | 'open' | 'close' | 'ended' | 'reconnect' | 'rename'
+  >;
 }
 export function hasEditorContent(nav: Props['nav'], files: Props['files']) {
   return Boolean(
@@ -122,6 +125,8 @@ export function TerminalArea({ app, nav, terminals }: Pick<Props, 'app' | 'nav' 
             if (target) run(terminals.open(target, true));
           }}
           onClose={(id) => run(terminals.close(id))}
+          onReconnect={(tab) => run(terminals.reconnect(tab))}
+          onRename={terminals.rename}
           onHide={() => app.changePreferences({ terminal_visible: false })}
           onEnded={terminals.ended}
           report={app.report}

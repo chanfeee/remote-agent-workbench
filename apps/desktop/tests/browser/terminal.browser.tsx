@@ -1,5 +1,5 @@
 import { Tooltip } from 'radix-ui';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { AppEvent } from '../../src/bridge/types';
@@ -33,16 +33,23 @@ const tab = (id: string, server = 'fixture'): TerminalTab => ({
   closed: false,
 });
 
-function mountTerminal(tabs: TerminalTab[], server: string | null = 'fixture') {
+function mountTerminal(initialTabs: TerminalTab[], server: string | null = 'fixture') {
   const select = vi.fn();
   const close = vi.fn();
   const create = vi.fn();
+  const reconnect = vi.fn();
+  const rename = vi.fn();
   const hide = vi.fn();
   const ended = vi.fn();
   const report = vi.fn();
   function Fixture() {
+    const [tabs, setTabs] = useState(initialTabs);
     const [active, setActive] = useState(tabs[0]?.id ?? null);
     const [visible, setVisible] = useState(true);
+    const onEnded = useCallback((id: string) => {
+      ended(id);
+      setTabs((previous) => previous.map((tab) => (tab.id === id ? { ...tab, closed: true } : tab)));
+    }, []);
     return (
       <div style={{ height: 350, width: 720 }}>
         <Tooltip.Provider>
@@ -59,11 +66,13 @@ function mountTerminal(tabs: TerminalTab[], server: string | null = 'fixture') {
               }}
               onNew={create}
               onClose={close}
+              onReconnect={reconnect}
+              onRename={rename}
               onHide={() => {
                 hide();
                 setVisible(false);
               }}
-              onEnded={ended}
+              onEnded={onEnded}
               report={report}
             />
           )}
