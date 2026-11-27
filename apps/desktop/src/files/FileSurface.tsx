@@ -9,8 +9,10 @@ import type { ReadyFile } from './tabs';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { Download, RotateCw } from 'lucide-react';
 import { ErrorText, IconButton } from '../ui/controls';
+import { useDialog } from '../ui/useDialog';
 import './preview.css';
 const EditorSurface = lazy(() => import('./EditorSurface'));
+const ConflictModal = lazy(() => import('./EditorSurface').then((module) => ({ default: module.ConflictModal })));
 const ImagePreview = lazy(() => import('./ImagePreview'));
 const PdfPreview = lazy(() => import('./PdfPreview'));
 
@@ -38,6 +40,8 @@ export default function FileSurface({
   onOpenFile: (path: string) => Promise<void>;
 }) {
   const [error, setError] = useState('');
+  const [compare, setCompare] = useState(false);
+  const dialog = useDialog();
   const [sourceWidth, setSourceWidth] = useState<number | null>(null);
   const [panes, setPanes] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -51,6 +55,18 @@ export default function FileSurface({
   const binary = 'preview' in active;
   const mode = !binary ? (active.mode ?? 'edit') : 'preview';
   const markdown = !binary && isMarkdown(active.path);
+  const sourceVisible = !markdown || mode !== 'preview';
+  const reload = async () => {
+    if (
+      await dialog.ask({
+        title: 'Reload remote version?',
+        message: 'Reloading discards your unsaved edits.',
+        choices: ['Reload'],
+      })
+    ) {
+      onDiscardConflict(active.key);
+    }
+  };
   const actions = (
     <>
       <IconButton label="Reload preview" disabled={!!active.transferring} onClick={() => onRetry(active.key)}>
@@ -73,6 +89,20 @@ export default function FileSurface({
   return (
     <div className="file-surface">
       {(error || active.locationError) && <ErrorText message={error || active.locationError} />}
+      {!binary && active.refreshError && <ErrorText message={active.refreshError} />}
+      {!binary && active.remoteChange && (
+        <div className="editor-status remote-change" role="status">
+          <span>Changed remotely</span>
+          <button
+            disabled={active.saving || !!active.pendingMove || !!active.transferring}
+            onClick={() => void reload()}
+          >
+            Reload
+          </button>
+          <button onClick={() => setCompare(true)}>Compare</button>
+        </div>
+      )}
+      {dialog.dialog}
       {markdown && (
         <div className="preview-toolbar" role="group" aria-label="Markdown view">
           {(['edit', 'preview', 'split'] as const).map((choice) => (
@@ -88,6 +118,22 @@ export default function FileSurface({
         </div>
       )}
       <Suspense fallback={<EditorSkeleton />}>
+        {!binary && compare && active.remoteChange && (!active.conflict || !sourceVisible) && (
+          <ConflictModal
+            active={active}
+            remote={active.remoteChange.text}
+            dark={dark}
+            onClose={() => setCompare(false)}
+            onDiscard={() => {
+              setCompare(false);
+              onDiscardConflict(active.key);
+            }}
+            onSave={() => {
+              setCompare(false);
+              onSave(active.key, true);
+            }}
+          />
+        )}
         {binary ? (
           active.preview.format === 'pdf' ? (
             <PdfPreview file={active} actions={actions} onView={(view) => onPreviewView(active.key, view)} />
@@ -96,7 +142,7 @@ export default function FileSurface({
           )
         ) : (
           <div className="markdown-panes" ref={setPanes}>
-            {(!markdown || mode !== 'preview') && (
+            {sourceVisible && (
               <div
                 className="markdown-source"
                 style={

@@ -57,7 +57,7 @@ export function Sidebar({
   fileActions: Pick<ReturnType<typeof useFileActions>, 'create' | 'change' | 'move'>;
   resources: Pick<ReturnType<typeof useResourceActions>, 'removeWorkspace' | 'removeServer'>;
   chats: Pick<ReturnType<typeof useChats>, 'chats' | 'metadata'>;
-  files: Pick<ReturnType<typeof useFiles>, 'open' | 'moveWindow'>;
+  files: Pick<ReturnType<typeof useFiles>, 'open' | 'moveWindow' | 'refresh'>;
   fileRevision: number;
   transfers: TransferActions;
   onSettings: (tab?: 'General' | 'Updates') => void;
@@ -159,6 +159,7 @@ export function Sidebar({
               loading={nav.fileLoading}
               error={nav.fileError}
               onRetry={nav.retryFiles}
+              onRefresh={files.refresh}
               root={nav.fileRoot}
               cacheKey={JSON.stringify([fileServer?.id, nav.fileRoot])}
               refresh={fileRevision}

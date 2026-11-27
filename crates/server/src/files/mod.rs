@@ -1,4 +1,10 @@
+mod git;
 mod io;
+mod process;
+mod remove_tree;
+mod search;
+mod search_glob;
+mod search_paths;
 mod staging;
 #[cfg(test)]
 mod tests;
@@ -32,6 +38,58 @@ impl Files {
         let dir = Dir::open_ambient_dir(workspace, cap_std::ambient_authority())
             .checked("FILE_PATH", "Cannot open this workspace.")?;
         match operation {
+            FileRequest::FindFiles {
+                query,
+                glob,
+                limit,
+                cursor,
+            } => {
+                let search = search::Search::new(
+                    &dir,
+                    workspace,
+                    glob.as_deref(),
+                    *limit,
+                    cursor.as_deref(),
+                )?;
+                encode(search.find(query)?)
+            }
+            FileRequest::SearchText {
+                query,
+                glob,
+                case_sensitive,
+                max_matches,
+                cursor,
+            } => {
+                let search = search::Search::new(
+                    &dir,
+                    workspace,
+                    glob.as_deref(),
+                    *max_matches,
+                    cursor.as_deref(),
+                )?;
+                encode(search.text(query, *case_sensitive)?)
+            }
+            FileRequest::GitStatus => encode(git::status(workspace)?),
+            FileRequest::GitDiff {
+                path,
+                staged,
+                context_lines,
+                cursor,
+            } => encode(git::diff(
+                workspace,
+                path.as_deref(),
+                *staged,
+                *context_lines,
+                *cursor,
+            )?),
+            FileRequest::RemoveTree {
+                path,
+                expected_revision,
+            } => encode(remove_tree::remove(
+                &dir,
+                path,
+                expected_revision.as_deref(),
+            )?),
             FileRequest::List { path } => encode(io::list(&dir, path)?),
             FileRequest::Read {
                 path,

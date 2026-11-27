@@ -20,6 +20,7 @@ export function FileTree({
   loading,
   error: connectionError,
   onRetry,
+  onRefresh,
   collapsed,
   onCollapsed,
   root,
@@ -42,6 +43,7 @@ export function FileTree({
   loading: boolean;
   error: string;
   onRetry: () => void;
+  onRefresh?: () => void;
   collapsed: boolean;
   onCollapsed: () => void;
   root: string | null;
@@ -91,10 +93,14 @@ export function FileTree({
     { label: 'Upload files…', action: () => onUpload(parent, false), disabled: !context },
     { label: 'Upload folder…', action: () => onUpload(parent, true), disabled: !context },
   ];
+  const refreshTree = () => {
+    reload();
+    onRefresh?.();
+  };
   const backgroundItems: MenuItem[] = [
     ...creationItems(''),
     ...uploadItems(''),
-    { label: 'Refresh', action: reload, disabled: !context },
+    { label: 'Refresh', action: refreshTree, disabled: !context },
   ];
   const branch = (path: string, depth: number): React.ReactNode => {
     const state = states[path];
@@ -228,7 +234,7 @@ export function FileTree({
             <IconButton label="New folder" disabled={!context} onClick={() => void create(true)}>
               <FolderPlus size={14} />
             </IconButton>
-            <IconButton label="Refresh files" disabled={!context} onClick={reload}>
+            <IconButton label="Refresh files" disabled={!context} onClick={refreshTree}>
               <RefreshCw size={14} className={states['']?.status === 'loading' ? 'spinning' : undefined} />
             </IconButton>
           </div>

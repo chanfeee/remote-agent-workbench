@@ -10,6 +10,7 @@ import { SessionChat } from '../chat/SessionChat';
 import { useChats } from '../chat/useChats';
 import { useFileActions } from '../files/useFileActions';
 import { useFiles } from '../files/useFiles';
+import { WorkspaceTools } from '../files/WorkspaceTools';
 import { WorkspaceDialog } from '../navigation/WorkspaceDialog';
 import { WorkspacePicker } from '../navigation/WorkspacePicker';
 import { Authentication } from '../settings/Authentication';
@@ -128,6 +129,13 @@ function WorkspaceApp({
             {import.meta.env.DEV && import.meta.env.VITE_REMOTE_CODEX_DEV === '1' ? 'RAW Dev' : 'RAW'}
           </span>
           <div className={styles.dragSpace} data-tauri-drag-region />
+          <WorkspaceTools
+            context={nav.fileContext}
+            onOpen={(context, path) => {
+              app.changePreferences({ editor_visible: true });
+              run(files.open(context.id, path, context.server, context.path));
+            }}
+          />
           <IconButton
             label={hasEditorContent(nav, files) ? 'Toggle editor' : 'Open a file to show the editor'}
             disabled={!hasEditorContent(nav, files)}

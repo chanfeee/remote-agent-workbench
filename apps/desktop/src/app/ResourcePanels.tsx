@@ -21,6 +21,7 @@ interface Props {
     | 'setDiff'
     | 'select'
     | 'retry'
+    | 'refresh'
     | 'update'
     | 'discard'
     | 'moveWindow'
@@ -65,6 +66,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
                 if (nav.fileContext) files.select(nav.fileContext.id, key);
               }}
               onRetry={(key) => run(files.retry(key))}
+              onRefresh={files.refresh}
               onClose={(key) => run(fileActions.close(key))}
               onSave={(key, resolve) => run(fileActions.save(key, resolve))}
               onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}

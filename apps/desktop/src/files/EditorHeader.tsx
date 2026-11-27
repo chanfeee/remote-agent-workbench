@@ -1,5 +1,5 @@
 import { modifierKey } from '../bridge/platform';
-import { ArrowLeft, Save, X, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Save, X, ExternalLink, RefreshCw } from 'lucide-react';
 import { RowMenu } from '../ui/RowMenu';
 import { useEffect, useRef } from 'react';
 import { IconButton } from '../ui/controls';
@@ -13,6 +13,7 @@ export function EditorHeader({
   onSelect,
   onClose,
   onSave,
+  onRefresh,
   onHide,
   onCloseDiff,
   onWindow,
@@ -23,6 +24,7 @@ export function EditorHeader({
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
   onSave: (key: string) => void;
+  onRefresh?: () => void;
   onHide: () => void;
   onCloseDiff: () => void;
   onWindow?: (key: string) => void;
@@ -103,6 +105,11 @@ export function EditorHeader({
             onClick={() => onWindow(active.key)}
           >
             <ExternalLink size={14} />
+          </IconButton>
+        )}
+        {!diff && active && isText(active) && onRefresh && (
+          <IconButton label="Check for remote file changes" onClick={onRefresh}>
+            <RefreshCw size={14} />
           </IconButton>
         )}
         {active && isText(active) && !diff && (

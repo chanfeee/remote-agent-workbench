@@ -6,6 +6,7 @@ import type { ContentTarget } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import { EditorSkeleton } from '../files/FileLoading';
 import { useFiles } from '../files/useFiles';
+import { WorkspaceTools } from '../files/WorkspaceTools';
 import { useFileActions } from '../files/useFileActions';
 import { Authentication } from '../settings/Authentication';
 import { ErrorText } from '../ui/controls';
@@ -116,6 +117,10 @@ export function ContentWindow({
             </small>
           </div>
           <div className={styles.dragSpace} data-tauri-drag-region />
+          <WorkspaceTools
+            context={context}
+            onOpen={(scope, path) => run(files.open(scope.id, path, scope.server, scope.path))}
+          />
         </header>
         {app.error && (
           <div className="content-error">
@@ -136,6 +141,7 @@ export function ContentWindow({
             onHide={() => run(close())}
             onCloseDiff={() => {}}
             onRetry={(key) => run(files.retry(key))}
+            onRefresh={files.refresh}
             onSave={(key, resolve) => run(actions.save(key, resolve))}
             onChange={(key, text) => files.update(key, { text })}
             onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}

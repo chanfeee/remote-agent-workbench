@@ -20,6 +20,8 @@ export interface Buffer extends FileIdentity, TextFile {
   original: string;
   saving: boolean;
   conflict?: TextFile;
+  remoteChange?: TextFile;
+  refreshError?: string;
 }
 export interface PreviewBuffer extends FileIdentity, PreviewContent {
   transferring?: string;
@@ -169,7 +171,12 @@ export class FileTabs {
         key,
         pendingMove: undefined,
         locationError: undefined,
-        ...(isText(tab) ? { conflict: tab.conflict && { ...tab.conflict, path } } : {}),
+        ...(isText(tab)
+          ? {
+              conflict: tab.conflict && { ...tab.conflict, path },
+              remoteChange: tab.remoteChange && { ...tab.remoteChange, path },
+            }
+          : {}),
       };
       keys.set(tab.key, file.key);
       tabs = tabs.map((current) => (current === tab ? file : current));

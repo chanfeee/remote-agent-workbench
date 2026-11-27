@@ -1,6 +1,12 @@
 use super::ServerService;
 use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
-use remote_codex_protocol::{DirectoryPage, FileChunk, FileRequest, Request, TextFile};
+use remote_codex_protocol::{
+    DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
+    WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY,
+};
+pub use remote_codex_protocol::{
+    FileSearchPage, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -194,6 +200,102 @@ impl FileHandle {
         let _guard = self.operation_lock().await?;
         self.call(FileRequest::Remove { path: path.into() }).await?;
         Ok(())
+    }
+    pub async fn find_files(
+        &self,
+        query: String,
+        glob: Option<String>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> Result<FileSearchPage> {
+        self.capability_call(
+            WORKSPACE_SEARCH_CAPABILITY,
+            FileRequest::FindFiles {
+                query,
+                glob,
+                limit,
+                cursor,
+            },
+        )
+        .await
+    }
+    pub async fn search_text(
+        &self,
+        query: String,
+        glob: Option<String>,
+        case_sensitive: bool,
+        max_matches: Option<u32>,
+        cursor: Option<String>,
+    ) -> Result<TextSearchPage> {
+        self.capability_call(
+            WORKSPACE_SEARCH_CAPABILITY,
+            FileRequest::SearchText {
+                query,
+                glob,
+                case_sensitive,
+                max_matches,
+                cursor,
+            },
+        )
+        .await
+    }
+    pub async fn git_status(&self) -> Result<GitStatusReport> {
+        self.capability_call(WORKSPACE_GIT_CAPABILITY, FileRequest::GitStatus)
+            .await
+    }
+    pub async fn git_diff(
+        &self,
+        path: Option<String>,
+        staged: bool,
+        context_lines: Option<u32>,
+        cursor: Option<u64>,
+    ) -> Result<GitDiffPage> {
+        self.capability_call(
+            WORKSPACE_GIT_CAPABILITY,
+            FileRequest::GitDiff {
+                path,
+                staged,
+                context_lines,
+                cursor,
+            },
+        )
+        .await
+    }
+    pub async fn remove_tree(
+        &self,
+        path: String,
+        expected_revision: Option<String>,
+    ) -> Result<RemoveTreeResult> {
+        self.capability_call(
+            WORKSPACE_REMOVE_RECURSIVE_CAPABILITY,
+            FileRequest::RemoveTree {
+                path,
+                expected_revision,
+            },
+        )
+        .await
+    }
+    async fn capability_call<T: serde::de::DeserializeOwned>(
+        &self,
+        capability: &str,
+        request: FileRequest,
+    ) -> Result<T> {
+        if !self
+            .0
+            .remote
+            .identity
+            .capabilities
+            .iter()
+            .any(|value| value == capability)
+        {
+            return Err(ClientError::RemoteFault(
+                "SERVICE_UPDATE_REQUIRED".into(),
+                format!("Reconnect after active work finishes to enable {capability}."),
+                false,
+            ));
+        }
+        let _guard = self.operation_lock().await?;
+        Ok(serde_json::from_value(self.call(request).await?)?)
     }
     pub async fn terminal(&self, columns: u16, rows: u16) -> Result<super::ShellHandle> {
         self.ensure_open()?;

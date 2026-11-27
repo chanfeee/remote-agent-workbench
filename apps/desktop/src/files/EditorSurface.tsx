@@ -154,31 +154,61 @@ export default function EditorSurface({
         </span>
       </div>
       {active.conflict && (
-        <Modal
-          title="This file changed remotely"
-          description="Compare the remote version with your edits before saving."
+        <ConflictModal
+          active={active}
+          remote={active.conflict.text}
+          dark={dark}
           onClose={() => onDismissConflict(active.key)}
-          wide
-        >
-          <div className="conflict-labels">
-            <span>Remote version</span>
-            <span>Your edits</span>
-          </div>
-          <div className="conflict-editor">
-            <ConflictDiff key={active.key} original={active.conflict.text} modified={active.text} theme={theme} />
-          </div>
-          <div className="actions">
-            <button onClick={() => onDiscardConflict(active.key)}>Discard my edits</button>
-            <button
-              className="primary"
-              disabled={active.saving || !!active.pendingMove}
-              onClick={() => onSave(active.key, true)}
-            >
-              Save my version
-            </button>
-          </div>
-        </Modal>
+          onDiscard={() => onDiscardConflict(active.key)}
+          onSave={() => onSave(active.key, true)}
+        />
       )}
     </>
+  );
+}
+
+export function ConflictModal({
+  active,
+  remote,
+  dark,
+  onClose,
+  onDiscard,
+  onSave,
+}: {
+  active: Buffer;
+  remote: string;
+  dark: boolean;
+  onClose: () => void;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <Modal
+      title="This file changed remotely"
+      description="Compare the remote version with your edits before saving."
+      onClose={onClose}
+      wide
+    >
+      <div className="conflict-labels">
+        <span>Remote version</span>
+        <span>Your edits</span>
+      </div>
+      <div className="conflict-editor">
+        <ConflictDiff
+          key={active.key}
+          original={remote}
+          modified={active.text}
+          theme={dark ? 'remote-dark' : 'remote-light'}
+        />
+      </div>
+      <div className="actions">
+        <button disabled={active.saving || !!active.pendingMove} onClick={onDiscard}>
+          Discard my edits
+        </button>
+        <button className="primary" disabled={active.saving || !!active.pendingMove} onClick={onSave}>
+          Save my version
+        </button>
+      </div>
+    </Modal>
   );
 }

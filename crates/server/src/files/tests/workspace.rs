@@ -1,0 +1,212 @@
+use super::*;
+
+#[test]
+fn rust_search_filters_and_pages_without_ripgrep() -> TestResult {
+    use std::time::Duration;
+    let root = tempfile::tempdir()?;
+    let path = root.path();
+    for folder in ["src/nested", "target", "node_modules", ".git", "ignored"] {
+        std::fs::create_dir_all(path.join(folder))?;
+    }
+    std::fs::write(path.join(".gitignore"), "/ignored/\n*.log\n!keep.log\n")?;
+    for file in [
+        "ignored/a.rs",
+        ".git/a.rs",
+        "target/a.rs",
+        "node_modules/a.rs",
+        "src/skip.log",
+    ] {
+        std::fs::write(path.join(file), "needle")?;
+    }
+    std::fs::write(path.join("src/.gitignore"), "/nested/drop.rs\n")?;
+    std::fs::write(path.join("src/nested/drop.rs"), "needle")?;
+    std::fs::write(path.join("src/a.rs"), "é NEEDLE needle\n")?;
+    std::fs::write(path.join("src/nested/b.rs"), "needle")?;
+    std::fs::write(path.join("keep.log"), "needle")?;
+    std::fs::write(path.join("src/binary.rs"), b"needle\0")?;
+    let mut large = vec![b'x'; 2 * 1024 * 1024 + 1];
+    large[..6].copy_from_slice(b"needle");
+    std::fs::write(path.join("src/large.rs"), large)?;
+    std::os::unix::fs::symlink(path.join("keep.log"), path.join("src/link.rs"))?;
+    let dir = Dir::open_ambient_dir(path, cap_std::ambient_authority())?;
+    let search = |glob, limit, cursor| {
+        search::Search::build(
+            &dir,
+            None,
+            glob,
+            Some(limit),
+            cursor,
+            Instant::now() + Duration::from_secs(2),
+        )
+    };
+    let page = search(Some("**/*.rs"), 1, None)?.find("")?;
+    assert_eq!(page.paths, ["src/a.rs"]);
+    assert!(page.truncated);
+    let page = search(Some("**/*.rs"), 3, page.next_cursor.as_deref())?.find("")?;
+    assert_eq!(
+        page.paths,
+        ["src/binary.rs", "src/large.rs", "src/nested/b.rs"]
+    );
+    assert!(!page.truncated);
+    assert_eq!(
+        search(Some("*.log"), 10, None)?.find("")?.paths,
+        ["keep.log"]
+    );
+
+    let first = search(Some("*.rs"), 1, None)?.text("needle", false)?;
+    assert_eq!((first.matches[0].line, first.matches[0].column), (1, 3));
+    let next = search(Some("*.rs"), 2, first.next_cursor.as_deref())?.text("needle", false)?;
+    assert_eq!((next.matches[0].line, next.matches[0].column), (1, 10));
+    assert_eq!(next.matches[1].path, "src/nested/b.rs");
+    assert!(!next.truncated);
+    assert_eq!(
+        search(Some("*.rs"), 10, None)?
+            .text("needle", true)?
+            .matches
+            .len(),
+        2
+    );
+    // Exercise production backend selection with the same ignore fixture.
+    let workspace = path.to_str().ok_or("invalid test path")?;
+    let page = search::Search::new(&dir, workspace, Some("**/*.rs"), None, None)?.find("")?;
+    assert_eq!(
+        page.paths,
+        [
+            "src/a.rs",
+            "src/binary.rs",
+            "src/large.rs",
+            "src/nested/b.rs"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn recursive_remove_rejects_root_and_symlinks_before_mutation() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    let path = root.path();
+    let workspace = path.to_str().ok_or("invalid test path")?;
+    std::fs::create_dir(path.join("tree"))?;
+    std::fs::write(path.join("tree/file"), "inside")?;
+    std::fs::write(outside.path().join("secret"), "outside")?;
+    std::os::unix::fs::symlink(outside.path(), path.join("tree/link"))?;
+    let mut files = Files::default();
+    for invalid in [".", "tree/link", "tree/link/secret", "tree"] {
+        assert!(
+            files
+                .dispatch(
+                    "owner",
+                    workspace,
+                    &F::RemoveTree {
+                        path: invalid.into(),
+                        expected_revision: None
+                    }
+                )
+                .is_err()
+        );
+    }
+    assert_eq!(std::fs::read_to_string(path.join("tree/file"))?, "inside");
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("secret"))?,
+        "outside"
+    );
+    assert!(
+        files
+            .dispatch(
+                "owner",
+                workspace,
+                &F::RemoveTree {
+                    path: "tree/file".into(),
+                    expected_revision: Some("stale".into())
+                }
+            )
+            .is_err_and(|error| error.code == "FILE_CONFLICT")
+    );
+    std::fs::remove_file(path.join("tree/link"))?;
+    assert!(
+        files
+            .dispatch(
+                "owner",
+                workspace,
+                &F::Remove {
+                    path: "tree".into()
+                }
+            )
+            .is_err()
+    );
+    let result = files.dispatch(
+        "owner",
+        workspace,
+        &F::RemoveTree {
+            path: "tree".into(),
+            expected_revision: None,
+        },
+    )?;
+    assert_eq!(result["removed"], 2);
+    assert!(!path.join("tree").exists());
+    Ok(())
+}
+
+#[test]
+fn git_status_and_diff_are_scoped_and_paged() -> TestResult {
+    use std::process::Command;
+    let root = tempfile::tempdir()?;
+    let directory = root.path();
+    let root_path = directory.to_str().ok_or("invalid repository path")?;
+    assert!(!git::status(root_path)?.available);
+
+    match Command::new("git")
+        .current_dir(directory)
+        .args(["init", "-q"])
+        .output()
+    {
+        Ok(output) => assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    let workspace = directory.join("project");
+    std::fs::create_dir(&workspace)?;
+    let path = workspace.join("[a].txt");
+    std::fs::write(&path, "index\n")?;
+    let output = Command::new("git")
+        .current_dir(directory)
+        .args(["add", "--", "project"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::write(directory.join("outside.txt"), "outside\n")?;
+    std::fs::write(&path, "é".repeat(70_000))?;
+
+    let workspace = workspace.to_str().ok_or("invalid workspace path")?;
+    let report = git::status(workspace)?;
+    assert!(report.available);
+    assert!(report.branch.is_some());
+    assert_eq!(report.entries.len(), 1);
+    assert_eq!(report.entries[0].path, "[a].txt");
+    assert!(report.entries[0].staged && report.entries[0].unstaged);
+    assert!(git::diff(workspace, Some("../outside.txt"), false, None, None).is_err());
+    assert!(git::diff(workspace, Some("-"), false, None, None).is_err());
+
+    let staged = git::diff(workspace, Some("[a].txt"), true, None, None)?;
+    assert!(staged.diff.contains("+index\n"));
+    let first = git::diff(workspace, Some("[a].txt"), false, None, None)?;
+    assert!(first.truncated);
+    assert!(first.diff.len() <= 128 * 1024);
+    let second = git::diff(workspace, Some("[a].txt"), false, None, first.next_cursor)?;
+    assert!(!second.truncated);
+    assert_eq!(
+        format!("{}{}", first.diff, second.diff)
+            .matches('é')
+            .count(),
+        70_000
+    );
+    Ok(())
+}

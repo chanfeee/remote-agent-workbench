@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-git-status"
+description = "Enables the file_git_status command without any pre-configured scope."
+commands.allow = ["file_git_status"]
+
+[[permission]]
+identifier = "deny-file-git-status"
+description = "Denies the file_git_status command without any pre-configured scope."
+commands.deny = ["file_git_status"]

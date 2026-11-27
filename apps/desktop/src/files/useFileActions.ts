@@ -66,36 +66,46 @@ export function useFileActions(
   const change = async (entry: Entry, remove: boolean) => {
     if (!context) return;
     const current = context;
-    if (
-      remove &&
-      files
-        .allTabs()
-        .some(
-          (buffer) =>
-            buffer.server === current.server &&
-            within(remotePath(current.path, entry.path), remotePath(buffer.root, buffer.path)),
-        )
-    ) {
-      throw { message: 'Close the affected editor tabs before deleting this entry.' };
-    }
+    const recursive = remove && entry.directory && !entry.symlink;
+    const checkOpenTabs = () => {
+      if (
+        files
+          .allTabs()
+          .some(
+            (buffer) =>
+              buffer.server === current.server &&
+              within(remotePath(current.path, entry.path), remotePath(buffer.root, buffer.path)),
+          )
+      )
+        throw { message: 'Close the affected editor tabs before deleting this entry.' };
+    };
+    if (remove) checkOpenTabs();
     const answer = await ask(
       remove
         ? {
             title: `Delete ${entry.name}?`,
-            message: 'This removes the remote entry. Directories must be empty.',
-            choices: ['Delete'],
+            message: recursive
+              ? 'This permanently deletes the remote folder and everything inside it.'
+              : 'This permanently deletes the remote entry.',
+            choices: [recursive ? 'Delete folder and contents' : 'Delete'],
           }
         : { title: 'Rename', input: { label: 'Name', value: entry.name }, choices: ['Rename'] },
     );
     if (!answer) return;
-    if (remove) await call('file_change', { context: current.id, change: { action: 'remove', path: entry.path } });
-    else {
+    if (remove) {
+      checkOpenTabs();
+      try {
+        if (recursive) await call('file_remove_tree', { context: current.id, path: entry.path });
+        else await call('file_change', { context: current.id, change: { action: 'remove', path: entry.path } });
+      } finally {
+        refreshFiles();
+      }
+    } else {
       if (!validName(answer)) throw { message: 'Enter a single name without slashes or control characters.' };
       const parent = entry.path.split('/').slice(0, -1);
       const destination = [...parent, answer].join('/');
       if (destination !== entry.path) await files.move(current, entry.path, destination);
     }
-    if (remove) refreshFiles();
   };
   const move = async (entry: Entry, parent: string) => {
     if (!context) return;

@@ -38,3 +38,37 @@ export interface SkippedTransfers {
   paths: string[];
   next: number | null;
 }
+
+export interface FileSearchPage {
+  paths: string[];
+  next_cursor: string | null;
+  truncated: boolean;
+}
+export interface TextMatch {
+  path: string;
+  line: number;
+  column: number;
+  text: string;
+}
+export interface TextSearchPage {
+  matches: TextMatch[];
+  next_cursor: string | null;
+  truncated: boolean;
+}
+export interface GitStatusEntry {
+  path: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+}
+export interface GitStatusReport {
+  available: boolean;
+  branch: string | null;
+  entries: GitStatusEntry[];
+  truncated: boolean;
+}
+export interface GitDiffPage {
+  diff: string;
+  next_cursor: number | null;
+  truncated: boolean;
+}

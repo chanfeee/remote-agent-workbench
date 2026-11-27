@@ -3,9 +3,11 @@ use cap_std::fs::{Dir, File, MetadataExt, OpenOptions, OpenOptionsExt};
 use remote_codex_protocol::{
     DirectoryEntry, DirectoryPage, FILE_CHUNK, Fault, FileChunk, MAX_TEXT_FILE,
 };
+use rustix::fs::{Mode, OFlags, openat};
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
+    ffi::OsStr,
     io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
 };
@@ -74,6 +76,26 @@ impl RevisionCache {
     fn invalidate(&mut self, stamp: Stamp) {
         self.0.retain(|(key, _)| *key != stamp);
     }
+}
+
+pub(super) fn open_dir_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<Dir> {
+    let fd = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(Dir::from_std_file(fd.into()))
+}
+
+pub(super) fn open_file_nofollow(parent: &Dir, name: &OsStr) -> std::io::Result<File> {
+    let fd = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    Ok(File::from_std(fd.into()))
 }
 
 pub(super) fn open(dir: &Dir, path: &Path) -> Result<File> {

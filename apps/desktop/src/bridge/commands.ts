@@ -3,6 +3,10 @@ import type {
   Choice,
   CurrentWorkspace,
   FileContext,
+  FileSearchPage,
+  GitDiffPage,
+  GitStatusReport,
+  TextSearchPage,
   Granted,
   SkippedTransfers,
   Transfer,
@@ -92,6 +96,20 @@ export interface Commands {
   file_context_close: Command<Id>;
   file_list: Command<FilePath, DirectoryPage>;
   file_read: Command<FilePath, TextFile>;
+  file_find: Command<
+    { context: string; query: string; glob?: string; limit?: number; cursor?: string },
+    FileSearchPage
+  >;
+  file_search: Command<
+    { context: string; query: string; glob?: string; caseSensitive: boolean; maxMatches?: number; cursor?: string },
+    TextSearchPage
+  >;
+  file_git_status: Command<{ context: string }, GitStatusReport>;
+  file_git_diff: Command<
+    { context: string; path?: string; staged: boolean; contextLines?: number; cursor?: number },
+    GitDiffPage
+  >;
+  file_remove_tree: Command<FilePath & { expectedRevision?: string }, { removed: number }>;
   file_preview_read: Command<FilePath & Operation, ArrayBuffer>;
   file_write: Command<FilePath & { text: string; revision: string | null | undefined }, string>;
   file_change: Command<{ context: string; change: FileChange }>;

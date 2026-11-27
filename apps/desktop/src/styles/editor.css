@@ -215,3 +215,10 @@
 .xterm-host .xterm {
   height: 100%;
 }
+
+.editor-status.remote-change {
+  justify-content: flex-start;
+  gap: 8px;
+  border-top: 0;
+  border-bottom: 1px solid var(--border);
+}

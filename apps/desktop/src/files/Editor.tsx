@@ -21,6 +21,7 @@ export default function EditorPane({
   onSelect,
   onClose,
   onSave,
+  onRefresh,
   onChange,
   onHide,
   onRetry,
@@ -40,6 +41,7 @@ export default function EditorPane({
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
   onSave: (key: string, resolve?: boolean) => void;
+  onRefresh?: () => void;
   onChange: (key: string, text: string) => void;
   onHide: () => void;
   onRetry: (key: string) => void;
@@ -63,6 +65,7 @@ export default function EditorPane({
         onSelect={onSelect}
         onClose={onClose}
         onSave={onSave}
+        onRefresh={onRefresh}
         onHide={onHide}
         onCloseDiff={onCloseDiff}
         onWindow={onWindow}

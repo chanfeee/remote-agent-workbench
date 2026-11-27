@@ -98,3 +98,79 @@ pub(crate) async fn project_mcp(
         handle.project_mcp().await?
     })
 }
+
+#[tauri::command]
+pub(crate) async fn file_find(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    query: String,
+    glob: Option<String>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+) -> Result<FileSearchPage> {
+    Ok(state
+        .window(&window)?
+        .files(&context)?
+        .find_files(query, glob, limit, cursor)
+        .await?)
+}
+
+#[tauri::command]
+pub(crate) async fn file_search(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    query: String,
+    glob: Option<String>,
+    case_sensitive: bool,
+    max_matches: Option<u32>,
+    cursor: Option<String>,
+) -> Result<TextSearchPage> {
+    Ok(state
+        .window(&window)?
+        .files(&context)?
+        .search_text(query, glob, case_sensitive, max_matches, cursor)
+        .await?)
+}
+
+#[tauri::command]
+pub(crate) async fn file_git_status(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+) -> Result<GitStatusReport> {
+    Ok(state.window(&window)?.files(&context)?.git_status().await?)
+}
+
+#[tauri::command]
+pub(crate) async fn file_git_diff(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    path: Option<String>,
+    staged: bool,
+    context_lines: Option<u32>,
+    cursor: Option<u64>,
+) -> Result<GitDiffPage> {
+    Ok(state
+        .window(&window)?
+        .files(&context)?
+        .git_diff(path, staged, context_lines, cursor)
+        .await?)
+}
+
+#[tauri::command]
+pub(crate) async fn file_remove_tree(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    context: String,
+    path: String,
+    expected_revision: Option<String>,
+) -> Result<RemoveTreeResult> {
+    Ok(state
+        .window(&window)?
+        .files(&context)?
+        .remove_tree(path, expected_revision)
+        .await?)
+}

@@ -28,7 +28,9 @@ pub use crate::updates::{
 };
 pub use authentication::ServerAuthentication;
 pub use directory::DirectoryBrowser;
-pub use files::FileHandle;
+pub use files::{
+    FileHandle, FileSearchPage, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+};
 pub use native::{LoginStart, NativeHandle, NativeService, NativeStatus};
 pub use project_mcp::{ProjectMcpConfig, ProjectMcpServer};
 pub use remote_codex_core::desktop::*;

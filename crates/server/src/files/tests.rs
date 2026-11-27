@@ -209,3 +209,5 @@ fn file_capability_rejects_traversal_and_external_symlinks() -> TestResult {
     );
     Ok(())
 }
+
+mod workspace;

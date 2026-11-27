@@ -4,7 +4,7 @@ import { transferStore } from '../transfers/store';
 import { overlaps, remotePath, within } from './context';
 import type { FileContext } from '../bridge/files';
 import { readFile } from './preview';
-import { FileTabs, fileKey } from './tabs';
+import { FileTabs, fileKey, type Buffer } from './tabs';
 import { useFileWindows } from './useFileWindows';
 export interface FileChange {
   path: string;
@@ -16,6 +16,8 @@ export function useFiles() {
   const windows = useFileWindows(store);
   const tabs = useSyncExternalStore(store.subscribe, store.snapshot);
   const commits = useRef(new Map<string, Promise<void>>());
+  const revisionChecks = useRef(new Map<string, symbol>());
+  const refreshTask = useRef<Promise<void> | null>(null);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [diff, setDiff] = useState<FileChange | null>(null);
   const update = store.update;
@@ -159,13 +161,19 @@ export function useFiles() {
           context: buffer.context,
           path: buffer.path,
           text: buffer.text,
-          revision: resolve ? buffer.conflict?.revision : buffer.revision,
+          revision: resolve ? (buffer.conflict ?? buffer.remoteChange)?.revision : buffer.revision,
         });
-        update(key, { revision, original: buffer.text, conflict: undefined });
+        update(key, {
+          revision,
+          original: buffer.text,
+          conflict: undefined,
+          remoteChange: undefined,
+          refreshError: undefined,
+        });
       } catch (error) {
         if (failure(error).code === 'FILE_CONFLICT') {
           const remote = await call('file_read', { context: buffer.context, path: buffer.path });
-          update(key, { conflict: remote });
+          update(key, { conflict: remote, remoteChange: remote });
         }
         throw error;
       } finally {
@@ -195,15 +203,93 @@ export function useFiles() {
   const discard = useCallback(
     (key: string) => {
       const buffer = store.buffer(key);
-      if (buffer?.conflict) update(key, { ...buffer.conflict, original: buffer.conflict.text, conflict: undefined });
+      const remote = buffer?.conflict ?? buffer?.remoteChange;
+      if (remote && !buffer?.saving && !buffer?.pendingMove)
+        update(key, {
+          ...remote,
+          original: remote.text,
+          conflict: undefined,
+          remoteChange: undefined,
+          refreshError: undefined,
+        });
     },
     [store, update],
   );
-  const close = store.close;
+  const close = useCallback(
+    (key: string) => {
+      revisionChecks.current.delete(key);
+      store.close(key);
+    },
+    [store],
+  );
   const select = useCallback((context: string, key: string) => {
     setSelected((previous) => ({ ...previous, [context]: key }));
     setDiff(null);
   }, []);
+  const checkRevision = useCallback(
+    async (buffer: Buffer) => {
+      const { key, context, path, revision } = buffer;
+      if (!context || buffer.pendingMove || buffer.saving || buffer.transferring) return;
+      const token = Symbol(key);
+      revisionChecks.current.set(key, token);
+      const current = () => {
+        const latest = store.buffer(key);
+        if (
+          revisionChecks.current.get(key) !== token ||
+          latest?.context !== context ||
+          latest.revision !== revision ||
+          latest.saving ||
+          latest.transferring ||
+          latest.pendingMove
+        )
+          return;
+        return latest;
+      };
+      try {
+        const remote = await call('file_read', { context, path });
+        const latest = current();
+        if (!latest) return;
+        if (remote.revision === revision) {
+          if (latest.remoteChange || latest.conflict || latest.refreshError)
+            update(key, { remoteChange: undefined, conflict: undefined, refreshError: undefined });
+        } else if (latest.text === latest.original) {
+          update(key, {
+            ...remote,
+            original: remote.text,
+            remoteChange: undefined,
+            conflict: undefined,
+            refreshError: undefined,
+          });
+        } else if (latest.remoteChange?.revision !== remote.revision || latest.refreshError) {
+          update(key, {
+            remoteChange: remote,
+            conflict: latest.conflict ? remote : undefined,
+            refreshError: undefined,
+          });
+        }
+      } catch (error) {
+        if (current()) update(key, { refreshError: failure(error).message });
+      } finally {
+        if (revisionChecks.current.get(key) === token) revisionChecks.current.delete(key);
+      }
+    },
+    [store, update],
+  );
+  const refresh = useCallback(() => {
+    if (refreshTask.current) return;
+    refreshTask.current = (async () => {
+      for (const { key } of store.buffers()) {
+        const buffer = store.buffer(key);
+        if (buffer) await checkRevision(buffer);
+      }
+    })().finally(() => {
+      refreshTask.current = null;
+    });
+  }, [store, checkRevision]);
+  useEffect(() => {
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [refresh]);
   useEffect(
     () =>
       listen((event) => {
@@ -220,27 +306,15 @@ export function useFiles() {
           )
             void store.retry(tab.key);
         }
-        for (const buffer of store
-          .buffers()
-          .filter(
-            (b) =>
-              b.server === t.server &&
-              within(remotePath(t.workspace, t.destination), remotePath(b.root, b.path)) &&
-              !b.pendingMove &&
-              b.text === b.original,
-          )) {
-          void call('file_read', { context: buffer.context, path: buffer.path })
-            .then((file) => {
-              const latest = store.buffer(buffer.key);
-              if (latest && !latest.pendingMove && latest.text === latest.original)
-                update(buffer.key, { ...file, original: file.text });
-            })
-            .catch(() => {
-              /* Existing revision checks still protect a subsequent save. */
-            });
+        for (const buffer of store.buffers()) {
+          if (
+            buffer.server === t.server &&
+            within(remotePath(t.workspace, t.destination), remotePath(buffer.root, buffer.path))
+          )
+            void checkRevision(buffer);
         }
       }),
-    [store, update],
+    [store, checkRevision],
   );
   return {
     ...windows,
@@ -251,6 +325,7 @@ export function useFiles() {
     tabs,
     allTabs: store.snapshot,
     retry,
+    refresh,
     move,
     selected,
     diff,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-remove-tree"
+description = "Enables the file_remove_tree command without any pre-configured scope."
+commands.allow = ["file_remove_tree"]
+
+[[permission]]
+identifier = "deny-file-remove-tree"
+description = "Denies the file_remove_tree command without any pre-configured scope."
+commands.deny = ["file_remove_tree"]

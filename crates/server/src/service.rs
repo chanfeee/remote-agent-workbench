@@ -91,6 +91,9 @@ impl Service {
                 version: env!("CARGO_PKG_VERSION").into(),
                 capabilities: vec![
                     remote_codex_protocol::WORKSPACE_FILES_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_SEARCH_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_GIT_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_REMOVE_RECURSIVE_CAPABILITY.into(),
                     remote_codex_protocol::transfer::CAPABILITY.into(),
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
