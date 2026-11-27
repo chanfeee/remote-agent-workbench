@@ -28,7 +28,7 @@ export const Conversation = memo(function Conversation({
   editing?: string;
   editor?: ReactNode;
   turns: Record<string, TurnState>;
-  onDiff: (change: FileChange, newWindow?: boolean) => void;
+  onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   onPlan?: (message: Message, choice: PlanChoice) => void;
   activePlan?: string;

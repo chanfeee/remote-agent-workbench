@@ -35,7 +35,7 @@ export function Chat({
   onHistory: (active?: () => boolean) => Promise<void>;
   onRevert: (turn: string) => Promise<void>;
   onReloadEdit: () => Promise<void>;
-  onDiff: (change: FileChange, newWindow?: boolean) => void;
+  onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {

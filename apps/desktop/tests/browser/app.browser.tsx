@@ -319,7 +319,7 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
   });
   await page.getByRole('button', { name: /^Fixture changes/ }).click();
   await page.getByRole('button', { name: 'src/fixture.rs' }).click();
-  const sidebar = page.getByRole('region', { name: 'File editor' });
+  const sidebar = page.getByRole('complementary', { name: 'Editor sidebar' });
   await expect.element(sidebar.getByRole('region', { name: 'File changes' })).toBeVisible();
   const resize = page.getByRole('separator', { name: 'Resize editor' });
   resize.element().focus();

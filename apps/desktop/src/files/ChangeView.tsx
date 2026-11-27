@@ -3,14 +3,8 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChanges } from './patch';
 import './changes.css';
 
-export const ChangeView = memo(function ChangeView({
-  diff,
-  standalone = false,
-}: {
-  diff: string;
-  standalone?: boolean;
-}) {
-  const [split, setSplit] = useState(standalone);
+export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
+  const [split, setSplit] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ selector: string; offset: number } | null>(null);
   const parsed = useMemo(() => {

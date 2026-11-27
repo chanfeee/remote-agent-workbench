@@ -63,13 +63,6 @@ pub(crate) struct PreviewView {
     #[serde(skip_serializing_if = "Option::is_none")]
     scale: Option<PreviewScale>,
 }
-#[derive(Clone, Deserialize, Serialize)]
-pub(crate) struct ChangeDocument {
-    pub server: String,
-    pub root: String,
-    pub path: String,
-    pub diff: String,
-}
 pub(crate) struct FileTransfer {
     pub owner: String,
     pub id: String,

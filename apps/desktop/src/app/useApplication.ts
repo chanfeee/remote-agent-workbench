@@ -82,7 +82,7 @@ export function useApplication() {
     });
     void attach()
       .then(async (requestedTarget) => {
-        contentWindow.current = requestedTarget?.kind === 'file' || requestedTarget?.kind === 'diff';
+        contentWindow.current = requestedTarget?.kind === 'file';
         acceptPreferences(await call('app_preferences', { patch: null }));
         const preferences = await call('preferences', { value: null });
         setPreferences(preferences);

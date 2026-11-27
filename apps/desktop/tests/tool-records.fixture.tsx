@@ -146,12 +146,9 @@ export function ToolRecordsFixture({ app }: { app: ReturnType<typeof useApplicat
           <Conversation
             messages={tools.map((tool) => ({ id: tool.id, role: 'assistant', text: '', tool }))}
             turns={{}}
-            onDiff={(change, separate) => {
-              if (separate) void files.openDiffWindow(context, change).catch(report);
-              else {
-                files.setDiff({ ...change, workspace: context.id });
-                app.changePreferences({ editor_visible: true });
-              }
+            onDiff={(change) => {
+              files.setDiff({ ...change, workspace: context.id });
+              app.changePreferences({ editor_visible: true });
             }}
             report={report}
           />

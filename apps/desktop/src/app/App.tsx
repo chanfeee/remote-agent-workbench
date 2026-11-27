@@ -43,7 +43,7 @@ export default function App() {
       </main>
     );
   const target = app.startupTarget;
-  if (target?.kind === 'file' || target?.kind === 'diff') return <ContentWindow app={app} target={target} />;
+  if (target?.kind === 'file') return <ContentWindow app={app} target={target} />;
   return <WorkspaceApp app={app} />;
 }
 function WorkspaceApp({
@@ -241,11 +241,7 @@ function WorkspaceApp({
                     onResume={() => {
                       if (selected) run(nav.openSession(selected.server, selected.session.id, selected.session.cwd));
                     }}
-                    onDiff={(change, separate) => {
-                      if (separate && conversationTarget) {
-                        run(files.openDiffWindow(conversationTarget, change));
-                        return;
-                      }
+                    onDiff={(change) => {
                       files.setDiff({ ...change, workspace: nav.workspace?.id });
                       app.changePreferences({ editor_visible: true });
                     }}

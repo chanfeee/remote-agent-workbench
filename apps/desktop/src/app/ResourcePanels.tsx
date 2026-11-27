@@ -24,7 +24,6 @@ interface Props {
     | 'update'
     | 'discard'
     | 'moveWindow'
-    | 'openDiffWindow'
   >;
   fileActions: Pick<ReturnType<typeof useFileActions>, 'save' | 'close'>;
   terminals: Pick<ReturnType<typeof useTerminals>, 'tabs' | 'selected' | 'select' | 'open' | 'close' | 'ended'>;
@@ -52,7 +51,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
             max={1000}
             onChange={(editor_width) => app.changePreferences({ editor_width })}
           />
-          <div className={styles.editor} style={{ width: prefs.editor_width }}>
+          <aside className={styles.editor} aria-label="Editor sidebar" style={{ width: prefs.editor_width }}>
             <EditorPane
               context={nav.fileContext}
               tabs={files.tabs}
@@ -72,16 +71,13 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
               onHide={() => app.changePreferences({ editor_visible: false })}
               onCloseDiff={() => files.setDiff(null)}
               onWindow={(key) => run(files.moveWindow(key))}
-              onDiffWindow={() => {
-                if (nav.fileContext && files.diff) run(files.openDiffWindow(nav.fileContext, files.diff));
-              }}
               onDismissConflict={(key) => files.update(key, { conflict: undefined })}
               onDiscardConflict={(key) => {
                 files.discard(key);
                 app.setError('');
               }}
             />
-          </div>
+          </aside>
         </>
       )}
     </>

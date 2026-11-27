@@ -16,7 +16,6 @@ export function EditorHeader({
   onHide,
   onCloseDiff,
   onWindow,
-  onDiffWindow,
 }: {
   tabs: FileTab[];
   active?: FileTab;
@@ -27,7 +26,6 @@ export function EditorHeader({
   onHide: () => void;
   onCloseDiff: () => void;
   onWindow?: (key: string) => void;
-  onDiffWindow?: () => void;
 }) {
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -93,26 +91,19 @@ export function EditorHeader({
         </div>
       ) : null}
       <div className="editor-actions">
-        {diff && onDiffWindow ? (
-          <IconButton label="Open changes in New Window" onClick={onDiffWindow}>
+        {!diff && active && onWindow && (
+          <IconButton
+            label="Move to New Window"
+            disabled={
+              active.status !== 'ready' ||
+              !!active.transferring ||
+              (isText(active) && active.saving) ||
+              !!active.pendingMove
+            }
+            onClick={() => onWindow(active.key)}
+          >
             <ExternalLink size={14} />
           </IconButton>
-        ) : (
-          active &&
-          onWindow && (
-            <IconButton
-              label="Move to New Window"
-              disabled={
-                active.status !== 'ready' ||
-                !!active.transferring ||
-                (isText(active) && active.saving) ||
-                !!active.pendingMove
-              }
-              onClick={() => onWindow(active.key)}
-            >
-              <ExternalLink size={14} />
-            </IconButton>
-          )
         )}
         {active && isText(active) && !diff && (
           <IconButton

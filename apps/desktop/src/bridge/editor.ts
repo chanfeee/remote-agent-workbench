@@ -23,12 +23,4 @@ interface TextDocument {
   revision: string;
   view?: EditorView;
 }
-interface ChangeDocument {
-  server: string;
-  root: string;
-  path: string;
-  diff: string;
-}
-export type ContentTarget =
-  | { kind: 'file'; context: string; transfer: string; document: FileDocument }
-  | { kind: 'diff'; document: ChangeDocument };
+export type ContentTarget = { kind: 'file'; context: string; transfer: string; document: FileDocument };

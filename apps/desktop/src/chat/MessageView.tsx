@@ -29,7 +29,7 @@ export const MessageView = memo(function MessageView({
   onPlan?: (message: Message, choice: PlanChoice) => void;
   activePlan?: boolean;
   revisingPlan?: boolean;
-  onDiff: (change: FileChange, newWindow?: boolean) => void;
+  onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {

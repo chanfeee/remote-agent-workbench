@@ -28,7 +28,6 @@ export default function EditorPane({
   onDismissConflict,
   onDiscardConflict,
   onWindow,
-  onDiffWindow,
   onMode,
   onPreviewView,
   onOpenFile,
@@ -48,7 +47,6 @@ export default function EditorPane({
   onDismissConflict: (key: string) => void;
   onDiscardConflict: (key: string) => void;
   onWindow?: (key: string) => void;
-  onDiffWindow?: () => void;
   onMode: (key: string, mode: MarkdownMode, view?: EditorView) => void;
   onPreviewView: (key: string, view: PreviewView) => void;
   onOpenFile: (context: string, path: string, server: string, root: string) => Promise<void>;
@@ -68,7 +66,6 @@ export default function EditorPane({
         onHide={onHide}
         onCloseDiff={onCloseDiff}
         onWindow={onWindow}
-        onDiffWindow={onDiffWindow}
       />
       {diff ? (
         <ChangeView diff={diff.diff} />

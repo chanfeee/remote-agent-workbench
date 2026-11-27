@@ -1,8 +1,7 @@
 import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { edgeScrollbar } from './scroll-controls';
-import { diffContentWindow } from './content-windows';
-import { moveDiffView } from './diff-window-transfer';
+import { contextAt } from './interaction-controls';
 
 export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise<unknown>) {
   await browser.setWindowSize(1440, 900);
@@ -37,10 +36,7 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
   await edgeScrollbar('[data-tool-id="command"] section:last-child pre', 'y');
   await command.click();
   await row('patch').$('.tool-heading').click();
-  await row('patch').$('.diff-link').click();
-  await expect($('.editor-pane .diff-heading')).toHaveText(expect.stringContaining('main.rs'));
-  await diffContentWindow(setTheme);
-  await moveDiffView();
+  await sidebarDiff(setTheme);
   await row('patch').$('.tool-heading').click();
   await row('search').$('.tool-heading').click();
   // Observe the existing external-link IPC boundary without launching a browser.
@@ -83,6 +79,33 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
   } finally {
     await browser.execute(() => (window as typeof window & { restoreToolLinks: () => void }).restoreToolLinks());
   }
+}
+
+async function sidebarDiff(setTheme: (theme: 'light' | 'dark') => Promise<unknown>) {
+  const windows = (await browser.getWindowHandles()).sort();
+  const sidebar = $('aside[aria-label="Editor sidebar"]');
+  await $('button.diff-link=src/main.rs').click();
+  await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('main.rs'));
+  await expect(sidebar.$('.change-scroll')).toHaveAttribute('data-layout', 'unified');
+  await sidebar.$('button=Split').click();
+  await expect(sidebar.$('.change-scroll')).toHaveAttribute('data-layout', 'split');
+  await expect(sidebar.$('code.deletion')).toHaveText('old');
+  await expect(sidebar.$('code.addition')).toHaveText('new');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(theme);
+    await expect($('html')).toHaveAttribute('data-theme', theme);
+    await browser.saveScreenshot(artifactPath(`sidebar-diff-${theme}.png`));
+  }
+  await $('button.diff-link=src/other.rs').click();
+  await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('other.rs'));
+  await contextAt('[data-tool-id="patch"] .diff-link');
+  await expect($('[role="menuitem"]=Open in New Window')).not.toExist();
+  await $('[role="menuitem"]=View changes').click();
+  await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('main.rs'));
+  expect((await browser.getWindowHandles()).sort()).toEqual(windows);
+  await sidebar.$('button[aria-label="Back to editor"]').click();
+  await expect(sidebar).not.toExist();
+  await expect($('button.diff-link=src/main.rs')).toBeDisplayed();
 }
 
 async function historicalOutput() {

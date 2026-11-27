@@ -33,7 +33,7 @@ export const ToolMessage = memo(function ToolMessage({
   report,
 }: {
   tool: ToolItem;
-  onDiff: (change: FileChange, newWindow?: boolean) => void;
+  onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {
@@ -115,13 +115,7 @@ export const ToolMessage = memo(function ToolMessage({
             onOpenFile={onOpenFile}
           />
           {tool.changes.map((change) => (
-            <RowMenu
-              key={change.path}
-              items={[
-                { label: 'View changes', action: () => onDiff(change) },
-                { label: 'Open in New Window', action: () => onDiff(change, true) },
-              ]}
-            >
+            <RowMenu key={change.path} items={[{ label: 'View changes', action: () => onDiff(change) }]}>
               <button className="diff-link" onClick={() => onDiff(change)}>
                 <FileDiff size={14} />
                 {change.path}

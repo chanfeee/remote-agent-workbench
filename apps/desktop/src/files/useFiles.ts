@@ -243,17 +243,6 @@ export function useFiles() {
     [store, update],
   );
   return {
-    openDiffWindow: async (context: Pick<FileContext, 'server' | 'path'>, change: FileChange) => {
-      const label = await call('new_window', {
-        target: {
-          kind: 'diff',
-          document: { server: context.server, root: context.path, path: change.path, diff: change.diff },
-        },
-      });
-      // Close only the source view; another diff may have opened while awaiting native creation.
-      setDiff((current) => (current === change ? null : current));
-      return label;
-    },
     ...windows,
     adopt: store.adopt,
     get,

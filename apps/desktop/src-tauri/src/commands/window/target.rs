@@ -1,4 +1,4 @@
-use super::content::{ChangeDocument, FileDocument, check_file};
+use super::content::{FileDocument, check_file};
 use crate::{
     error::{Error, Result},
     state::{AppState, WindowState},
@@ -23,23 +23,16 @@ pub(crate) enum WindowTarget {
         transfer: String,
         document: FileDocument,
     },
-    Diff {
-        document: ChangeDocument,
-    },
 }
 impl WindowTarget {
     pub(crate) fn is_content(&self) -> bool {
-        matches!(self, Self::File { .. } | Self::Diff { .. })
+        matches!(self, Self::File { .. })
     }
     pub(crate) fn content_title(&self) -> Option<String> {
         match self {
             Self::File { document, .. } => {
                 Some(format!("{} · {} — RAW", document.path, document.server))
             }
-            Self::Diff { document } => Some(format!(
-                "Changes · {} · {} — RAW",
-                document.path, document.server
-            )),
             _ => None,
         }
     }
@@ -62,15 +55,6 @@ impl WindowTarget {
                     return Err(Error::new(
                         "INVALID_FILE",
                         "This file belongs to a different location.",
-                    ));
-                }
-                Ok(None)
-            }
-            Self::Diff { document } => {
-                if document.diff.len() > 4 * 1024 * 1024 {
-                    return Err(Error::new(
-                        "FILE_TOO_LARGE",
-                        "This patch is too large for a separate window.",
                     ));
                 }
                 Ok(None)

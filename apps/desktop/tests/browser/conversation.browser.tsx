@@ -18,14 +18,14 @@ it('routes workspace links to an editor and web links to the mocked desktop brid
   vi.mocked(openLink).mockResolvedValue(undefined);
   render(
     <MarkdownBody
-      text="[Source](./main.rs) · [Docs](https://example.invalid/docs)"
+      text="[Source](main.rs:12) · [Docs](https://example.invalid/docs)"
       report={report}
       onOpenFile={onOpenFile}
     />,
   );
 
   await page.getByRole('link', { name: 'Source' }).click();
-  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith('./main.rs');
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith('./main.rs:12');
   expect(openLink).not.toHaveBeenCalled();
   await page.getByRole('link', { name: 'Docs' }).click();
   expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.invalid/docs');

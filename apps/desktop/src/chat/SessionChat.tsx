@@ -21,7 +21,7 @@ export function SessionChat({
   >;
   onResume: () => void;
   onFreshPlan: (chat: ChatState, plan: Message) => Promise<void>;
-  onDiff: (change: FileChange, newWindow?: boolean) => void;
+  onDiff: (change: FileChange) => void;
   onOpenFile?: (id: string, href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {

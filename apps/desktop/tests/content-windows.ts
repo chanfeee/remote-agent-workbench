@@ -6,33 +6,6 @@ import type { TextFile } from '../src/bridge/types';
 import { invokeWindow } from './invoke';
 import { contextAt } from './interaction-controls';
 
-export async function diffContentWindow(setTheme: (theme: 'light' | 'dark') => Promise<unknown>) {
-  const main = await browser.getWindowHandle();
-  const previous = await browser.getWindowHandles();
-  await contextAt('[data-tool-id="patch"] .diff-link');
-  await $('[role="menuitem"]=Open in New Window').click();
-  await browser.waitUntil(async () => (await browser.getWindowHandles()).length > previous.length);
-  const target = (await browser.getWindowHandles()).find((label) => !previous.includes(label))!;
-  try {
-    await browser.switchToWindow(target);
-    await expect($('.content-window .change-scroll')).toHaveAttribute('data-layout', 'split');
-    await expect($('.change-row code.deletion')).toHaveText('old');
-    await expect($('.change-row code.addition')).toHaveText('new');
-    await $('button=Unified').click();
-    await expect($('.change-scroll')).toHaveAttribute('data-layout', 'unified');
-    await expect($('.change-row code.deletion')).toHaveText(expect.stringContaining('old'));
-    await $('button=Split').click();
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(theme);
-      await expect($('html')).toHaveAttribute('data-theme', theme);
-      await browser.saveScreenshot(artifactPath(`content-diff-${theme}.png`));
-    }
-  } finally {
-    await closeContentTestWindow(target);
-    await browser.switchToWindow(main);
-  }
-}
-
 async function selectContentWindow(label: string) {
   await browser.switchToWindow(label);
   await invokeWindow(label, 'plugin:window|set_focus', { label });
@@ -56,7 +29,10 @@ async function contentEditorText(label: string, expected: RegExp) {
             '.view-lines',
           ];
           const heights = Object.fromEntries(
-            selectors.map((selector) => [selector, document.querySelector(selector)?.getBoundingClientRect().height ?? 0]),
+            selectors.map((selector) => [
+              selector,
+              document.querySelector(selector)?.getBoundingClientRect().height ?? 0,
+            ]),
           );
           return { text: document.querySelector('.monaco-editor .view-lines')?.textContent ?? '', heights };
         },

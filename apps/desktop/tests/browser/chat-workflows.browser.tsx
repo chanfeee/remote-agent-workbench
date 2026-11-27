@@ -288,7 +288,7 @@ it('loads tool output only on expansion and retries an unsuccessful paginated re
   await expect.element(page.getByRole('region', { name: 'Tool output' })).not.toBeInTheDocument();
 });
 
-it('opens mock tool links, routes the inline and separate change controls, and collapses details', async () => {
+it('opens mock tool links, routes both change controls to the sidebar action, and collapses details', async () => {
   const diff = { path: 'fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after\n' };
   const select = vi.fn();
   render(
@@ -314,8 +314,9 @@ it('opens mock tool links, routes the inline and separate change controls, and c
   const file = page.getByRole('button', { name: 'fixture.rs' });
   await file.click();
   await file.click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Open in New Window' }).click();
-  expect(select.mock.calls).toEqual([[diff], [diff, true]]);
+  await expect.element(page.getByRole('menuitem', { name: 'Open in New Window' })).not.toBeInTheDocument();
+  await page.getByRole('menuitem', { name: 'View changes' }).click();
+  expect(select.mock.calls).toEqual([[diff], [diff]]);
   await tool.click();
   await expect.element(file).not.toBeInTheDocument();
 });

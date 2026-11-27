@@ -4,7 +4,6 @@ import { Tooltip } from 'radix-ui';
 import { call, failure, operationId } from '../bridge/client';
 import type { ContentTarget } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
-import { ChangeView } from '../files/ChangeView';
 import { EditorSkeleton } from '../files/FileLoading';
 import { useFiles } from '../files/useFiles';
 import { useFileActions } from '../files/useFileActions';
@@ -42,7 +41,7 @@ export function ContentWindow({
   const active = files.tabs.find((file) => file.key === files.selected[context?.id ?? '']) ?? files.tabs.at(-1);
   const run = (task: Promise<unknown>) => void task.catch(app.report);
   useEffect(() => {
-    if (started.current || target.kind !== 'file') return;
+    if (started.current) return;
     started.current = true;
     const operation = operationId();
     void (async () => {
@@ -111,10 +110,7 @@ export function ContentWindow({
             data-tauri-drag-region
             title={`${doc.server} · ${doc.root}/${active?.path ?? doc.path}`}
           >
-            <strong data-tauri-drag-region>
-              {target.kind === 'diff' ? 'Changes · ' : ''}
-              {(active?.path ?? doc.path).split('/').at(-1)}
-            </strong>
+            <strong data-tauri-drag-region>{(active?.path ?? doc.path).split('/').at(-1)}</strong>
             <small data-tauri-drag-region>
               {doc.server} · {doc.path}
             </small>
@@ -126,9 +122,7 @@ export function ContentWindow({
             <ErrorText message={app.error} />
           </div>
         )}
-        {target.kind === 'diff' ? (
-          <ChangeView diff={target.document.diff} standalone />
-        ) : !context ? (
+        {!context ? (
           <EditorSkeleton />
         ) : (
           <EditorPane
