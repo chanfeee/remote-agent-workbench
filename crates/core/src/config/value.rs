@@ -3,6 +3,7 @@ use std::fmt;
 use serde::Serialize;
 use url::Url;
 
+use super::environment::validate_passthrough;
 use super::{ConfigError, ConfigKey, ValueKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -114,6 +115,14 @@ pub(crate) fn parse_value(key: &ConfigKey, raw: &str) -> Result<ConfigValue, Con
                 "expected sandboxed or unrestricted",
             )),
         },
+        ValueKind::EnvPreset => match raw {
+            "none" | "hpc" => Ok(ConfigValue::Text(raw.into())),
+            _ => Err(ConfigError::InvalidValue("expected none or hpc")),
+        },
+        ValueKind::EnvPassthrough => {
+            validate_passthrough(raw)?;
+            Ok(ConfigValue::Text(raw.into()))
+        }
         ValueKind::RemoteCodexPath => {
             if raw == "auto" || crate::path::absolute(raw) {
                 Ok(ConfigValue::Text(raw.to_owned()))

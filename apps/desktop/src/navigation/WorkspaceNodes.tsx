@@ -11,7 +11,9 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
   const { selection, actions, collapsed, toggle, searching } = tree;
   const workspace = node.workspace;
   const expanded = !collapsed.has(node.key);
-  const current = selection.current?.server === node.server && selection.current.path === node.path;
+  const target = selection.current;
+  const current = target?.server === node.server && target.path === node.path;
+  const hostname = current && 'id' in target ? target.hostname : undefined;
   const items: MenuItem[] = workspace
     ? [
         { label: 'Open workspace', action: () => actions.onSelectWorkspace(workspace) },
@@ -73,6 +75,11 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
           >
             <FolderIcon expanded={expanded} />
             <span className="path-name">{node.label}</span>
+            {hostname && (
+              <span className="workspace-host" title={`Connected to ${hostname}`}>
+                {hostname}
+              </span>
+            )}
           </button>
           <Menu items={items} />
         </div>

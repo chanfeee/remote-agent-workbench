@@ -28,6 +28,8 @@ pub struct Hello {
     pub identity: String,
     pub home: String,
     pub user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hostname: Option<String>,
     pub version: String,
     #[serde(default)]
     pub capabilities: Vec<String>,
@@ -37,6 +39,31 @@ pub struct Hello {
     pub service_instance: String,
     #[serde(default)]
     pub boot_id: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Hello;
+    use serde_json::{from_value, json, to_value};
+
+    #[test]
+    fn hostname_is_optional_on_version_four() -> serde_json::Result<()> {
+        let mut hello: Hello = from_value(json!({
+            "protocol": 4,
+            "identity": "server",
+            "home": "/home/user",
+            "user": "user",
+            "version": "fixture"
+        }))?;
+        assert_eq!(hello.protocol, crate::VERSION);
+        assert_eq!(hello.hostname, None);
+        assert!(to_value(&hello)?.get("hostname").is_none());
+
+        hello.hostname = Some("lxplus929".into());
+        let connected: Hello = from_value(to_value(&hello)?)?;
+        assert_eq!(connected.hostname.as_deref(), Some("lxplus929"));
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

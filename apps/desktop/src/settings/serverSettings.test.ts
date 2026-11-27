@@ -1,16 +1,19 @@
 import { expect, test } from 'vitest';
 import type { ConfigReport } from '../bridge/types';
-import { serverSettingsChanges } from './serverSettings';
+import { serverSettingsChanges, type ServerSettings } from './serverSettings';
 
 const current = {
   useProxy: true,
   proxy: 'http://https-proxy:7890',
   background: true,
   retryAttempts: '10',
+  executionMode: 'sandboxed',
+  envPreset: 'none',
+  envPassthrough: '',
   remoteCodexPath: '',
   syncSkills: false,
   serviceDataDir: '',
-};
+} satisfies ServerSettings;
 const saved: ConfigReport = {
   saved_revision: 4,
   applied_revision: 4,
@@ -57,4 +60,30 @@ test('local Skill sync is opt-in and can be turned off', () => {
     items: [...saved.items, { key: 'skills.sync', value: true, application_state: 'new_sessions' }],
   };
   expect(serverSettingsChanges(current, enabled)).toEqual([['skills.sync', 'false']]);
+});
+
+test('execution mode and HPC environment settings can be saved and reset', () => {
+  const hpc = {
+    ...current,
+    executionMode: 'unrestricted',
+    envPreset: 'hpc',
+    envPassthrough: 'SITE_CONFIG, EXPERIMENT_*',
+  } satisfies ServerSettings;
+  const updates = [
+    ['execution.mode', 'unrestricted'],
+    ['execution.env_preset', 'hpc'],
+    ['execution.env_passthrough', 'SITE_CONFIG, EXPERIMENT_*'],
+  ];
+  expect(serverSettingsChanges(hpc, saved)).toEqual(updates);
+  expect(serverSettingsChanges(hpc, null)).toEqual(expect.arrayContaining(updates));
+  const configured: ConfigReport = {
+    ...saved,
+    items: [...saved.items, ...updates.map(([key, value]) => ({ key, value, application_state: 'new_sessions' }))],
+  };
+  expect(serverSettingsChanges(hpc, configured)).toEqual([]);
+  expect(serverSettingsChanges(current, configured)).toEqual([
+    ['execution.mode', 'sandboxed'],
+    ['execution.env_preset', 'none'],
+    ['execution.env_passthrough', ''],
+  ]);
 });

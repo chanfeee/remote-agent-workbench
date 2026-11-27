@@ -11,6 +11,8 @@ pub(crate) struct FileContext {
     id: String,
     server: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
     kind: &'static str,
 }
 
@@ -37,6 +39,7 @@ pub(crate) async fn file_context_open(
         id: id.clone(),
         server: files.server().into(),
         path: files.path().into(),
+        hostname: files.hostname().map(str::to_owned),
         kind: "server",
     };
     let mut contexts = context.file_contexts.lock().map_err(|_| unavailable())?;

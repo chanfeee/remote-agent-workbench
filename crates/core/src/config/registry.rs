@@ -19,6 +19,8 @@ pub enum ValueKind {
     GraceSeconds,
     RetryAttempts,
     ExecutionMode,
+    EnvPreset,
+    EnvPassthrough,
     RemoteCodexPath,
     ServiceDataDir,
     Environment,
@@ -64,6 +66,16 @@ impl ConfigKey {
                 ApplyPolicy::NewProcess,
                 Some(ConfigValue::Text("sandboxed".into())),
             ),
+            Self::EnvPreset => (
+                ValueKind::EnvPreset,
+                ApplyPolicy::NewProcess,
+                Some(ConfigValue::Text("none".into())),
+            ),
+            Self::EnvPassthrough => (
+                ValueKind::EnvPassthrough,
+                ApplyPolicy::NewProcess,
+                Some(ConfigValue::Text(String::new())),
+            ),
             Self::RemoteCodexPath => (
                 ValueKind::RemoteCodexPath,
                 ApplyPolicy::NewProcess,
@@ -92,12 +104,14 @@ impl ConfigKey {
     }
 }
 
-pub(crate) const DEFAULT_KEYS: [ConfigKey; 8] = [
+pub(crate) const DEFAULT_KEYS: [ConfigKey; 10] = [
     ConfigKey::Background,
     ConfigKey::DisconnectGraceSeconds,
     ConfigKey::ReconnectMaxAttempts,
     ConfigKey::ProxyMode,
     ConfigKey::ExecutionMode,
+    ConfigKey::EnvPreset,
+    ConfigKey::EnvPassthrough,
     ConfigKey::RemoteCodexPath,
     ConfigKey::SyncSkills,
     ConfigKey::ServiceDataDir,

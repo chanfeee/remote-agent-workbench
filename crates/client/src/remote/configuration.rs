@@ -20,6 +20,12 @@ pub(super) async fn resolve(store: &LocalStore, record: &ConnectionRecord) -> Re
         {
             continue;
         }
+        // Version 4 services predating HPC settings reject unknown configuration keys.
+        if matches!(key, ConfigKey::EnvPreset | ConfigKey::EnvPassthrough)
+            && key.spec().default.as_ref() == Some(value)
+        {
+            continue;
+        }
         let raw = match value {
             ConfigValue::Secret(reference) => vault.read(reference).await?.to_string(),
             ConfigValue::Text(value) => value.clone(),

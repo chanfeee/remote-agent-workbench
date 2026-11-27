@@ -63,6 +63,9 @@ impl FileHandle {
     pub fn server(&self) -> &str {
         &self.0.remote.server.name
     }
+    pub fn hostname(&self) -> Option<&str> {
+        self.0.remote.identity.hostname.as_deref()
+    }
     pub fn server_id(&self) -> &str {
         &self.0.remote.server.id
     }

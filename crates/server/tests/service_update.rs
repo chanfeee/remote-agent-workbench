@@ -67,6 +67,7 @@ fn response(protocol: u32, identity: &str, build: &str) -> TestResult<String> {
             identity: identity.into(),
             home: "/tmp".into(),
             user: "fixture".into(),
+            hostname: None,
             version: "fixture".into(),
             capabilities: vec![],
             build_id: build.into(),

@@ -6,7 +6,9 @@ mod resolve;
 mod value;
 
 pub use environment::{EnvironmentPlan, plan_environment};
-pub use key::{ConfigKey, EnvironmentName};
+pub use key::{
+    BASE_PROCESS_ENVIRONMENT, ConfigKey, EnvironmentName, is_blocked_executor_environment,
+};
 pub use layer::{ConfigInput, ConfigLayer};
 pub use registry::{ApplyPolicy, SettingSpec, ValueKind};
 pub use resolve::{EffectiveConfig, SettingView, Source, resolve};

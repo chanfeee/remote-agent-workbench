@@ -205,6 +205,7 @@ pub(crate) async fn workspace_open(
             id: id.clone(),
             server: server.clone(),
             path: w.path().into(),
+            hostname: w.files().hostname().map(str::to_owned),
         });
     }
     let workspace = operation(&context, operation_id, async {
@@ -220,6 +221,7 @@ pub(crate) async fn workspace_open(
     let result = WorkspaceOpened {
         id: id.clone(),
         path: workspace.path().into(),
+        hostname: workspace.files().hostname().map(str::to_owned),
         server,
     };
     workspaces.insert(id.clone(), workspace);
@@ -232,6 +234,8 @@ pub(crate) struct WorkspaceOpened {
     id: String,
     server: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
 }
 #[tauri::command]
 pub(crate) async fn workspace_remove(

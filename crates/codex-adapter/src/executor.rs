@@ -1,4 +1,5 @@
 //! Native exec-server transport. No model, account, or conversation API is used.
+use remote_codex_core::config::{BASE_PROCESS_ENVIRONMENT, is_blocked_executor_environment};
 use remote_codex_protocol::{Fault, codec};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, process::Stdio};
@@ -7,6 +8,26 @@ use tokio::{
     process::{Child, ChildStdin},
     sync::mpsc,
 };
+
+fn configure_environment(
+    command: &mut tokio::process::Command,
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) {
+    command.env_clear();
+    for name in BASE_PROCESS_ENVIRONMENT {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("TOKIO_WORKER_THREADS", "4")
+        .envs(
+            env.iter()
+                .filter(|(name, _)| !is_blocked_executor_environment(name)),
+        )
+        .env("CODEX_HOME", home);
+}
 
 pub struct Executor {
     child: Child,
@@ -22,16 +43,8 @@ impl Executor {
         env: &BTreeMap<String, String>,
     ) -> Result<Self, Fault> {
         let mut command = tokio::process::Command::new(program);
-        command.env_clear();
-        for name in ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR"] {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
+        configure_environment(&mut command, home, env);
         command
-            .env("TOKIO_WORKER_THREADS", "4")
-            .envs(env)
-            .env("CODEX_HOME", home)
             .args(["exec-server", "--listen", "stdio"])
             .current_dir(home)
             .stdin(Stdio::piped())
@@ -103,5 +116,63 @@ impl Drop for Executor {
                 nix::sys::signal::Signal::SIGKILL,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn executor_keeps_cluster_and_base_environment_and_strips_supplied_credentials() {
+        let mut command = tokio::process::Command::new("codex");
+        let blocked = [
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "CODEX_ACCESS_TOKEN",
+            "CODEX_AUTH_JSON",
+            "REMOTE_CODEX_FOO",
+            "remote_codex_bar",
+            "codex_home",
+        ];
+        let allowed = [
+            ("PATH", "/opt/condor/bin"),
+            ("KRB5CCNAME", "FILE:/tmp/krb5cc"),
+            ("CONDOR_SCHEDD", "schedd.example"),
+            ("X509_USER_PROXY", "/tmp/x509up"),
+        ];
+        let env = blocked
+            .iter()
+            .map(|&name| (name, "secret"))
+            .chain(allowed)
+            .chain([("CODEX_HOME", "/untrusted")])
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        let home = Path::new("/private/executor");
+        configure_environment(&mut command, home, &env);
+        let child_env: BTreeMap<_, _> = command.as_std().get_envs().collect();
+        for name in blocked {
+            assert!(!child_env.contains_key(OsStr::new(name)), "{name}");
+        }
+        for (name, value) in allowed {
+            assert_eq!(
+                child_env.get(OsStr::new(name)),
+                Some(&Some(OsStr::new(value)))
+            );
+        }
+        for name in BASE_PROCESS_ENVIRONMENT
+            .into_iter()
+            .filter(|name| *name != "PATH")
+        {
+            assert_eq!(
+                child_env.get(OsStr::new(name)).copied().flatten(),
+                std::env::var_os(name).as_deref(),
+            );
+        }
+        assert_eq!(
+            child_env.get(OsStr::new("CODEX_HOME")),
+            Some(&Some(home.as_os_str()))
+        );
     }
 }

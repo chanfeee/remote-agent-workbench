@@ -4,6 +4,7 @@ export interface WorkspaceTarget {
 }
 export interface CurrentWorkspace extends WorkspaceTarget {
   id: string;
+  hostname?: string;
 }
 export interface FileContext extends CurrentWorkspace {
   kind: 'server' | 'workspace';

@@ -3,7 +3,7 @@ import { call, failure, operationId } from '../bridge/client';
 import type { ConfigReport, Server } from '../bridge/types';
 import { ErrorText, Modal } from '../ui/controls';
 import { ServerAuthentication } from './ServerAuthentication';
-import { serverSettingsChanges } from './serverSettings';
+import { serverSettingsChanges, type ServerSettings } from './serverSettings';
 export function ServerDialog({
   server,
   onClose,
@@ -24,6 +24,9 @@ export function ServerDialog({
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
   const [retryAttempts, setRetryAttempts] = useState('10');
+  const [executionMode, setExecutionMode] = useState<ServerSettings['executionMode']>('sandboxed');
+  const [envPreset, setEnvPreset] = useState<ServerSettings['envPreset']>('none');
+  const [envPassthrough, setEnvPassthrough] = useState('');
   const [remoteCodexPath, setRemoteCodexPath] = useState('');
   const [syncSkills, setSyncSkills] = useState(false);
   const [serviceDataDir, setServiceDataDir] = useState('');
@@ -40,6 +43,9 @@ export function ServerDialog({
           setProxy(String(value('env.https_proxy') ?? ''));
           setBackground(value('background') !== false);
           setRetryAttempts(String(value('reconnect.max_attempts') ?? 10));
+          setExecutionMode(value('execution.mode') === 'unrestricted' ? 'unrestricted' : 'sandboxed');
+          setEnvPreset(value('execution.env_preset') === 'hpc' ? 'hpc' : 'none');
+          setEnvPassthrough(String(value('execution.env_passthrough') ?? ''));
           const path = value('execution.codex_path');
           setRemoteCodexPath(typeof path === 'string' && path !== 'auto' ? path : '');
           setSyncSkills(value('skills.sync') === true);
@@ -53,7 +59,18 @@ export function ServerDialog({
     setBusy(true);
     setError('');
     const settings = serverSettingsChanges(
-      { useProxy, proxy, background, retryAttempts, remoteCodexPath, syncSkills, serviceDataDir },
+      {
+        useProxy,
+        proxy,
+        background,
+        retryAttempts,
+        executionMode,
+        envPreset,
+        envPassthrough,
+        remoteCodexPath,
+        syncSkills,
+        serviceDataDir,
+      },
       config,
     );
     try {
@@ -151,6 +168,42 @@ export function ServerDialog({
             </label>
           </>
         )}
+        <label className="field">
+          <span>Default execution mode</span>
+          <select
+            value={executionMode}
+            aria-describedby="execution-mode-hint"
+            onChange={(event) => setExecutionMode(event.target.value === 'unrestricted' ? 'unrestricted' : 'sandboxed')}
+          >
+            <option value="sandboxed">Sandboxed</option>
+            <option value="unrestricted">Full Access</option>
+          </select>
+          <small id="execution-mode-hint">
+            Linux workspace sandboxing uses <code>bwrap --unshare-user</code>, which can map supplementary groups to
+            65534 (nobody) and break HTCondor’s <code>hep_q -g</code> or Kerberos/EOS group access. Choose Full Access
+            on trusted HPC clusters.
+          </small>
+        </label>
+        <label className="field">
+          <span>Remote environment preset</span>
+          <select value={envPreset} onChange={(event) => setEnvPreset(event.target.value === 'hpc' ? 'hpc' : 'none')}>
+            <option value="none">None</option>
+            <option value="hpc">HPC / CERN cluster</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>
+            Environment passthrough{' '}
+            <small>
+              Comma-separated remote variable names or <code>PREFIX_*</code> patterns.
+            </small>
+          </span>
+          <input
+            value={envPassthrough}
+            placeholder="SITE_CONFIG, EXPERIMENT_*"
+            onChange={(event) => setEnvPassthrough(event.target.value)}
+          />
+        </label>
         <label className="field">
           <span>
             Remote Codex executable <small>Absolute path on the server. Leave blank for automatic installation.</small>

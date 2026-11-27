@@ -1,4 +1,4 @@
-import type { WorkspaceTarget } from '../bridge/files';
+import type { CurrentWorkspace, WorkspaceTarget } from '../bridge/files';
 import type { Server, Workspace, WindowTarget } from '../bridge/types';
 import type { ChatSummary } from '../chat/store';
 
@@ -26,7 +26,7 @@ export interface TreeSelection {
   serverHome: string | null;
   chats: Record<string, ChatSummary>;
   selected: string | null;
-  current: { server: string; path: string } | null;
+  current: WorkspaceTarget | CurrentWorkspace | null;
 }
 export interface TreeContext {
   selection: TreeSelection;

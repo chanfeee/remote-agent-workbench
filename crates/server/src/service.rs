@@ -83,6 +83,11 @@ impl Service {
                 identity: self.store.identity.clone(),
                 home: std::env::var("HOME").unwrap_or_default(),
                 user: std::env::var("USER").unwrap_or_default(),
+                hostname: nix::unistd::gethostname()
+                    .ok()
+                    .and_then(|name| name.into_string().ok())
+                    .map(|name| name.trim().to_owned())
+                    .filter(|name| !name.is_empty()),
                 version: env!("CARGO_PKG_VERSION").into(),
                 capabilities: vec![
                     remote_codex_protocol::WORKSPACE_FILES_CAPABILITY.into(),
