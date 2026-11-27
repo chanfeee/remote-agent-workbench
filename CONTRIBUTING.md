@@ -107,6 +107,30 @@ npm run check:frontend --prefix apps/desktop
 This covers formatting, types, tests and the production frontend build. CI also
 builds the isolated desktop E2E application and runs its UI checks.
 
+### Linux VM package tests
+
+The `linux-service-vm` CI job runs the built x86-64 execution-service artifact
+in Ubuntu 24.04 and AlmaLinux 9 userspaces on Linux VM runners. The native
+macOS and Windows desktop jobs exercise platform WebViews and native windows.
+The Linux package test uses the actual deployment script, verifies that a
+stale write preserves the competing edit, and checks that an active transfer
+blocks service replacement. After the transfer lock clears it verifies that
+the new service keeps the installation identity and workspace data.
+
+To repeat the Linux package test on a Mac with Docker Desktop running, build
+the Linux execution service as above and use the local `desktop-linux` context.
+Pre-pull either image if needed. The test starts a fresh offline container
+inside the Linux VM with an unprivileged user, temporary state, and the binary
+as its only read-only host mount. Apple Silicon uses x86-64 userspace emulation
+for this local run. The Linux CI runner executes the x86-64 binary natively.
+
+```sh
+python3 tests/linux_service_vm.py --docker-context desktop-linux --image ubuntu:24.04 \
+  target/x86_64-unknown-linux-musl/release/remote-codex-server
+python3 tests/linux_service_vm.py --docker-context desktop-linux --image almalinux:9 \
+  target/x86_64-unknown-linux-musl/release/remote-codex-server
+```
+
 ### Native Codex and SSH integration
 
 The native contract tests use `REMOTE_CODEX_TEST_BINARY` and temporary test state.

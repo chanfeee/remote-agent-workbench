@@ -51,6 +51,45 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/remote-codex-server
           if-no-files-found: error
 
+  linux-service-vm:
+    needs: rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+          - name: almalinux-9
+            image: almalinux:9
+    env:
+      TEST_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: execution-service
+          path: target/execution-service
+      - name: Test deployed package in the Linux VM
+        shell: bash
+        run: |
+          docker --context default pull "$TEST_IMAGE"
+          chmod +x target/execution-service/remote-codex-server
+          mkdir -p .artifacts/test/linux-service-vm
+          python3 tests/linux_service_vm.py --docker-context default --image "$TEST_IMAGE" \
+            target/execution-service/remote-codex-server 2>&1 | tee .artifacts/test/linux-service-vm/report.log
+      - name: Upload Linux deployment results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-service-vm-${{ matrix.name }}
+          path: .artifacts/test/linux-service-vm/report.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   desktop:
     needs: rust
     env:
