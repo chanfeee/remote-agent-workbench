@@ -11,10 +11,8 @@ impl LocalRuntime {
         let generation = self.current()?;
         self.revert_locked(&generation, before_turn).await?;
         let refreshed = async {
-            let mut history = generation.native.history().await?;
-            self.store.message_times(&mut history).await?;
             Ok(RevertedSession {
-                history,
+                history: self.history(None).await?,
                 snapshot: self.snapshot()?,
             })
         }
@@ -60,7 +58,15 @@ impl LocalRuntime {
         if before_turn.is_empty() {
             return Err(ClientError::Argument("Select the message to edit."));
         }
-        self.advance_history_revision();
+        let _edit = {
+            let mut intent = self
+                .intent
+                .lock()
+                .map_err(|_| ClientError::RemoteResponse)?;
+            let edit = self.begin_history_edit();
+            intent.usage_revision = intent.usage_revision.wrapping_add(1);
+            edit
+        };
         let response = generation.native.revert(before_turn).await?;
         // The native operation has committed. Failures below require a history
         // refresh, never an automatic second revert or message submission.
@@ -74,7 +80,9 @@ impl LocalRuntime {
                 status.usage = None;
                 let settings = intent.settings.clone();
                 let goal = intent.goal.clone();
+                let usage_revision = intent.usage_revision;
                 *intent = Intent::with_status(status);
+                intent.usage_revision = usage_revision;
                 intent.settings = settings;
                 intent.goal = goal;
             }

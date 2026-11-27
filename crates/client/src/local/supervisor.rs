@@ -33,12 +33,15 @@ impl LocalRuntime {
                 Fault::new("SESSION_CLOSED", "session control is no longer available").into(),
             );
         }
-        self.recovery.begin_rebuild();
-        self.advance_history_revision();
-        self.intent
-            .lock()
-            .map_err(|_| ClientError::RemoteResponse)?
-            .disconnect();
+        {
+            let mut intent = self
+                .intent
+                .lock()
+                .map_err(|_| ClientError::RemoteResponse)?;
+            self.recovery.begin_rebuild();
+            self.advance_history_revision();
+            intent.disconnect();
+        }
         self.recovery.publish(EnvironmentState::Recovering {
             reason: reason.message.clone(),
         });

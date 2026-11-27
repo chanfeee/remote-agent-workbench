@@ -79,10 +79,11 @@ impl SessionHandle {
     }
 
     pub async fn revert(&self, before_turn: &str) -> Result<super::RevertedSession> {
-        let mut outputs = self.outputs.lock().await;
-        let result = self.runtime.revert(before_turn).await;
-        outputs.clear();
-        result
+        self.runtime.revert(before_turn).await
+    }
+
+    pub async fn history(&self, cursor: Option<&str>) -> Result<super::HistoryPage> {
+        self.runtime.history(cursor).await
     }
 
     pub async fn status(&self) -> Result<super::SessionSnapshot> {

@@ -46,8 +46,8 @@ pub struct OpenThread<'a> {
 pub struct Opened {
     pub session: Session,
     pub full_access: bool,
+    pub rollout_path: Option<String>,
     response: Value,
-    usage: Option<remote_codex_core::status::TokenUsage>,
     events: tokio::sync::broadcast::Receiver<Value>,
 }
 
@@ -55,7 +55,7 @@ pub struct Thread {
     pub(crate) codex: Codex,
     pub(crate) binding: SessionBinding,
     bootstrap: Value,
-    initial_usage: Option<remote_codex_core::status::TokenUsage>,
+    rollout_path: Option<String>,
     initial_events: std::sync::Mutex<Option<tokio::sync::broadcast::Receiver<Value>>>,
 }
 
@@ -166,18 +166,15 @@ impl Codex {
         } else {
             self.engine.call("thread/start", params).await?
         };
-        let session = binding::session(&response["thread"], options.directory)?;
-        let usage = if matches!(options.source, OpenSource::Resume(_))
-            || matches!(options.source, OpenSource::Frontend(creation) if creation.is_fork())
-        {
-            crate::usage_history::read(&self.home, &session.id, response["thread"]["path"].as_str())
-                .await
-        } else {
-            None
+        let session = match options.source {
+            OpenSource::Resume(id) => {
+                binding::session_for(&response["thread"], id, options.directory)?
+            }
+            _ => binding::session(&response["thread"], options.directory)?,
         };
         Ok(Opened {
             session,
-            usage,
+            rollout_path: response["thread"]["path"].as_str().map(str::to_owned),
             full_access: response.pointer("/sandbox/type").and_then(Value::as_str)
                 == Some("dangerFullAccess"),
             response,
@@ -191,6 +188,12 @@ impl Codex {
         binding: SessionBinding,
         restoring: bool,
     ) -> Result<Thread, Fault> {
+        if opened.session.id != binding.session.id {
+            return Err(Fault::new(
+                "INVALID_NATIVE_THREAD",
+                "Codex thread does not match the session binding",
+            ));
+        }
         execution_policy::validate(
             &json!({"cwd":opened.response["cwd"],"sandboxPolicy":opened.response["sandbox"],"approvalsReviewer":opened.response["approvalsReviewer"]}),
             &binding,
@@ -200,7 +203,7 @@ impl Codex {
             codex: self.clone(),
             binding,
             bootstrap: opened.response,
-            initial_usage: opened.usage,
+            rollout_path: opened.rollout_path,
             initial_events: std::sync::Mutex::new(Some(opened.events)),
         })
     }
@@ -231,10 +234,18 @@ impl Thread {
             .ok_or_else(|| Fault::new("EVENT_OWNER", "Native event stream already claimed"))
     }
     pub fn initial_status(&self) -> remote_codex_core::status::SessionStatus {
-        remote_codex_core::status::SessionStatus {
-            usage: self.initial_usage.clone(),
-            ..crate::status::initial(&self.bootstrap)
-        }
+        crate::status::initial(&self.bootstrap)
+    }
+    pub fn rollout_path(&self) -> Option<&str> {
+        self.rollout_path.as_deref()
+    }
+    pub async fn historical_usage(&self) -> Option<remote_codex_core::status::TokenUsage> {
+        crate::usage_history::read(
+            &self.codex.home,
+            &self.binding.session.id,
+            self.rollout_path(),
+        )
+        .await
     }
     pub fn settings_snapshot(&self) -> Value {
         let mut settings = self.bootstrap.clone();
@@ -284,7 +295,11 @@ impl Thread {
                 json!({"threadId":self.binding.session.id,"includeTurns":false}),
             )
             .await?;
-        binding::session(&response["thread"], &self.binding.session.cwd)
+        binding::session_for(
+            &response["thread"],
+            &self.binding.session.id,
+            &self.binding.session.cwd,
+        )
     }
     pub async fn shutdown(&self) {
         self.codex.shutdown().await;

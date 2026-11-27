@@ -1,9 +1,11 @@
 mod paging;
-use paging::page;
-pub use paging::read_output;
+use paging::{output, page};
 
 use super::{Codex, binding};
-use remote_codex_core::session::{HistoryItem, HistoryPage, HistoryTurn, SessionBinding};
+use remote_codex_core::{
+    desktop::ToolOutputSource,
+    session::{HistoryItem, HistoryPage, HistoryTurn, SessionBinding},
+};
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -51,9 +53,44 @@ pub async fn read(
     cursor: Option<&str>,
 ) -> Result<HistoryPage, Fault> {
     let codex = Codex::start(program, Path::new(&bound.codex_home)).await?;
-    let result = page(&codex, bound, cursor).await;
+    let result = codex.history_page(bound, cursor).await;
     codex.shutdown().await;
     result
+}
+
+pub async fn read_output(
+    program: &crate::program::Launch,
+    bound: &SessionBinding,
+    source: &ToolOutputSource,
+) -> Result<String, Fault> {
+    let codex = Codex::start(program, Path::new(&bound.codex_home)).await?;
+    let result = codex.tool_output(bound, source).await;
+    codex.shutdown().await;
+    result
+}
+
+impl Codex {
+    async fn history_page(
+        &self,
+        bound: &SessionBinding,
+        cursor: Option<&str>,
+    ) -> Result<HistoryPage, Fault> {
+        page(bound, cursor, |method, params| {
+            self.engine.call(method, params)
+        })
+        .await
+    }
+
+    async fn tool_output(
+        &self,
+        bound: &SessionBinding,
+        source: &ToolOutputSource,
+    ) -> Result<String, Fault> {
+        output(bound, source, |method, params| {
+            self.engine.call(method, params)
+        })
+        .await
+    }
 }
 
 fn turn(value: &Value) -> HistoryTurn {
@@ -134,8 +171,12 @@ pub(crate) fn questions(item: &Value) -> Vec<remote_codex_core::session::AsyncQu
 }
 
 impl super::Thread {
-    pub async fn history(&self) -> Result<HistoryPage, Fault> {
-        page(&self.codex, &self.binding, None).await
+    pub async fn history(&self, cursor: Option<&str>) -> Result<HistoryPage, Fault> {
+        self.codex.history_page(&self.binding, cursor).await
+    }
+
+    pub async fn tool_output(&self, source: &ToolOutputSource) -> Result<String, Fault> {
+        self.codex.tool_output(&self.binding, source).await
     }
 
     pub async fn revert(&self, before_turn: &str) -> Result<Value, Fault> {

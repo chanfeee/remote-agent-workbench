@@ -59,11 +59,6 @@ impl SessionService {
         let binding = self.client.0.store.session_binding(id).await?;
         let mut page = crate::local::history::read(&program, &binding, cursor).await?;
         self.client.0.store.message_times(&mut page).await?;
-        self.client
-            .0
-            .store
-            .save_summary(&binding.server_id, &page.session, || true)
-            .await?;
         Ok(page)
     }
 

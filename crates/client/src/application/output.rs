@@ -1,6 +1,10 @@
 use super::{SessionHandle, ToolOutputChunk, ToolOutputSource};
-use crate::{ClientError, Result};
-use std::collections::VecDeque;
+use crate::{
+    ClientError, Result,
+    local::history::{HistoryFence, history_changed},
+};
+use std::{collections::VecDeque, future::Future};
+use tokio::sync::Mutex;
 
 const CHUNK_BYTES: usize = 256 * 1024;
 const CACHE_BYTES: usize = 64 * 1024 * 1024;
@@ -10,6 +14,7 @@ const CACHE_BYTES: usize = 64 * 1024 * 1024;
 pub(super) struct OutputCache {
     entries: VecDeque<(ToolOutputSource, String)>,
     bytes: usize,
+    fence: Option<HistoryFence>,
 }
 
 impl OutputCache {
@@ -25,6 +30,7 @@ impl OutputCache {
     pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.bytes = 0;
+        self.fence = None;
     }
 
     fn insert(&mut self, source: ToolOutputSource, text: String) -> Result<()> {
@@ -42,6 +48,40 @@ impl OutputCache {
         self.entries.push_back((source, text));
         Ok(())
     }
+
+    async fn read_chunk(
+        cache: &Mutex<Self>,
+        source: &ToolOutputSource,
+        offset: usize,
+        current: impl Fn() -> Result<HistoryFence>,
+        read: impl Future<Output = Result<String>>,
+    ) -> Result<ToolOutputChunk> {
+        let fence = {
+            let cache = cache.lock().await;
+            let fence = current()?;
+            if cache.fence == Some(fence)
+                && let Some(text) = cache.get(source)
+            {
+                return chunk(text, offset);
+            }
+            fence
+        };
+        let text = read.await?;
+        let mut cache = cache.lock().await;
+        if current()? != fence {
+            return Err(history_changed());
+        }
+        if cache.fence != Some(fence) {
+            cache.clear();
+            cache.fence = Some(fence);
+        }
+        if let Some(text) = cache.get(source) {
+            return chunk(text, offset);
+        }
+        let result = chunk(&text, offset)?;
+        cache.insert(source.clone(), text)?;
+        Ok(result)
+    }
 }
 
 impl SessionHandle {
@@ -55,19 +95,14 @@ impl SessionHandle {
                 "Tool output belongs to another session.",
             ));
         }
-        let mut cache = self.outputs.lock().await;
-        if let Some(text) = cache.get(&source) {
-            return chunk(text, offset);
-        }
-        let text = remote_codex_adapter::thread::history::read_output(
-            &self.program,
-            &self.runtime.binding,
+        OutputCache::read_chunk(
+            &self.outputs,
             &source,
+            offset,
+            || self.runtime.history_fence(),
+            self.runtime.tool_output(&source),
         )
-        .await?;
-        let result = chunk(&text, offset)?;
-        cache.insert(source, text)?;
-        Ok(result)
+        .await
     }
 }
 
@@ -88,6 +123,47 @@ fn chunk(text: &str, offset: usize) -> Result<ToolOutputChunk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test]
+    async fn live_fetch_releases_cache_lock_and_cannot_insert_after_revert() -> Result<()> {
+        let cache = Mutex::new(OutputCache::default());
+        let initial = HistoryFence {
+            generation: 1,
+            revision: 2,
+        };
+        let source = ToolOutputSource {
+            session: "s".into(),
+            turn: "t".into(),
+            cursor: None,
+            item: "i".into(),
+        };
+        let revision = Cell::new(initial);
+        let current = || Ok(revision.get());
+        let stale = OutputCache::read_chunk(&cache, &source, 0, current, async {
+            assert!(cache.try_lock().is_ok());
+            revision.set(HistoryFence {
+                revision: 3,
+                ..initial
+            });
+            Ok("reverted output".into())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(stale.code(), "HISTORY_READ_STALE");
+        assert!(cache.lock().await.entries.is_empty());
+        let fresh = OutputCache::read_chunk(&cache, &source, 0, current, async {
+            Ok("current output".into())
+        })
+        .await?;
+        assert_eq!(fresh.text, "current output");
+        let cached = OutputCache::read_chunk(&cache, &source, 0, current, async {
+            panic!("cache hit made a native request")
+        })
+        .await?;
+        assert_eq!(cached.text, fresh.text);
+        Ok(())
+    }
 
     #[test]
     fn chunks_preserve_unicode_and_cache_is_cleared() -> Result<()> {

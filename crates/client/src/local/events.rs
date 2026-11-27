@@ -14,6 +14,7 @@ pub(super) fn start(runtime: &Arc<LocalRuntime>) -> Result<()> {
         .lock()
         .map_err(|_| ClientError::RemoteResponse)?
         .settings = generation.native.settings_snapshot();
+    super::usage::start(runtime)?;
     let owner = Arc::downgrade(runtime);
     let task = tokio::spawn(pump(
         owner,
@@ -76,7 +77,10 @@ async fn pump(
                 finished = generation.bridge.finished.clone();
                 ingress = super::telemetry::EventIngress::default();
                 runtime.continue_interrupted(true).await?;
-                if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) { runtime.recovery.publish(EnvironmentState::Ready); }
+                if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) {
+                    runtime.recovery.publish(EnvironmentState::Ready);
+                    super::usage::start(&runtime)?;
+                }
                 continue;
             }
             let Some(event) = incoming else { continue; };
@@ -204,8 +208,9 @@ async fn process(
                 .lock()
                 .map_err(|_| ClientError::RemoteResponse)?;
             intent.observe(&public);
+            // Serialize live usage publication with background restoration.
+            let _ = runtime.events.send(public);
         }
-        let _ = runtime.events.send(public);
     }
     let summary_needed = owns_thread && (completed || event_summary_needed(&event));
     let _ = runtime.native_events.send(event);

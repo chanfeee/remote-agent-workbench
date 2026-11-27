@@ -156,7 +156,7 @@ async fn resume_fork_and_revert_preserve_paginated_history_and_paused_goal() -> 
             goal
         );
         assert!(thread.revert("missing-turn").await.is_err());
-        assert_eq!(thread.history().await?.turns.len(), 1);
+        assert_eq!(thread.history(None).await?.turns.len(), 1);
         Ok(())
     }
     .await;

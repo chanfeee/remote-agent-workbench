@@ -95,8 +95,17 @@ pub(crate) async fn session_history(
     id: String,
     cursor: Option<String>,
 ) -> Result<HistoryPage> {
-    Ok(state
-        .window(&window)?
+    let context = state.window(&window)?;
+    let handle = context
+        .sessions
+        .lock()
+        .map_err(|_| unavailable())?
+        .get(&id)
+        .cloned();
+    if let Some(handle) = handle {
+        return Ok(handle.history(cursor.as_deref()).await?);
+    }
+    Ok(context
         .client
         .sessions()
         .read(&id, cursor.as_deref())

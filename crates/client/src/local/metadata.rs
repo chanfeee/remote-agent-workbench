@@ -1,4 +1,4 @@
-use super::{Generation, LocalRuntime};
+use super::{Generation, LocalRuntime, history::HistoryFence};
 use crate::{ClientError, Result};
 use remote_codex_core::session::SessionEvent;
 use std::{
@@ -15,12 +15,6 @@ pub(super) struct SummaryWork {
     dirty: AtomicU64,
     wake: Notify,
     pub(super) barrier: Mutex<()>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Fence {
-    generation: u64,
-    history_revision: u64,
 }
 
 pub(super) enum SummaryWrite {
@@ -122,14 +116,10 @@ impl LocalRuntime {
         self.closed.borrow().is_none() && !*self.lease.revoked.borrow()
     }
 
-    pub(super) fn advance_history_revision(&self) {
-        self.history_revision.fetch_add(1, Ordering::AcqRel);
-    }
-
-    fn summary_fence(&self, generation: u64) -> Fence {
-        Fence {
+    fn summary_fence(&self, generation: u64) -> HistoryFence {
+        HistoryFence {
             generation,
-            history_revision: self.history_revision.load(Ordering::Acquire),
+            revision: self.history_revision(),
         }
     }
 
@@ -200,18 +190,18 @@ mod tests {
         work.mark_dirty();
         assert_eq!(work.next(0).await, 2);
         for next in [
-            Fence {
+            HistoryFence {
                 generation: 1,
-                history_revision: 2,
+                revision: 2,
             },
-            Fence {
+            HistoryFence {
                 generation: 2,
-                history_revision: 1,
+                revision: 1,
             },
         ] {
-            let original = Fence {
+            let original = HistoryFence {
                 generation: 1,
-                history_revision: 1,
+                revision: 1,
             };
             let current = Cell::new(original);
             let result = fenced_read(&|| current.get() == original, async {

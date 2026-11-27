@@ -19,6 +19,7 @@ mod route;
 mod status;
 mod supervisor;
 mod telemetry;
+mod usage;
 
 use crate::{
     ClientError, Result,
@@ -46,7 +47,8 @@ pub(crate) struct LocalRuntime {
     lease: lease::Lease,
     workspace_lock: crate::workspace_lock::WorkspaceLock,
     has_history: AtomicBool,
-    history_revision: AtomicU64,
+    history_revision: watch::Sender<history::HistoryRevision>,
+    history_gate: tokio::sync::Mutex<()>,
     summary: Arc<metadata::SummaryWork>,
     recipe: Recipe,
     pub(crate) recovery: Arc<Recovery>,
@@ -199,7 +201,8 @@ impl LocalRuntime {
             workspace_lock,
             recovery,
             has_history: AtomicBool::new(persisted),
-            history_revision: AtomicU64::new(0),
+            history_revision: watch::channel(history::HistoryRevision::default()).0,
+            history_gate: tokio::sync::Mutex::new(()),
             summary: Arc::default(),
             intent: Mutex::new(intent::Intent::with_status(status)),
             turn_gate: tokio::sync::Mutex::new(()),

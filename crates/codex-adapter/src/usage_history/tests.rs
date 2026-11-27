@@ -95,3 +95,58 @@ async fn verifies_home_and_thread_and_supports_archived_native_history() -> Resu
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn tail_budget_discards_a_record_at_an_unproven_boundary() -> Result {
+    let recent = report(40, 200);
+    let (home, path) = fixture(&format!(
+        "incomplete prefix{recent}{}",
+        "x".repeat(MAX_SCAN_BYTES - recent.len())
+    ))
+    .await?;
+    assert!(matches!(
+        run(home.path(), "bound-thread", &path).await,
+        Scan::Budget
+    ));
+
+    let (home, path) = fixture(&("x".repeat(MAX_SCAN_BYTES) + "\n" + &recent)).await?;
+    assert!(
+        matches!(run(home.path(), "bound-thread", &path).await, Scan::Hit(usage) if usage.last_tokens == 40)
+    );
+    Ok(())
+}
+
+#[test]
+fn cancelled_workers_exit_before_touching_the_rollout() {
+    let budget = Budget {
+        deadline: Instant::now() + SCAN_TIME,
+        cancelled: Arc::new(AtomicBool::new(false)),
+    };
+    drop(CancelOnDrop(budget.cancelled.clone()));
+    assert!(matches!(
+        scan(
+            Path::new("missing-home"),
+            "thread",
+            Path::new("missing-rollout"),
+            &budget
+        ),
+        Scan::Budget
+    ));
+}
+
+#[test]
+fn report_prefilter_accepts_formatted_records_and_ignores_other_events() {
+    let mut other = br#"{"type":"event_msg","payload":{"type":"turn_completed"}}"#.to_vec();
+    other.reverse();
+    assert!(reversed_report(&mut other).is_none());
+
+    let line = report(40, 200);
+    let value: Value = serde_json::from_str(&line).unwrap();
+    let mut formatted = format!(
+        "{{ \"payload\" : {} , \"type\" : \"event_msg\" }}",
+        value["payload"]
+    )
+    .into_bytes();
+    formatted.reverse();
+    assert_eq!(reversed_report(&mut formatted).unwrap().last_tokens, 40);
+}

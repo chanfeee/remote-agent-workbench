@@ -7,6 +7,7 @@ pub(super) struct Intent {
     pub status: remote_codex_core::status::SessionStatus,
     pub current_turn: Option<remote_codex_core::status::TurnState>,
     pub limits_revision: u64,
+    pub usage_revision: u64,
     pub completed: Option<String>,
     pub goal: Option<remote_codex_core::goals::Goal>,
     pub goal_revision: u64,
@@ -35,7 +36,10 @@ impl Intent {
                 self.status.activity = activity.clone();
                 self.status.active_flags = active_flags.clone();
             }
-            SessionEvent::UsageChanged { usage } => self.status.usage = Some(usage.clone()),
+            SessionEvent::UsageChanged { usage } => {
+                self.usage_revision = self.usage_revision.wrapping_add(1);
+                self.status.usage = Some(usage.clone());
+            }
             SessionEvent::RateLimitsChanged { limits } => {
                 self.status.limits = limits.clone();
                 self.status.limits_error = None;

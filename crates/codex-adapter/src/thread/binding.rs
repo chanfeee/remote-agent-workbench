@@ -21,6 +21,7 @@ pub(crate) fn session(thread: &Value, cwd: &str) -> Result<Session, Fault> {
     Ok(Session {
         id: thread["id"]
             .as_str()
+            .filter(|id| !id.is_empty())
             .ok_or(Fault::new(
                 "INVALID_NATIVE_THREAD",
                 "native thread identity is missing",
@@ -41,6 +42,16 @@ pub(crate) fn session(thread: &Value, cwd: &str) -> Result<Session, Fault> {
             .unwrap_or("idle")
             .into(),
     })
+}
+
+pub(crate) fn session_for(thread: &Value, expected: &str, cwd: &str) -> Result<Session, Fault> {
+    if thread["id"] != expected {
+        return Err(Fault::new(
+            "INVALID_NATIVE_THREAD",
+            "Codex returned metadata for a different thread",
+        ));
+    }
+    session(thread, cwd)
 }
 
 pub(crate) fn full_access(mode: &str) -> bool {

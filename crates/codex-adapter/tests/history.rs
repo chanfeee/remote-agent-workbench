@@ -95,7 +95,7 @@ async fn large_history_pages_preserve_items_and_defer_tool_output() -> TestResul
         revision: 1,
     };
     let thread = codex.bind(opened, binding.clone(), false)?;
-    let first = thread.history().await;
+    let first = thread.history(None).await;
     codex.shutdown().await;
     let mut page = first?;
     assert!(page.turns[0].items_before);

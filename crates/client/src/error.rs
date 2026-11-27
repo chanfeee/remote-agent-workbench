@@ -104,7 +104,7 @@ impl ClientError {
                 | Self::Timeout
                 | Self::Download(_)
         ) || matches!(self, Self::RemoteFault(code, _, _) if code == "SSH_FAILED")
-            || matches!(self, Self::RemoteFault(code, _, false) if matches!(code.as_str(), "SERVICE_UPDATE_BUSY" | "SETTINGS_BUSY"))
+            || matches!(self, Self::RemoteFault(code, _, false) if matches!(code.as_str(), "SERVICE_UPDATE_BUSY" | "SETTINGS_BUSY" | "HISTORY_READ_STALE" | "HISTORY_READ_TIMEOUT"))
     }
 
     pub fn outcome_is_unknown(&self) -> bool {
