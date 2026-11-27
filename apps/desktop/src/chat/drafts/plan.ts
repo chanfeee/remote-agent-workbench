@@ -19,6 +19,8 @@ export function preparePlanDraft(store: DraftStore, chat: ChatState, plan: Messa
       mode: 'agent',
       ...(chat.settings.model ? { model: chat.settings.model } : {}),
       ...(chat.settings.effort ? { effort: chat.settings.effort } : {}),
+      service_tier: chat.settings.service_tier ?? null,
+      ...(chat.settings.summary ? { summary: chat.settings.summary } : {}),
       // A custom combination must not silently become approval-free Full Access.
       permissions: permissionPreset(chat.settings) ?? 'workspace',
       reviewer: chat.settings.reviewer === 'auto_review' ? 'auto_review' : 'user',

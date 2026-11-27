@@ -20,6 +20,12 @@ pub struct ConfirmedSettings {
     pub mode: crate::goals::CollaborationMode,
     pub model: String,
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_effort: Option<String>,
     /// Native sandbox access; approval policy is independent.
     pub full_access: bool,
     pub approval_policy: String,

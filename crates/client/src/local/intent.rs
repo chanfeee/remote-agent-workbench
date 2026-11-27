@@ -16,12 +16,22 @@ pub(super) struct Intent {
     pub interrupted: Option<String>,
     pub episode: Option<String>,
     pub settings: Value,
+    pub agent_effort: Option<String>,
     pub pending_message: Option<tokio::sync::watch::Sender<bool>>,
     pub resend_after_recovery: bool,
     cancelled: Option<String>,
 }
 
 impl Intent {
+    pub(super) fn observe_settings(&mut self, settings: Value) {
+        if remote_codex_adapter::goals::current_mode(&settings)
+            == remote_codex_core::goals::CollaborationMode::Agent
+        {
+            self.agent_effort = settings["effort"].as_str().map(str::to_owned);
+        }
+        self.settings = settings;
+    }
+
     pub(super) fn observe(&mut self, event: &SessionEvent) {
         match event {
             SessionEvent::GoalChanged { goal } => {
@@ -146,6 +156,19 @@ impl Intent {
 #[cfg(test)]
 mod tests {
     use super::Intent;
+    use serde_json::json;
+
+    #[test]
+    fn plan_settings_do_not_replace_the_last_agent_effort() {
+        let mut intent = Intent::default();
+        intent.observe_settings(json!({"effort":"medium"}));
+        intent.observe_settings(json!({"effort":"high","collaborationMode":{"mode":"plan"}}));
+        assert_eq!(intent.settings["effort"], "high");
+        assert_eq!(intent.agent_effort.as_deref(), Some("medium"));
+        intent.observe_settings(json!({"effort":"low","collaborationMode":{"mode":"default"}}));
+        assert_eq!(intent.agent_effort.as_deref(), Some("low"));
+    }
+
     #[test]
     fn recovery_consumes_intent_once_and_never_restarts_a_cancelled_turn() {
         let mut intent = Intent {

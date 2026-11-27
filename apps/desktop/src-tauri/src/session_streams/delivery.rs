@@ -243,6 +243,9 @@ mod tests {
                 mode: CollaborationMode::Agent,
                 model: "model".into(),
                 effort: None,
+                service_tier: None,
+                summary: None,
+                plan_effort: None,
                 full_access: false,
                 approval_policy: "never".into(),
                 reviewer: "user".into(),
@@ -304,6 +307,8 @@ mod tests {
             SessionEvent::ApprovalRequested {
                 request_id: "waiting".into(),
                 description: "Review".into(),
+                thread_id: None,
+                subagent: false,
             },
             now,
         );

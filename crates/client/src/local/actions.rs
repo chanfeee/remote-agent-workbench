@@ -19,7 +19,7 @@ impl LocalRuntime {
             .lock()
             .map_err(|_| crate::ClientError::RemoteResponse)?
             .events()
-            .filter_map(events::public_event)
+            .filter_map(|event| events::session_event(event, &self.binding.session.id))
             .collect();
         Ok(remote_codex_core::desktop::SessionSnapshot {
             status: intent.status.clone(),

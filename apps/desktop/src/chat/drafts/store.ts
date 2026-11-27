@@ -21,6 +21,7 @@ export interface Draft {
   focus: number;
   mode: ComposerMode;
   settings: RequestedSettings;
+  planEffort?: string;
   pending: PendingSubmission | null;
   preparing: boolean;
   phase: 'connecting' | 'settings' | 'submitting';

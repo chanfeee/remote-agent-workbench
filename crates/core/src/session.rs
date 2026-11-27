@@ -43,8 +43,22 @@ pub struct SessionSettings {
     pub mode: Option<crate::goals::CollaborationMode>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "nullable_service_tier",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub service_tier: Option<Option<String>>,
+    #[serde(default)]
+    pub summary: Option<String>,
     pub permissions: Option<PermissionPreset>,
     pub reviewer: Option<ApprovalsReviewer>,
+}
+
+fn nullable_service_tier<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -98,6 +112,10 @@ pub enum SessionEvent {
     InteractionRequested {
         request_id: String,
         interaction: crate::desktop::Interaction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+        #[serde(default)]
+        subagent: bool,
     },
     InteractionResolved {
         request_id: String,
@@ -125,6 +143,10 @@ pub enum SessionEvent {
     ApprovalRequested {
         request_id: String,
         description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+        #[serde(default)]
+        subagent: bool,
     },
     InteractionRequired {
         request_id: String,

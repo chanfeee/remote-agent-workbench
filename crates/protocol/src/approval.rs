@@ -25,10 +25,33 @@ impl SessionPermissions {
                     .and_then(Value::as_str)
                     == Some(&self.thread)
             }
-            Some("fs/writeFile" | "fs/createDirectory" | "fs/remove" | "fs/copy") => true,
-            _ => false,
+            _ => filesystem_write(message),
         }
     }
+}
+
+pub fn filesystem_write(message: &Value) -> bool {
+    match message["method"].as_str() {
+        Some("fs/writeFile" | "fs/createDirectory" | "fs/remove" | "fs/copy" | "fs/writeBlock") => {
+            true
+        }
+        Some("fs/open") => writable_open(&message["params"]),
+        _ => false,
+    }
+}
+
+pub fn writable_open(params: &Value) -> bool {
+    params["mode"] != "read"
+        || [
+            "write",
+            "replace",
+            "create",
+            "createNew",
+            "append",
+            "truncate",
+        ]
+        .iter()
+        .any(|flag| !matches!(params.get(*flag), None | Some(Value::Bool(false))))
 }
 
 /// Issued only by the trusted local client after an explicit native approval.

@@ -70,6 +70,11 @@ function QuestionForm({
       <div className="question-heading">
         <ShieldCheck size={16} />
         <strong>{interaction ? 'Your input is needed' : 'Approval required'}</strong>
+        {question.subagent && (
+          <span className="question-origin" title={question.threadId ?? undefined}>
+            Subagent
+          </span>
+        )}
       </div>
       <p>
         {question.description ??

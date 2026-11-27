@@ -210,6 +210,8 @@ fn preference_key(key: &str) -> bool {
         "personality",
         "review_model",
         "approvals_reviewer",
+        "agents.default_subagent_model",
+        "agents.default_subagent_reasoning_effort",
     ];
     if KEYS.contains(&key) {
         return true;

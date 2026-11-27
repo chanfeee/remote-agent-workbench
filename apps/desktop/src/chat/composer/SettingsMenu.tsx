@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Code2, ListTodo, ShieldCheck, Target } from 'lucide-react';
+import { Check, ChevronDown, Code2, ListTodo, ShieldCheck, Target, Zap } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
 import type { ComposerMode, SessionAction } from '../../bridge/session';
@@ -27,6 +27,14 @@ export function SettingsMenu({
   const [customVisible, setCustomVisible] = useState(false);
   const permission = permissionLabel(chat.settings);
   const model = chat.models.find((m) => m.id === chat.settings.model);
+  const fast = chat.settings.service_tier === 'priority';
+  const modelLabel = [
+    model?.name ?? chat.settings.model ?? 'Model unavailable',
+    chat.settings.effort,
+    fast ? 'Fast' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   const ModeIcon = { code: Code2, plan: ListTodo, goal: Target }[chat.composerMode];
   const settings = (value: Extract<SessionAction, { action: 'settings' }>['settings']) =>
     perform({ action: 'settings', settings: value });
@@ -109,7 +117,7 @@ export function SettingsMenu({
       )}
       {options(
         'model',
-        `${model?.name ?? chat.settings.model ?? 'Model unavailable'}${chat.settings.effort ? ` · ${chat.settings.effort}` : ''}`,
+        modelLabel,
         <>
           <div className="menu-heading">Model</div>
           <div className="model-choices" role="group" aria-label="Model">
@@ -177,6 +185,29 @@ export function SettingsMenu({
             ))}
             {!model && !chat.settings.effort && <small>Unavailable for this model</small>}
           </div>
+          <div className="menu-heading">Reasoning summary</div>
+          <div className="reasoning-options" role="group" aria-label="Reasoning summary">
+            {(['auto', 'concise', 'detailed', 'none'] as const).map((summary) => (
+              <button
+                key={summary}
+                aria-pressed={chat.settings.summary === summary}
+                disabled={disabled}
+                onClick={() => closeAfter(settings({ summary }))}
+              >
+                {summary}
+              </button>
+            ))}
+          </div>
+          <button
+            className="composer-choice"
+            aria-pressed={fast}
+            disabled={disabled}
+            onClick={() => closeAfter(settings({ service_tier: fast ? null : 'priority' }))}
+          >
+            <Zap size={14} />
+            <span>Fast</span>
+            {fast && <Check size={14} />}
+          </button>
         </>,
       )}
       {options(

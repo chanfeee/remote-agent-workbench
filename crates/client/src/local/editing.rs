@@ -79,11 +79,13 @@ impl LocalRuntime {
                 let mut status = intent.status.clone();
                 status.usage = None;
                 let settings = intent.settings.clone();
+                let agent_effort = intent.agent_effort.take();
                 let goal = intent.goal.clone();
                 let usage_revision = intent.usage_revision;
                 *intent = Intent::with_status(status);
                 intent.usage_revision = usage_revision;
                 intent.settings = settings;
+                intent.agent_effort = agent_effort;
                 intent.goal = goal;
             }
 

@@ -33,6 +33,8 @@ export interface Question {
   id: string;
   description?: string;
   interaction?: Interaction;
+  threadId?: string | null;
+  subagent?: boolean;
 }
 export interface MessageEdit {
   id: string;

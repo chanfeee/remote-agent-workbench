@@ -8,6 +8,27 @@ pub(crate) struct Catalog {
     pub models: Vec<ModelOption>,
     default_model: Option<String>,
 }
+
+pub(crate) struct ReasoningDefaults {
+    pub effort: Option<String>,
+    pub plan_effort: Option<String>,
+    pub summary: Option<String>,
+}
+
+impl ReasoningDefaults {
+    pub(crate) fn from_config(config: &Value) -> Self {
+        Self {
+            effort: config["model_reasoning_effort"].as_str().map(str::to_owned),
+            plan_effort: config["plan_mode_reasoning_effort"]
+                .as_str()
+                .map(str::to_owned),
+            summary: config["model_reasoning_summary"]
+                .as_str()
+                .map(str::to_owned),
+        }
+    }
+}
+
 pub(crate) async fn read(engine: &Engine, mode: &str) -> Result<SessionDefaults, Fault> {
     let (config, catalog) = tokio::try_join!(
         engine.call("config/read", json!({"includeLayers":false})),
@@ -27,22 +48,23 @@ fn resolve(config: &Value, catalog: Catalog, mode: &str) -> Result<SessionDefaul
                 "Codex did not report a default model.",
             )
         })?;
-    let effort = config["model_reasoning_effort"]
-        .as_str()
-        .map(str::to_owned)
-        .or_else(|| {
-            catalog
-                .models
-                .iter()
-                .find(|m| m.id == model)
-                .map(|m| m.default_effort.clone())
-                .filter(|v| !v.is_empty())
-        });
+    let reasoning = ReasoningDefaults::from_config(config);
+    let effort = reasoning.effort.or_else(|| {
+        catalog
+            .models
+            .iter()
+            .find(|m| m.id == model)
+            .map(|m| m.default_effort.clone())
+            .filter(|v| !v.is_empty())
+    });
     Ok(SessionDefaults {
         settings: ConfirmedSettings {
             mode: remote_codex_core::goals::CollaborationMode::Agent,
             model,
             effort,
+            service_tier: config["service_tier"].as_str().map(str::to_owned),
+            summary: reasoning.summary,
+            plan_effort: reasoning.plan_effort,
             full_access: crate::thread::binding::full_access(mode),
             // New threads start on-request, regardless of their execution ceiling.
             approval_policy: crate::thread::binding::START_APPROVAL_POLICY.into(),
@@ -130,12 +152,16 @@ mod tests {
         assert!(!value.settings.full_access);
         assert_eq!(value.settings.approval_policy, "on-request");
         let value = resolve(
-            &json!({"model":"custom", "model_reasoning_effort":"high", "approvals_reviewer":"auto_review"}),
+            &json!({"model":"custom", "model_reasoning_effort":"high", "approvals_reviewer":"auto_review",
+                "plan_mode_reasoning_effort":"xhigh", "model_reasoning_summary":"concise", "service_tier":"priority"}),
             catalog(),
             "unrestricted",
         )?;
         assert_eq!(value.settings.model, "custom");
         assert_eq!(value.settings.effort.as_deref(), Some("high"));
+        assert_eq!(value.settings.plan_effort.as_deref(), Some("xhigh"));
+        assert_eq!(value.settings.summary.as_deref(), Some("concise"));
+        assert_eq!(value.settings.service_tier.as_deref(), Some("priority"));
         assert_eq!(value.settings.reviewer, "auto_review");
         assert!(value.settings.full_access);
         assert_eq!(value.settings.approval_policy, "on-request");

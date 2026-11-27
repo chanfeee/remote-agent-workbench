@@ -118,6 +118,13 @@
   gap: 8px;
   font-size: 12px;
 }
+.question-origin {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 11px;
+}
 .question > p {
   font-size: 12px;
   line-height: 1.6;

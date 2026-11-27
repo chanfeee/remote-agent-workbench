@@ -1,4 +1,4 @@
-import { Brain, ChevronRight, FileDiff, Globe, Plug, Terminal, Wrench } from 'lucide-react';
+import { Bot, Brain, ChevronRight, FileDiff, Globe, Plug, Terminal, Wrench } from 'lucide-react';
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
@@ -13,6 +13,7 @@ const kinds = {
   webSearch: { icon: Globe, title: 'Search the web' },
   mcpToolCall: { icon: Plug, title: 'MCP tool' },
   dynamicToolCall: { icon: Wrench, title: 'Tool call' },
+  collabAgentToolCall: { icon: Bot, title: 'Subagent' },
   reasoning: { icon: Brain, title: 'Reasoning summary' },
 };
 const statuses: Record<string, string> = {

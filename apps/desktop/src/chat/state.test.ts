@@ -121,10 +121,16 @@ describe('native session projection', () => {
   });
   it('keeps separate pending approvals and removes only the resolved request', () => {
     let state = initialChat(session, 'dev', settings, []);
-    for (const id of ['first', 'second'])
-      state = reduceEvent(state, { type: 'approval_requested', request_id: id, description: id });
+    state = reduceEvent(state, { type: 'approval_requested', request_id: 'first', description: 'Approve' });
+    state = reduceEvent(state, {
+      type: 'interaction_requested',
+      request_id: 'second',
+      interaction: { kind: 'questions', fields: [] },
+      thread_id: 'child',
+      subagent: true,
+    });
     state = reduceEvent(state, { type: 'interaction_resolved', request_id: 'first' });
-    expect(state.questions.map((q) => q.id)).toEqual(['second']);
+    expect(state.questions).toMatchObject([{ id: 'second', threadId: 'child', subagent: true }]);
   });
 });
 

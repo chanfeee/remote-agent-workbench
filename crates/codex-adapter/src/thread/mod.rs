@@ -9,7 +9,7 @@ mod request;
 mod restoration;
 mod settings;
 
-use crate::engine::Engine;
+use crate::{defaults::ReasoningDefaults, engine::Engine};
 pub use creation::Creation;
 use remote_codex_core::session::{Session, SessionBinding};
 use remote_codex_protocol::Fault;
@@ -48,6 +48,7 @@ pub struct Opened {
     pub full_access: bool,
     pub rollout_path: Option<String>,
     response: Value,
+    reasoning_defaults: ReasoningDefaults,
     events: tokio::sync::broadcast::Receiver<Value>,
 }
 
@@ -55,6 +56,7 @@ pub struct Thread {
     pub(crate) codex: Codex,
     pub(crate) binding: SessionBinding,
     bootstrap: Value,
+    pub(crate) reasoning_defaults: ReasoningDefaults,
     rollout_path: Option<String>,
     initial_events: std::sync::Mutex<Option<tokio::sync::broadcast::Receiver<Value>>>,
 }
@@ -62,13 +64,19 @@ pub struct Thread {
 impl Codex {
     /// Read ancestry without loading turns or changing a child thread's settings.
     pub async fn parent_thread(&self, thread: &str) -> Result<Option<String>, Fault> {
-        let response = self
+        let response = match self
             .engine
             .call(
                 "thread/read",
                 json!({"threadId": thread, "includeTurns": false}),
             )
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            // A native rejection did not establish ancestry. Transport faults still propagate.
+            Err(error) if error.code == "CODEX_REQUEST_FAILED" => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let metadata = &response["thread"];
         if metadata["id"] != thread {
             return Err(Fault::new(
@@ -135,20 +143,20 @@ impl Codex {
         for (key, value) in options.mcp {
             params["config"][key] = value;
         }
-        {
-            let native = self
-                .engine
-                .call("config/read", json!({"includeLayers":false}))
-                .await?;
-            let inherited = native["config"]["developer_instructions"]
-                .as_str()
-                .unwrap_or_default();
-            params["developerInstructions"] = json!(format!(
-                "{inherited}\n\n{}\n\n{}",
-                options.instructions,
-                goal_attachments::INSTRUCTIONS
-            ));
-        }
+        let native = self
+            .engine
+            .call("config/read", json!({"includeLayers":false}))
+            .await?;
+        let config = &native["config"];
+        let mut reasoning_defaults = ReasoningDefaults::from_config(config);
+        let inherited = config["developer_instructions"]
+            .as_str()
+            .unwrap_or_default();
+        params["developerInstructions"] = json!(format!(
+            "{inherited}\n\n{}\n\n{}",
+            options.instructions,
+            goal_attachments::INSTRUCTIONS
+        ));
         params["dynamicTools"] = json!([crate::recovery::tool(), goal_attachments::tool()]);
         let events = self.engine.subscribe();
         let response = if let OpenSource::Resume(id) = options.source {
@@ -162,6 +170,9 @@ impl Codex {
             self.engine.call("thread/resume", params).await?
         } else if let OpenSource::Frontend(creation) = options.source {
             let method = creation.apply(&mut params);
+            if let Some(summary) = params["config"].get("model_reasoning_summary") {
+                reasoning_defaults.summary = summary.as_str().map(str::to_owned);
+            }
             self.engine.call(method, params).await?
         } else {
             self.engine.call("thread/start", params).await?
@@ -178,6 +189,7 @@ impl Codex {
             full_access: response.pointer("/sandbox/type").and_then(Value::as_str)
                 == Some("dangerFullAccess"),
             response,
+            reasoning_defaults,
             events,
         })
     }
@@ -203,6 +215,7 @@ impl Codex {
             codex: self.clone(),
             binding,
             bootstrap: opened.response,
+            reasoning_defaults: opened.reasoning_defaults,
             rollout_path: opened.rollout_path,
             initial_events: std::sync::Mutex::new(Some(opened.events)),
         })
@@ -251,6 +264,12 @@ impl Thread {
         let mut settings = self.bootstrap.clone();
         settings["sandboxPolicy"] = settings["sandbox"].clone();
         settings["effort"] = settings["reasoningEffort"].clone();
+        // Native start/resume responses omit summary. Settings notifications include it.
+        if let Some(summary) = &self.reasoning_defaults.summary
+            && settings.get("summary").is_none()
+        {
+            settings["summary"] = json!(summary);
+        }
         settings
     }
 

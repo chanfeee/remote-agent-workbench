@@ -102,10 +102,14 @@ pub fn session_event(event: &Value, thread: &str) -> Option<SessionEvent> {
     {
         return None;
     }
-    public_event(event)
+    project(event, Some(thread))
 }
 
 pub fn public_event(event: &Value) -> Option<SessionEvent> {
+    project(event, None)
+}
+
+fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
     let text = |pointer| {
         event
             .pointer(pointer)
@@ -114,6 +118,11 @@ pub fn public_event(event: &Value) -> Option<SessionEvent> {
             .to_owned()
     };
     if let (Some(id), Some(method)) = (event.get("id"), event["method"].as_str()) {
+        let thread = thread_id(event);
+        let thread_id = thread.map(str::to_owned);
+        let subagent = thread
+            .zip(root)
+            .is_some_and(|(thread, root)| thread != root);
         return Some(
             if matches!(
                 method,
@@ -127,11 +136,15 @@ pub fn public_event(event: &Value) -> Option<SessionEvent> {
                         .and_then(Value::as_str)
                         .unwrap_or("Codex requests approval")
                         .into(),
+                    thread_id,
+                    subagent,
                 }
             } else {
                 SessionEvent::InteractionRequested {
                     request_id: id.to_string(),
                     interaction: crate::interactions::project(event),
+                    thread_id,
+                    subagent,
                 }
             },
         );
@@ -258,6 +271,12 @@ pub fn settings(thread: &str, options: SessionSettings) -> Value {
     }
     if let Some(effort) = options.effort {
         value["effort"] = json!(effort);
+    }
+    if let Some(service_tier) = options.service_tier {
+        value["serviceTier"] = json!(service_tier);
+    }
+    if let Some(summary) = options.summary {
+        value["summary"] = json!(summary);
     }
     if let Some(preset) = options.permissions {
         let (permissions, approval) = match preset {

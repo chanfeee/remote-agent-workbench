@@ -2,7 +2,7 @@ use super::LocalRuntime;
 use crate::ClientError;
 use remote_codex_adapter::{
     engine::trace::Turn,
-    thread::{OperationKind, Prepared},
+    thread::{OperationKind, Prepared, Thread},
 };
 use remote_codex_protocol::Fault;
 use serde_json::Value;
@@ -29,18 +29,27 @@ pub(super) async fn request(
         ));
     }
     let generation = runtime.current().map_err(ClientError::into_fault)?;
-    let interrupted = if method == "turn/interrupt" {
+    let is_descendant = if Thread::allows_descendant(method)
+        && let Some(target) = params["threadId"].as_str()
+        && target != runtime.binding.session.id
+    {
+        generation.permissions.contains(target).await?
+    } else {
+        false
+    };
+    let interrupted = if method == "turn/interrupt" && !is_descendant {
         params["turnId"].as_str().map(str::to_owned)
     } else {
         None
     };
     let plan_change =
         method == "thread/settings/update" && params["collaborationMode"]["mode"] == "plan";
-    let prepared = generation.native.prepare(
+    let prepared = generation.native.prepare_with_scope(
         method,
         params,
         runtime.has_history.load(Ordering::Acquire),
         generation.skills.mappings(),
+        is_descendant,
     )?;
     // Serialize explicit goal controls with automatic suspension and recovery.
     let goal_change = matches!(method, "thread/goal/set" | "thread/goal/clear");

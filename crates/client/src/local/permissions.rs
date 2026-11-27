@@ -38,9 +38,17 @@ impl Permissions {
         full_access: bool,
     ) -> Result<(), Fault> {
         let mut state = self.state.lock().map_err(|_| invalid())?;
-        *state = State::default();
-        state.channel = channel.into();
-        state.thread = thread.into();
+        let native = if state.channel == channel && state.thread == thread {
+            state.native.take()
+        } else {
+            None
+        };
+        *state = State {
+            channel: channel.into(),
+            thread: thread.into(),
+            native,
+            ..State::default()
+        };
         state.grant = full_access.then(|| state.grant());
         Ok(())
     }

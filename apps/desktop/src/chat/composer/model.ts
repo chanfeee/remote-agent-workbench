@@ -1,5 +1,5 @@
 import type { ComposerMode, SessionAction } from '../../bridge/session';
-import type { Goal, Model } from '../../bridge/types';
+import type { Goal, Model, Settings } from '../../bridge/types';
 
 /** Presentation state shared by a local draft and an acknowledged native session. */
 export interface ComposerState {
@@ -12,7 +12,7 @@ export interface ComposerState {
   canReconnect?: boolean;
   models: Model[];
   settingsState?: 'loading' | 'error' | 'ready';
-  settings: {
+  settings: Pick<Settings, 'service_tier' | 'summary' | 'plan_effort'> & {
     mode: 'agent' | 'plan';
     model: string | null;
     effort: string | null;

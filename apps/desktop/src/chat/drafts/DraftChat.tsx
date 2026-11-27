@@ -36,7 +36,15 @@ export function DraftChat({
   if (!draft) return null;
   const action = async (action: SessionAction) => {
     if (action.action === 'settings')
-      store.update(draftKey, (value) => ({ ...value, settings: { ...value.settings, ...action.settings } }));
+      store.update(draftKey, (value) => {
+        const { effort, ...settings } = action.settings;
+        const plan = (settings.mode ?? value.settings.mode) === 'plan';
+        return {
+          ...value,
+          settings: { ...value.settings, ...settings, ...(!plan && effort ? { effort } : {}) },
+          planEffort: plan ? (effort ?? value.planEffort) : value.planEffort,
+        };
+      });
     else if (action.action === 'submit' || action.action === 'goal') await submit(draftKey, action);
   };
   const state: ComposerState = {
@@ -51,7 +59,13 @@ export function DraftChat({
     settings: {
       mode: draft.settings.mode ?? 'agent',
       model: draft.settings.model ?? defaults?.settings.model ?? null,
-      effort: draft.settings.effort ?? defaults?.settings.effort ?? null,
+      effort:
+        (draft.mode === 'plan' ? (draft.planEffort ?? defaults?.settings.plan_effort) : draft.settings.effort) ??
+        defaults?.settings.effort ??
+        null,
+      service_tier:
+        draft.settings.service_tier === undefined ? defaults?.settings.service_tier : draft.settings.service_tier,
+      summary: draft.settings.summary ?? defaults?.settings.summary,
       full_access: draft.settings.permissions
         ? draft.settings.permissions === 'full_access'
         : (defaults?.settings.full_access ?? null),

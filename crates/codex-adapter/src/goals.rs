@@ -47,6 +47,14 @@ pub fn read(value: &Value) -> Result<Option<Goal>, Fault> {
         .map_err(|_| Fault::new("INVALID_NATIVE_GOAL", "Codex returned an invalid goal."))
 }
 impl Thread {
+    pub fn plan_effort(&self) -> Option<&str> {
+        self.reasoning_defaults.plan_effort.as_deref()
+    }
+
+    pub fn configured_agent_effort(&self) -> Option<&str> {
+        self.reasoning_defaults.effort.as_deref()
+    }
+
     pub async fn pause_goal_for_recovery(&self) -> Result<(), Fault> {
         if self
             .goal()
@@ -76,6 +84,14 @@ impl Thread {
         )
     }
 }
+pub fn current_mode(settings: &Value) -> CollaborationMode {
+    if settings["collaborationMode"]["mode"] == "plan" {
+        CollaborationMode::Plan
+    } else {
+        CollaborationMode::Agent
+    }
+}
+
 pub fn mode(settings: &Value, mode: CollaborationMode) -> Value {
     json!({"mode":if mode == CollaborationMode::Plan {"plan"} else {"default"},
         "settings":{"model":settings["model"],"reasoning_effort":settings["effort"],"developer_instructions":null}})

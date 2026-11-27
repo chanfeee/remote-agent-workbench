@@ -33,6 +33,9 @@ export interface Settings {
   mode: 'agent' | 'plan';
   model: string;
   effort: string | null;
+  service_tier?: string | null;
+  summary?: string | null;
+  plan_effort?: string | null;
   full_access: boolean;
   approval_policy: string;
   reviewer: string;
@@ -155,8 +158,20 @@ export type SessionEvent =
     }
   | { type: 'tool_output'; item_id: string; turn_id: string; text: string }
   | { type: 'tool_changed'; item: ToolItem; turn_id: string }
-  | { type: 'approval_requested'; request_id: string; description: string }
-  | { type: 'interaction_requested'; request_id: string; interaction: Interaction }
+  | {
+      type: 'approval_requested';
+      request_id: string;
+      description: string;
+      thread_id?: string | null;
+      subagent?: boolean;
+    }
+  | {
+      type: 'interaction_requested';
+      request_id: string;
+      interaction: Interaction;
+      thread_id?: string | null;
+      subagent?: boolean;
+    }
   | { type: 'interaction_required'; request_id: string; kind: string }
   | { type: 'interaction_resolved'; request_id: string }
   | { type: 'turn_started'; id: string; timing: TurnTiming }

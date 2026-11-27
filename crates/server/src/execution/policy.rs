@@ -1,5 +1,6 @@
 use crate::{Result, config::Runtime};
-use remote_codex_protocol::{Fault, SessionPermissions};
+pub(super) use remote_codex_protocol::writable_open;
+use remote_codex_protocol::{Fault, SessionPermissions, filesystem_write};
 use serde_json::Value;
 
 pub(super) fn validate(
@@ -39,11 +40,7 @@ pub(super) fn validate(
             "only execution environment methods are permitted",
         ));
     }
-    let writes_file = matches!(
-        method,
-        "fs/writeFile" | "fs/createDirectory" | "fs/remove" | "fs/copy" | "fs/writeBlock"
-    ) || (method == "fs/open" && writable_open(&message["params"]));
-    if writes_file
+    if filesystem_write(message)
         && !runtime.unrestricted
         && !full_access
         && !managed(&message["params"]["sandbox"])
@@ -86,31 +83,12 @@ pub(super) fn validate(
     Ok(())
 }
 
-pub(super) fn writable_open(params: &Value) -> bool {
-    params["mode"] != "read"
-        || [
-            "write",
-            "replace",
-            "create",
-            "createNew",
-            "append",
-            "truncate",
-        ]
-        .iter()
-        .any(|flag| !matches!(params.get(*flag), None | Some(Value::Bool(false))))
-}
-
 pub(super) fn matches_permissions(
     grant: &SessionPermissions,
     channel: &str,
     message: &Value,
 ) -> bool {
-    match message["method"].as_str() {
-        Some("fs/open" | "fs/writeBlock") => {
-            grant.channel == channel && !grant.id.is_empty() && !grant.thread.is_empty()
-        }
-        _ => grant.matches(channel, message),
-    }
+    grant.matches(channel, message)
 }
 
 fn managed(sandbox: &Value) -> bool {

@@ -9,11 +9,17 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 pub(super) fn start(runtime: &Arc<LocalRuntime>) -> Result<()> {
     let generation = runtime.current()?;
-    runtime
-        .intent
-        .lock()
-        .map_err(|_| ClientError::RemoteResponse)?
-        .settings = generation.native.settings_snapshot();
+    {
+        let mut intent = runtime
+            .intent
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?;
+        intent.agent_effort = generation
+            .native
+            .configured_agent_effort()
+            .map(str::to_owned);
+        intent.observe_settings(generation.native.settings_snapshot());
+    }
     super::usage::start(runtime)?;
     let owner = Arc::downgrade(runtime);
     let task = tokio::spawn(pump(
@@ -179,7 +185,7 @@ async fn process(
                 .intent
                 .lock()
                 .map_err(|_| ClientError::RemoteResponse)?
-                .settings = event["params"]["threadSettings"].clone();
+                .observe_settings(event["params"]["threadSettings"].clone());
         }
         Notice::Closed(Some(error)) => return Err(error.into()),
         Notice::Closed(None) => return Ok(false),

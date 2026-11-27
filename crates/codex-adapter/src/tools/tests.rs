@@ -2,6 +2,41 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn subagent_records_show_the_action_prompt_threads_and_agent_states()
+-> Result<(), Box<dyn std::error::Error>> {
+    let spawn = project(&json!({
+        "id":"spawn", "type":"collabAgentToolCall", "tool":"spawnAgent",
+        "senderThreadId":"parent", "receiverThreadIds":["child"], "prompt":"Review the API",
+        "agentsStates":{"child":{"status":"pendingInit","message":null}}, "status":"inProgress"
+    }))
+    .ok_or("spawn missing")?;
+    assert_eq!(spawn.title, "Subagent · Spawn");
+    assert_eq!(
+        spawn.input.as_deref(),
+        Some("Review the API\n\nFrom parent\n\nTo child")
+    );
+    assert_eq!(spawn.output, "child · starting");
+    assert_eq!(spawn.status, "inProgress");
+    let wait = project(&json!({
+        "id":"wait", "type":"collabAgentToolCall", "tool":"wait", "senderThreadId":"parent",
+        "receiverThreadIds":["child","helper"], "prompt":null, "status":"completed",
+        "agentsStates":{"child":{"status":"completed","message":"API reviewed"},"helper":{"status":"running"}}
+    }))
+    .ok_or("wait missing")?;
+    assert_eq!(wait.title, "Subagent · Wait");
+    assert_eq!(
+        wait.input.as_deref(),
+        Some("From parent\n\nTo child, helper")
+    );
+    assert_eq!(
+        wait.output,
+        "child · completed\nAPI reviewed\n\nhelper · running"
+    );
+    assert_eq!(wait.status, "completed");
+    Ok(())
+}
+
+#[test]
 fn web_actions_keep_queries_links_and_unrecognized_results()
 -> Result<(), Box<dyn std::error::Error>> {
     let search = project(&json!({"id":"search","type":"webSearch","query":"fallback",

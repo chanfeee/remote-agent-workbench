@@ -192,14 +192,17 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
     case 'plan_changed':
       return { ...state, plan: event.plan };
     case 'approval_requested':
-      return {
-        ...state,
-        questions: uniqueQuestion(state.questions, { id: event.request_id, description: event.description }),
-      };
     case 'interaction_requested':
       return {
         ...state,
-        questions: uniqueQuestion(state.questions, { id: event.request_id, interaction: event.interaction }),
+        questions: uniqueQuestion(state.questions, {
+          id: event.request_id,
+          threadId: event.thread_id,
+          subagent: event.subagent,
+          ...(event.type === 'approval_requested'
+            ? { description: event.description }
+            : { interaction: event.interaction }),
+        }),
       };
     case 'interaction_required':
       return { ...state, warning: `Unsupported interaction: ${event.kind}` };

@@ -60,6 +60,9 @@ impl Thread {
                 }
                 current["sandboxPolicy"] = current["sandbox"].clone();
                 current["effort"] = current["reasoningEffort"].clone();
+                if current.get("summary").is_none() {
+                    current["summary"] = self.settings_snapshot()["summary"].clone();
+                }
                 if let Some(field) = mismatched_setting(
                     &current,
                     &params,
@@ -100,6 +103,7 @@ fn mismatched_setting(
     [
         "model",
         "effort",
+        "summary",
         "serviceTier",
         "approvalPolicy",
         "approvalsReviewer",
@@ -138,7 +142,7 @@ mod tests {
     fn recovery_requires_matching_live_permissions_and_preferences() {
         let sandbox =
             json!({"type":"workspaceWrite","writableRoots":["/workspace"],"networkAccess":false});
-        let requested = json!({"model":"test-model","effort":"low","serviceTier":null,
+        let requested = json!({"model":"test-model","effort":"low","summary":"concise","serviceTier":null,
             "approvalPolicy":"on-request","approvalsReviewer":"user","disabledPluginIds":["fixture.plugin"]});
         let mut current = requested.clone();
         current["cwd"] = json!("/workspace");
@@ -156,6 +160,7 @@ mod tests {
             ("cwd", json!("/other")),
             ("model", json!("other-model")),
             ("effort", json!("high")),
+            ("summary", json!("detailed")),
             ("serviceTier", json!("fast")),
             ("approvalPolicy", json!("never")),
             ("approvalsReviewer", json!("auto_review")),

@@ -84,13 +84,12 @@ impl Thread {
 }
 pub fn settings(value: &Value) -> ConfirmedSettings {
     ConfirmedSettings {
-        mode: if value["collaborationMode"]["mode"] == "plan" {
-            remote_codex_core::goals::CollaborationMode::Plan
-        } else {
-            remote_codex_core::goals::CollaborationMode::Agent
-        },
+        mode: crate::goals::current_mode(value),
         model: text(value, "model"),
         effort: value["effort"].as_str().map(str::to_owned),
+        service_tier: value["serviceTier"].as_str().map(str::to_owned),
+        summary: value["summary"].as_str().map(str::to_owned),
+        plan_effort: None,
         full_access: value["sandboxPolicy"]["type"] == "dangerFullAccess",
         approval_policy: value["approvalPolicy"].as_str().unwrap_or("custom").into(),
         reviewer: value["approvalsReviewer"].as_str().unwrap_or("user").into(),

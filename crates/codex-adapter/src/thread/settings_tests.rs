@@ -55,6 +55,43 @@ fn model_changes_preserve_native_fields_and_null_service_tier() -> TestResult {
 }
 
 #[test]
+fn desktop_preferences_distinguish_standard_from_an_unchanged_tier() -> TestResult {
+    use remote_codex_core::session::{SessionEvent, SessionSettings};
+
+    for (input, expected) in [
+        (json!({"summary":"detailed"}), None),
+        (
+            json!({"service_tier":null,"summary":"detailed"}),
+            Some(Value::Null),
+        ),
+        (
+            json!({"service_tier":"priority","summary":"detailed"}),
+            Some(json!("priority")),
+        ),
+    ] {
+        let options: SessionSettings = serde_json::from_value(input.clone())?;
+        assert_eq!(
+            serde_json::to_value(&options)?.get("service_tier"),
+            input.get("service_tier")
+        );
+        let params = crate::events::settings("thread", options);
+        assert_eq!(params.get("serviceTier"), expected.as_ref());
+        assert_eq!(params["summary"], "detailed");
+        prepare_thread("thread/settings/update", &params, &binding()?)?;
+    }
+    let event = json!({"method":"thread/settings/updated","params":{"threadId":"thread",
+        "threadSettings":{"serviceTier":"priority","summary":"detailed"}}});
+    let Some(SessionEvent::SettingsChanged { settings }) =
+        crate::events::session_event(&event, "thread")
+    else {
+        return Err("missing settings event".into());
+    };
+    assert_eq!(settings.service_tier.as_deref(), Some("priority"));
+    assert_eq!(settings.summary.as_deref(), Some("detailed"));
+    Ok(())
+}
+
+#[test]
 fn thread_updates_cannot_rebind_or_expand_execution_authority() -> TestResult {
     for (key, value) in [
         ("cwd", json!("/local/project")),
@@ -98,7 +135,11 @@ fn defaults_target_local_codex_and_preserve_optimistic_version() -> TestResult {
         {"keyPath":"daybreak", "value":true, "mergeStrategy":"replace"},
         {"keyPath":"profiles.work.daybreak", "value":false, "mergeStrategy":"replace"},
         {"keyPath":"model_reasoning_effort", "value":"xhigh", "mergeStrategy":"replace"},
-        {"keyPath":"profiles.work.service_tier", "value":null, "mergeStrategy":"upsert"}
+        {"keyPath":"profiles.work.service_tier", "value":null, "mergeStrategy":"upsert"},
+        {"keyPath":"agents.default_subagent_model", "value":"gpt-6-astra", "mergeStrategy":"replace"},
+        {"keyPath":"agents.default_subagent_reasoning_effort", "value":"low", "mergeStrategy":"replace"},
+        {"keyPath":"profiles.work.agents.default_subagent_model", "value":"gpt-6-astra", "mergeStrategy":"replace"},
+        {"keyPath":"profiles.work.agents.default_subagent_reasoning_effort", "value":"high", "mergeStrategy":"replace"}
     ], "expectedVersion":"original-version", "filePath":null, "reloadUserConfig":true});
     let edits = params["edits"].clone();
     prepare_config("config/batchWrite", &mut params, &binding()?)?;
@@ -120,6 +161,8 @@ fn config_batches_reject_unsafe_edits_before_any_forwarding() -> TestResult {
         "profiles.work",
         "profiles.work.sandbox_mode",
         "model.extra",
+        "agents.max_threads",
+        "profiles.work.agents.max_threads",
     ] {
         let mut params = json!({"edits":[
             {"keyPath":"model", "value":"gpt-6-astra", "mergeStrategy":"replace"},

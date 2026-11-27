@@ -79,10 +79,63 @@ pub fn project(value: &Value) -> Option<ToolItem> {
             formatted(&value["arguments"])
         }
         "webSearch" => web_search(value, &mut item),
+        "collabAgentToolCall" => collab_agent(value, &mut item),
         _ => return None,
     };
     item.input = (!input.trim().is_empty()).then_some(input);
     Some(item)
+}
+
+fn collab_agent(value: &Value, item: &mut ToolItem) -> String {
+    let action = match text(value, "tool") {
+        "spawnAgent" => "Spawn",
+        "sendInput" => "Send input",
+        "resumeAgent" => "Resume",
+        "wait" => "Wait",
+        "closeAgent" => "Close",
+        "sendMessage" => "Send message",
+        "followupTask" => "Follow-up task",
+        "interruptAgent" => "Interrupt",
+        "listAgents" => "List agents",
+        other => other,
+    };
+    item.title = joined(["Subagent".into(), action.into()], " · ");
+    item.output = joined(
+        value["agentsStates"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, state)| {
+                let status = match text(state, "status") {
+                    "pendingInit" => "starting",
+                    "notFound" => "not found",
+                    status => status,
+                };
+                let heading = joined([id.clone(), status.into()], " · ");
+                joined([heading, text(state, "message").into()], "\n")
+            }),
+        "\n\n",
+    );
+    let sender = text(value, "senderThreadId");
+    let receivers: Vec<_> = array(&value["receiverThreadIds"])
+        .filter_map(Value::as_str)
+        .collect();
+    joined(
+        [
+            text(value, "prompt").into(),
+            if sender.is_empty() {
+                String::new()
+            } else {
+                format!("From {sender}")
+            },
+            if receivers.is_empty() {
+                String::new()
+            } else {
+                format!("To {}", receivers.join(", "))
+            },
+        ],
+        "\n\n",
+    )
 }
 
 fn web_search(value: &Value, item: &mut ToolItem) -> String {

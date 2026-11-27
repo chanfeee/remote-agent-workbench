@@ -1,6 +1,6 @@
 use super::SessionHandle;
 use crate::ClientError;
-use remote_codex_adapter::gateway::Backend;
+use remote_codex_adapter::{gateway::Backend, thread::Thread};
 use remote_codex_protocol::Fault;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -121,18 +121,22 @@ impl Backend for TerminalSessions {
             let previous = {
                 let mut slot = self.previous.lock().map_err(|_| state_error())?;
                 if slot.as_ref().is_none_or(|s| s.session().id != id) {
-                    return Err(Fault::new(
-                        "SESSION_MISMATCH",
-                        "thread does not belong to this terminal",
-                    ));
-                }
-                if method == "thread/unsubscribe" {
+                    None
+                } else if method == "thread/unsubscribe" {
                     slot.take()
                 } else {
                     slot.clone()
                 }
-            }
-            .ok_or_else(state_error)?;
+            };
+            let Some(previous) = previous else {
+                if Thread::allows_descendant(method) {
+                    return current.runtime.request(method, params).await;
+                }
+                return Err(Fault::new(
+                    "SESSION_MISMATCH",
+                    "thread does not belong to this terminal",
+                ));
+            };
             if method == "thread/unsubscribe" {
                 previous.close().await;
                 return Ok(json!({"status":"unsubscribed"}));

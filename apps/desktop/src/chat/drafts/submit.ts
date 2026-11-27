@@ -24,7 +24,7 @@ export async function submitDraft(
         : structuredClone(action),
     text: action.action === 'submit' ? action.text : action.goal.action === 'set' ? action.goal.objective : draft.text,
     mode: draft.mode,
-    settings: { ...draft.settings },
+    settings: { ...draft.settings, effort: draft.mode === 'plan' ? draft.planEffort : draft.settings.effort },
     sentAt: Math.floor(Date.now() / 1000),
   };
   store.update(key, (current) => ({

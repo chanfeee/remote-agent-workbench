@@ -225,18 +225,31 @@ impl LocalRuntime {
             self.pause_goal_locked().await?;
         }
         let generation = self.current()?;
-        let mut snapshot = self
-            .intent
-            .lock()
-            .map_err(|_| ClientError::RemoteResponse)?
-            .settings
-            .clone();
+        let (mut snapshot, agent_effort) = {
+            let intent = self
+                .intent
+                .lock()
+                .map_err(|_| ClientError::RemoteResponse)?;
+            (intent.settings.clone(), intent.agent_effort.clone())
+        };
+        if goals::current_mode(&snapshot) == mode {
+            self.action(remote_codex_adapter::thread::action::Action::Settings(
+                settings,
+            ))
+            .await?;
+            return Ok(());
+        }
         if let Some(model) = &settings.model {
             snapshot["model"] = json!(model);
         }
-        if let Some(effort) = &settings.effort {
-            snapshot["effort"] = json!(effort);
-        }
+        let effort = settings.effort.as_deref().or_else(|| match mode {
+            CollaborationMode::Plan => generation
+                .native
+                .plan_effort()
+                .or(snapshot["effort"].as_str()),
+            CollaborationMode::Agent => agent_effort.as_deref(),
+        });
+        snapshot["effort"] = json!(effort);
         let mut params = events::settings(&self.binding.session.id, settings);
         params["collaborationMode"] = goals::mode(&snapshot, mode);
         let expected_mode = params["collaborationMode"]["mode"].clone();
@@ -273,7 +286,7 @@ impl LocalRuntime {
         self.intent
             .lock()
             .map_err(|_| ClientError::RemoteResponse)?
-            .settings = confirmed.clone();
+            .observe_settings(confirmed.clone());
         let _ = self.events.send(SessionEvent::SettingsChanged {
             settings: remote_codex_adapter::desktop::settings(&confirmed),
         });

@@ -90,6 +90,28 @@ async fn restored_permissions_remain_bound_to_one_channel_and_thread() -> TestRe
 }
 
 #[tokio::test]
+async fn streaming_file_writes_use_the_confirmed_channel_grant() -> TestResult {
+    let permissions = setup()?;
+    permissions.restore("channel", "thread", true)?;
+    for message in [
+        json!({"method":"fs/open","params":{"mode":"write"}}),
+        json!({"method":"fs/open","params":{"mode":"read","append":true}}),
+        json!({"method":"fs/writeBlock","params":{"handleId":"stream"}}),
+    ] {
+        let grant = permissions
+            .authorization(&message)
+            .await?
+            .ok_or("missing grant")?;
+        assert_eq!(grant.thread, "thread");
+        assert!(grant.matches("channel", &message));
+        assert!(!grant.matches("other", &message));
+    }
+    let read = json!({"method":"fs/open","params":{"mode":"read","write":false}});
+    assert!(permissions.authorization(&read).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn native_ancestry_scopes_children_and_revocation_to_the_current_generation() -> TestResult {
     use remote_codex_adapter::program::Launch;
     use std::os::unix::fs::PermissionsExt;
@@ -149,6 +171,8 @@ done
         assert!(permissions.authorization(&child).await?.is_some());
         permissions.begin(Some(false), true)?;
         assert!(permissions.authorization(&child).await?.is_none());
+        permissions.restore("channel", "thread", false)?;
+        assert!(permissions.contains("grandchild").await?);
         permissions.restore("new-channel", "thread", true)?;
         assert!(!permissions.contains("grandchild").await?);
         assert!(permissions.authorization(&child).await?.is_none());

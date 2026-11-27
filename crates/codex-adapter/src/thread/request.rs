@@ -37,9 +37,27 @@ impl Thread {
     pub fn prepare(
         &self,
         method: &str,
+        params: Value,
+        persisted: bool,
+        skills: &BTreeMap<String, String>,
+    ) -> Result<Prepared, Fault> {
+        self.prepare_with_scope(method, params, persisted, skills, false)
+    }
+
+    pub fn allows_descendant(method: &str) -> bool {
+        matches!(
+            method,
+            "thread/read" | "thread/turns/list" | "thread/items/list" | "turn/interrupt"
+        )
+    }
+
+    pub fn prepare_with_scope(
+        &self,
+        method: &str,
         mut params: Value,
         persisted: bool,
         skills: &BTreeMap<String, String>,
+        is_descendant: bool,
     ) -> Result<Prepared, Fault> {
         if method == "initialize" {
             return Ok(Prepared::Immediate(self.codex.initialized.clone()));
@@ -51,8 +69,11 @@ impl Thread {
                 json!({"data":[self.binding.session.id],"nextCursor":null})
             }));
         }
+        let target = params["threadId"].as_str();
+        let is_child = target != Some(&self.binding.session.id);
         if (method.starts_with("thread/") || method.starts_with("turn/"))
-            && params["threadId"].as_str() != Some(&self.binding.session.id)
+            && is_child
+            && !(target.is_some() && is_descendant && Self::allows_descendant(method))
         {
             return Err(Fault::new(
                 "SESSION_MISMATCH",
@@ -62,7 +83,7 @@ impl Thread {
         if method == "thread/unsubscribe" {
             return Ok(Prepared::Immediate(json!({"status":"unsubscribed"})));
         }
-        if matches!(method, "thread/turns/list" | "thread/items/list") && !persisted {
+        if !is_child && !persisted && matches!(method, "thread/turns/list" | "thread/items/list") {
             return Ok(Prepared::Immediate(
                 json!({"data":[],"nextCursor":null,"backwardsCursor":null}),
             ));
