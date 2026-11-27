@@ -1,7 +1,7 @@
 import Editor, { DiffEditor, loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { registerEditor } from './editorView';
 import { useTransferLock } from '../transfers/store';
 import { ErrorText, Modal } from '../ui/controls';
@@ -23,6 +23,34 @@ const options: monaco.editor.IStandaloneEditorConstructionOptions = {
   fixedOverflowWidgets: true,
   scrollbar: { verticalScrollbarSize: 7, horizontalScrollbarSize: 7, useShadows: false },
 };
+
+function ConflictDiff({ original, modified, theme }: { original: string; modified: string; theme: string }) {
+  const instance = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
+  useLayoutEffect(
+    () => () => {
+      const editor = instance.current;
+      const model = editor?.getModel();
+      // Detach the models before the React wrapper disposes its editor.
+      editor?.setModel(null);
+      model?.original.dispose();
+      model?.modified.dispose();
+    },
+    [],
+  );
+  return (
+    <DiffEditor
+      loading={<EditorSkeleton />}
+      theme={theme}
+      original={original}
+      modified={modified}
+      options={{ ...options, readOnly: true, renderSideBySide: true, renderOverviewRuler: false }}
+      onMount={(editor) => {
+        instance.current = editor;
+      }}
+    />
+  );
+}
+
 export default function EditorSurface({
   active,
   dark,
@@ -125,13 +153,7 @@ export default function EditorSurface({
             <span>Your edits</span>
           </div>
           <div className="conflict-editor">
-            <DiffEditor
-              loading={<EditorSkeleton />}
-              theme={theme}
-              original={active.conflict.text}
-              modified={active.text}
-              options={{ ...options, readOnly: true, renderSideBySide: true, renderOverviewRuler: false }}
-            />
+            <ConflictDiff key={active.key} original={active.conflict.text} modified={active.text} theme={theme} />
           </div>
           <div className="actions">
             <button onClick={() => onDiscardConflict(active.key)}>Discard my edits</button>

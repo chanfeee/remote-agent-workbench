@@ -10,7 +10,7 @@ const pdfAssets = ['cmaps', 'standard_fonts', 'wasm'].flatMap((directory) =>
     .filter((entry) => entry.isFile())
     .map((entry) => `${directory}/${entry.name}`),
 );
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     {
@@ -31,5 +31,6 @@ export default defineConfig({
   ],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  ...(mode === 'test' && { cacheDir: '../../.artifacts/test/desktop-unit/vite' }),
   build: { target: 'safari15', chunkSizeWarningLimit: 2000 },
-});
+}));

@@ -1,0 +1,342 @@
+import { Tooltip } from 'radix-ui';
+import { useCallback, useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { call, openLink } from '../../src/bridge/client';
+import { emptyTiming, type SessionAction } from '../../src/bridge/session';
+import type { SessionSnapshot, ToolItem } from '../../src/bridge/types';
+import { Chat } from '../../src/chat/Chat';
+import { ConversationLoading } from '../../src/chat/ConversationLoading';
+import { Questions } from '../../src/chat/Questions';
+import { initialChat, type ChatState, type ChatUpdate } from '../../src/chat/state';
+import { ToolMessage } from '../../src/chat/ToolMessage';
+import { render } from './render';
+import '../../src/styles/chat.css';
+import '../../src/styles/composer.css';
+import '../../src/styles/controls.css';
+
+vi.mock(import('../../src/bridge/client'), async (original) => ({
+  ...(await original()),
+  call: vi.fn(),
+  openLink: vi.fn().mockResolvedValue(undefined),
+}));
+const invoke = vi.mocked(call);
+const noop = async () => {};
+let session = 0;
+beforeEach(() => {
+  invoke.mockReset();
+  vi.mocked(openLink).mockClear();
+});
+afterEach(() => vi.restoreAllMocks());
+
+function mountChat(overrides: Partial<ChatState> = {}) {
+  const initial = {
+    ...initialChat(
+      {
+        id: 'fixture-' + ++session,
+        title: 'Fixture',
+        cwd: '/project',
+        created_at: 1,
+        updated_at: 1,
+        archived: false,
+        state: 'idle',
+      },
+      'fixture',
+      {
+        mode: 'agent',
+        model: 'fixture',
+        effort: 'medium',
+        full_access: false,
+        approval_policy: 'on-request',
+        reviewer: 'user',
+      },
+      [],
+    ),
+    ...overrides,
+  };
+  const snapshot: SessionSnapshot = {
+    status: initial.status,
+    goal: initial.goal,
+    plan: initial.plan,
+    settings: initial.settings,
+    environment: initial.environment,
+    turn: initial.turn,
+    current_turn: null,
+    pending: [],
+    closed: initial.closed,
+  };
+  invoke.mockResolvedValue(snapshot);
+  const action = vi.fn<(action: SessionAction) => Promise<void>>().mockResolvedValue(undefined);
+  const history = vi.fn(noop);
+  const freshPlan = vi.fn(noop);
+  const resume = vi.fn();
+  const report = vi.fn();
+  function Fixture() {
+    const [chat, setChat] = useState(initial);
+    const update = useCallback<ChatUpdate>(
+      (change) => setChat((previous) => (typeof change === 'function' ? change(previous) : { ...previous, ...change })),
+      [],
+    );
+    return (
+      <Tooltip.Provider>
+        <Chat
+          chat={chat}
+          update={update}
+          onAction={action}
+          onResume={resume}
+          onFreshPlan={freshPlan}
+          onHistory={history}
+          onRevert={noop}
+          onReloadEdit={noop}
+          onDiff={vi.fn()}
+          report={report}
+        />
+      </Tooltip.Provider>
+    );
+  }
+  render(<Fixture />);
+  return { action, history, freshPlan, resume, report, initial };
+}
+
+const plan = { id: 'plan', role: 'assistant', plan: true, complete: true, text: '## Review fixture' } as const;
+
+it('implements an active plan and routes the fresh-context choice separately', async () => {
+  const { action, freshPlan, initial } = mountChat({ messages: [plan] });
+  await page.getByRole('button', { name: 'Implement plan', exact: true }).click();
+  await expect.poll(() => action.mock.calls.length).toBe(1);
+  expect(action).toHaveBeenCalledExactlyOnceWith({ action: 'submit', text: 'Implement the plan.' });
+  await page.getByRole('button', { name: 'Clear context and implement' }).click();
+  expect(freshPlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ session: initial.session }), plan);
+});
+
+it('enters plan revision through the plan card and returns to the plan actions on cancel', async () => {
+  const { action } = mountChat({ messages: [plan] });
+  await page.getByRole('button', { name: 'Continue planning' }).click();
+  await expect
+    .element(page.getByRole('textbox', { name: 'Message Codex' }))
+    .toHaveAttribute('placeholder', 'What would you like to change in the plan?');
+  expect(action).toHaveBeenCalledExactlyOnceWith({ action: 'settings', settings: { mode: 'plan' } });
+  await page.getByRole('button', { name: 'Cancel plan revision' }).click();
+  await expect.element(page.getByRole('button', { name: 'Continue planning' })).toBeVisible();
+});
+
+it('lets a retryable history error and a closed session use their distinct recovery actions', async () => {
+  const { history, resume } = mountChat({
+    historyError: { message: 'Fixture history is unavailable', cursor: null },
+    closed: true,
+  });
+  await page.getByRole('button', { name: 'Retry loading history' }).click();
+  expect(history).toHaveBeenCalledOnce();
+  await expect.element(page.getByRole('textbox', { name: 'Message Codex' })).not.toBeInTheDocument();
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  expect(resume).toHaveBeenCalledOnce();
+});
+
+it('offers explicit recovery and preserves a replacement message after a recovery submission fails', async () => {
+  const { action } = mountChat({
+    environment: {
+      status: 'action_required',
+      code: 'RECOVERY_RETRIES_EXHAUSTED',
+      message: 'Connection needs attention',
+    },
+  });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  expect(action).toHaveBeenCalledWith({ action: 'retry' });
+  action.mockRejectedValueOnce(new Error('Fixture is still offline'));
+  const input = page.getByRole('textbox', { name: 'Message Codex' });
+  await input.fill('Replace the message');
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await expect.element(page.getByText('Fixture is still offline', { exact: true })).toBeVisible();
+  await expect.element(input).toHaveValue('Replace the message');
+});
+
+it('confirms Full Access before requesting a change and applies auto-review separately', async () => {
+  const { action } = mountChat();
+  const permissions = page.getByRole('button', { name: 'Permissions', exact: true });
+  const chooseFull = async () => {
+    await permissions.click();
+    await page.getByRole('button', { name: /^Full Access/ }).click();
+  };
+  await chooseFull();
+  const dialog = page.getByRole('dialog', { name: 'Enable Full Access?' });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  expect(action).not.toHaveBeenCalled();
+  await chooseFull();
+  await dialog.getByRole('button', { name: 'Enable Full Access' }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(action).toHaveBeenCalledExactlyOnceWith({ action: 'settings', settings: { permissions: 'full_access' } });
+  await permissions.click();
+  await page.getByRole('button', { name: /^Auto-review/ }).click();
+  expect(action).toHaveBeenLastCalledWith({
+    action: 'settings',
+    settings: { permissions: 'workspace', reviewer: 'auto_review' },
+  });
+});
+
+it('chooses a model and reasoning effort and trims a custom model ID', async () => {
+  const { action } = mountChat({
+    models: [
+      {
+        id: 'fixture',
+        name: 'Primary fixture',
+        description: 'Default',
+        efforts: ['medium', 'high'],
+        default_effort: 'medium',
+      },
+      {
+        id: 'alternate',
+        name: 'Alternate fixture',
+        description: 'Different effort',
+        efforts: ['low'],
+        default_effort: 'low',
+      },
+    ],
+  });
+  const model = page.getByRole('button', { name: 'Model and reasoning' });
+  await model.click();
+  await page.getByRole('button', { name: /^Alternate fixture/ }).click();
+  expect(action).toHaveBeenCalledWith({ action: 'settings', settings: { model: 'alternate', effort: 'low' } });
+  await page.getByRole('button', { name: 'high', exact: true }).click();
+  expect(action).toHaveBeenCalledWith({ action: 'settings', settings: { effort: 'high' } });
+  await model.click();
+  await page.getByRole('button', { name: 'Other model…' }).click();
+  const custom = page.getByRole('textbox', { name: 'Custom model ID' });
+  const use = page.getByRole('button', { name: 'Use model' });
+  await custom.fill('  ');
+  await expect.element(use).toBeDisabled();
+  await custom.fill('  custom-fixture  ');
+  await use.click();
+  expect(action).toHaveBeenLastCalledWith({ action: 'settings', settings: { model: 'custom-fixture' } });
+});
+
+it('opens session status, copies the fixture ID, and refreshes the mocked usage', async () => {
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const { initial } = mountChat();
+  await page.getByRole('button', { name: 'Session status (/status)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Session status' });
+  await dialog.getByRole('button', { name: 'Copy session ID' }).click();
+  expect(copy).toHaveBeenCalledExactlyOnceWith(initial.session.id);
+  await dialog.getByRole('button', { name: 'Refresh session status' }).click();
+  expect(invoke).toHaveBeenCalledWith('session_status', { id: initial.session.id });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it('copies a completed response using a mocked clipboard and opens the message editor from its row', async () => {
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  mountChat({
+    turns: { turn: { id: 'turn', status: 'completed', timing: emptyTiming() } },
+    messages: [
+      { id: 'question', role: 'user', text: 'Fixture prompt', turn: 'turn', canEdit: true },
+      { id: 'answer', role: 'assistant', text: 'Fixture answer', turn: 'turn', phase: 'final_answer' },
+    ],
+  });
+  await page.getByRole('button', { name: 'Copy response' }).click();
+  expect(copy).toHaveBeenCalledExactlyOnceWith('Fixture answer');
+  await page.getByRole('button', { name: 'Edit message', exact: true }).click();
+  await expect.element(page.getByRole('textbox', { name: 'Edit message' })).toHaveValue('Fixture prompt');
+});
+
+it('shows failed conversation-opening actions without opening another window', async () => {
+  const retry = vi.fn();
+  const back = vi.fn();
+  render(
+    <ConversationLoading
+      opening={{
+        id: 'fixture',
+        target: { server: 'fixture', path: '/project' },
+        title: 'Fixture',
+        phase: 'failed',
+        error: 'Fixture cannot open',
+      }}
+      onRetry={retry}
+      onBack={back}
+    />,
+  );
+  await expect.element(page.getByRole('alert').getByText('Fixture cannot open', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
+  expect(retry).toHaveBeenCalledOnce();
+  expect(back).toHaveBeenCalledOnce();
+});
+
+it('loads tool output only on expansion and retries an unsuccessful paginated read', async () => {
+  const tool: ToolItem = {
+    id: 'tool',
+    kind: 'commandExecution',
+    title: 'Fixture operation',
+    input: 'fixture action',
+    output: '',
+    status: 'completed',
+    changes: [],
+    output_source: { session: 'session', turn: 'turn', item: 'tool', cursor: null },
+  };
+  invoke
+    .mockRejectedValueOnce(new Error('Fixture output unavailable'))
+    .mockResolvedValueOnce({ text: 'First output · ', next_offset: 15 })
+    .mockResolvedValueOnce({ text: 'second chunk', next_offset: null });
+  render(<ToolMessage tool={tool} report={vi.fn()} onDiff={vi.fn()} />);
+  const heading = page.getByRole('button', { name: /^Fixture operation/ });
+  await expect.element(heading).toHaveAttribute('aria-expanded', 'false');
+  expect(invoke).not.toHaveBeenCalled();
+  await heading.click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Fixture output unavailable');
+  await page.getByRole('button', { name: 'Retry loading output' }).click();
+  await expect.element(page.getByText('First output · second chunk', { exact: true })).toBeVisible();
+  expect(invoke.mock.calls.map(([, args]) => (args as { offset: number }).offset)).toEqual([0, 0, 15]);
+  await heading.click();
+  await expect.element(page.getByRole('region', { name: 'Tool output' })).not.toBeInTheDocument();
+});
+
+it('opens mock tool links, routes the inline and separate change controls, and collapses details', async () => {
+  const diff = { path: 'fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after\n' };
+  const select = vi.fn();
+  render(
+    <ToolMessage
+      tool={{
+        id: 'fixture-tool',
+        kind: 'fileChange',
+        title: 'Fixture result',
+        input: 'Changed text',
+        output: 'Tool output fixture',
+        changes: [diff],
+        status: 'completed',
+        links: [{ title: 'Fixture reference', url: 'https://example.invalid/reference' }],
+      }}
+      report={vi.fn()}
+      onDiff={select}
+    />,
+  );
+  const tool = page.getByRole('button', { name: /^Fixture result/ });
+  await tool.click();
+  await page.getByRole('link', { name: 'Fixture reference' }).click();
+  expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.invalid/reference');
+  const file = page.getByRole('button', { name: 'fixture.rs' });
+  await file.click();
+  await file.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Open in New Window' }).click();
+  expect(select.mock.calls).toEqual([[diff], [diff, true]]);
+  await tool.click();
+  await expect.element(file).not.toBeInTheDocument();
+});
+
+it('opens the mocked MCP authorization URL and submits the user acknowledgement', async () => {
+  const action = vi.fn().mockResolvedValue(undefined);
+  const url = 'https://example.invalid/auth';
+  render(
+    <Questions
+      questions={[
+        { id: 'mcp-auth', interaction: { kind: 'mcp_url', server: 'fixture', message: 'Authorize fixture', url } },
+      ]}
+      onAction={action}
+    />,
+  );
+  await page.getByRole('button', { name: 'Open authorization page' }).click();
+  expect(openLink).toHaveBeenCalledExactlyOnceWith(url);
+  await page.getByRole('button', { name: 'Continue' }).click();
+  expect(action).toHaveBeenCalledExactlyOnceWith({
+    action: 'interact',
+    request: 'mcp-auth',
+    answer: { action: 'accept', values: {} },
+  });
+});

@@ -1,0 +1,123 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { page } from 'vitest/browser';
+import { call } from '../../src/bridge/client';
+import { defaultAppPreferences } from '../../src/bridge/preferences';
+import { GeneralSettings } from '../../src/settings/GeneralSettings';
+import { acceptPreferences } from '../../src/settings/preferences';
+import { ServerDialog } from '../../src/settings/ServerDialog';
+import { server } from './fixtures';
+import { render } from './render';
+
+vi.mock(import('../../src/bridge/client'), async (original) => ({ ...(await original()), call: vi.fn() }));
+const invoke = vi.mocked(call);
+let revision = 0;
+beforeEach(() => {
+  invoke.mockReset();
+  acceptPreferences({ ...defaultAppPreferences, revision: ++revision });
+});
+
+it('selects a theme, persists only the changed preference, and updates the selected button', async () => {
+  invoke.mockResolvedValue({ ...defaultAppPreferences, revision: ++revision, theme: 'dark' });
+  const report = vi.fn();
+  render(<GeneralSettings report={report} />);
+  const dark = page.getByRole('button', { name: 'Dark' });
+  await dark.click();
+  await expect.element(dark).toHaveAttribute('aria-pressed', 'true');
+  await expect.element(page.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed', 'false');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('app_preferences', { patch: { theme: 'dark' } });
+  expect(report).not.toHaveBeenCalled();
+});
+
+it('rolls back a conversation detail toggle and reports a failed save', async () => {
+  const failure = new Error('Preferences no longer writable');
+  invoke.mockRejectedValue(failure);
+  const report = vi.fn();
+  render(<GeneralSettings report={report} />);
+  const toggle = page.getByRole('switch', { name: /^Weekly limit/ });
+  await expect.element(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect.poll(() => report.mock.calls.length).toBe(1);
+  expect(report).toHaveBeenCalledWith(failure);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('app_preferences', { patch: { weekly_limit: true } });
+  await expect.element(toggle).not.toBeChecked();
+});
+
+it('validates required server fields and saves a direct connection without a proxy setting', async () => {
+  const saved = vi.fn();
+  invoke.mockResolvedValue(undefined);
+  render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
+  const add = page.getByRole('button', { name: 'Add server' });
+  await add.click();
+  expect(invoke).not.toHaveBeenCalled();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
+  await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
+  await expect.element(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue(22);
+  await expect.element(page.getByRole('textbox', { name: 'Remote proxy URL' })).not.toBeInTheDocument();
+  await add.click();
+  await expect.poll(() => saved.mock.calls.length).toBe(1);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('server_save', {
+    operationId: expect.any(String),
+    input: {
+      name: 'Fixture server',
+      address: 'tester@fixture.invalid',
+      port: 22,
+      identity: null,
+      password: null,
+      settings: expect.arrayContaining([['proxy.mode', 'direct']]),
+    },
+  });
+});
+
+it('requires a valid proxy URL and keeps server inputs after a failed connection', async () => {
+  invoke.mockRejectedValue(new Error('Fixture connection failed'));
+  const saved = vi.fn();
+  render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
+  const address = page.getByRole('textbox', { name: 'SSH address' });
+  await address.fill('tester@fixture.invalid');
+  await page.getByRole('checkbox', { name: 'Use a proxy for remote commands' }).click();
+  const proxy = page.getByRole('textbox', { name: 'Remote proxy URL' });
+  await proxy.fill('not a URL');
+  const add = page.getByRole('button', { name: 'Add server' });
+  await add.click();
+  expect(invoke).not.toHaveBeenCalled();
+  await proxy.fill('http://proxy.invalid:8080');
+  await add.click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Fixture connection failed');
+  await expect.element(address).toHaveValue('tester@fixture.invalid');
+  await expect.element(proxy).toHaveValue('http://proxy.invalid:8080');
+  expect(saved).not.toHaveBeenCalled();
+  expect(invoke.mock.calls[0]).toEqual([
+    'server_save',
+    expect.objectContaining({
+      input: expect.objectContaining({
+        settings: expect.arrayContaining([
+          ['proxy.mode', 'custom'],
+          ['env.https_proxy', 'http://proxy.invalid:8080'],
+          ['env.http_proxy', 'http://proxy.invalid:8080'],
+        ]),
+      }),
+    }),
+  ]);
+});
+
+it('loads existing server settings, locks identity fields, and saves a revision-checked patch', async () => {
+  invoke
+    .mockResolvedValueOnce({ saved_revision: 7, applied_revision: 7, items: [] })
+    .mockResolvedValueOnce({ identity: null, password_saved: false })
+    .mockResolvedValueOnce(undefined);
+  const saved = vi.fn();
+  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
+  await expect.element(page.getByRole('textbox', { name: 'Name', exact: true })).toBeDisabled();
+  await expect.element(page.getByRole('textbox', { name: 'SSH address' })).toBeDisabled();
+  const save = page.getByRole('button', { name: 'Save settings' });
+  await expect.element(save).toBeEnabled();
+  await page.getByRole('spinbutton', { name: /^Retry attempts/ }).fill('5');
+  await save.click();
+  await expect.poll(() => saved.mock.calls.length).toBe(1);
+  expect(invoke).toHaveBeenCalledWith('server_config', {
+    name: server.name,
+    updates: [['reconnect.max_attempts', '5']],
+    revision: 7,
+  });
+});

@@ -107,6 +107,18 @@ npm run check:frontend --prefix apps/desktop
 This covers formatting, types, tests and the production frontend build. CI also
 builds the isolated desktop E2E application and runs its UI checks.
 
+### Desktop frontend interactions
+
+```sh
+npm --prefix apps/desktop run test:browser:install
+npm --prefix apps/desktop run test:browser
+```
+
+The `frontend` CI job runs these tests on Linux with headless Chromium. The
+Vitest browser configuration uses temporary browser contexts and test fixtures.
+Browser installation, cache and reports are under `.artifacts/test/desktop-browser/`.
+On Linux, pass `-- --with-deps` to the browser install script to install Chromium's system dependencies.
+
 ### Linux VM package tests
 
 The `linux-service-vm` CI job runs the built x86-64 execution-service artifact
