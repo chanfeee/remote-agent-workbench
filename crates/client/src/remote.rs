@@ -22,33 +22,6 @@ pub(crate) struct Remote {
 }
 
 impl Remote {
-    pub(crate) async fn from_transport_with_progress(
-        store: &LocalStore,
-        server: ConnectionRecord,
-        access: ServerAccess,
-        ssh: SshTransport,
-        progress: &impl Fn(crate::progress::PrepareEvent),
-    ) -> Result<Self> {
-        let program = access
-            .service_executable
-            .as_deref()
-            .ok_or(ClientError::Argument(
-                "server is not initialized; run server add with this name",
-            ))?;
-        let root = access
-            .service_root
-            .as_deref()
-            .ok_or(ClientError::RemoteResponse)?;
-        let deferred = crate::servers::start::ensure(&ssh, &server.endpoint, program, root).await?;
-        let remote = Self::attach(store, server, access, ssh).await?;
-        if deferred {
-            progress(crate::progress::PrepareEvent::Stage(
-                crate::progress::PrepareStage::UseRunningService,
-            ));
-        }
-        Ok(remote)
-    }
-
     /// Inspect or configure a running compatible supervisor without replacing
     /// it, so server checks remain available during pending updates.
     pub(crate) async fn connect_running(
@@ -74,7 +47,7 @@ impl Remote {
         Self::attach(store, server, access, ssh).await
     }
 
-    async fn attach(
+    pub(crate) async fn attach(
         store: &LocalStore,
         server: ConnectionRecord,
         access: ServerAccess,

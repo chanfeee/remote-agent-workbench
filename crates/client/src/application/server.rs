@@ -1,11 +1,11 @@
-use super::{Client, ServerStatus};
+use super::{Client, ConnectionSlot, ServerStatus, State};
 #[cfg(unix)]
 use crate::ssh::{ConnectOptions, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint, remote::Remote, servers};
 use serde::Serialize;
-use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Stdio;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServerSummary {
@@ -91,6 +91,7 @@ impl ServerService {
 
     pub async fn add(&self, request: AddServer) -> Result<ServerSummary> {
         let state = &self.client.0;
+        state.ensure_open()?;
         SshEndpoint::parse(&request.address, request.port)?;
         if request.install_key && !state.options.interactive {
             return Err(ClientError::Argument(
@@ -131,11 +132,9 @@ impl ServerService {
         state.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
-        let synchronized = remote.synchronize(&state.store).await;
+        remote.synchronize(&state.store).await?;
         let record = summary(remote.server.clone());
-        let closed = remote.close().await;
-        synchronized?;
-        closed?;
+        state.cache_connection(remote).await?;
         Ok(record)
     }
 
@@ -161,6 +160,7 @@ impl ServerService {
             result?;
         }
         state.store.remove_server(&record.id).await?;
+        state.evict_connection(&record.id).await;
         state.cleanup_credentials().await;
         Ok(())
     }
@@ -224,10 +224,89 @@ impl ServerService {
     }
 }
 
+impl State {
+    pub(super) fn connection_slot(&self, server_id: &str) -> Result<ConnectionSlot> {
+        let mut connections = self
+            .connections
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?;
+        self.ensure_open()?;
+        Ok(connections.entry(server_id.into()).or_default().clone())
+    }
+
+    async fn cache_connection(&self, remote: Remote) -> Result<()> {
+        let slot = self.connection_slot(&remote.server.id)?;
+        let mut connection = slot.lock().await;
+        self.ensure_open()?;
+        *connection = Some(Arc::new(remote));
+        Ok(())
+    }
+
+    async fn evict_connection(&self, server_id: &str) {
+        let slot = self
+            .connections
+            .lock()
+            .ok()
+            .and_then(|mut connections| connections.remove(server_id));
+        if let Some(slot) = slot {
+            close_connection(slot).await;
+        }
+    }
+
+    pub(super) async fn close_connections(&self) {
+        let connections = self
+            .connections
+            .lock()
+            .map(|mut connections| std::mem::take(&mut *connections))
+            .unwrap_or_default();
+        for slot in connections.into_values() {
+            close_connection(slot).await;
+        }
+    }
+}
+
+async fn close_connection(slot: ConnectionSlot) {
+    let remote = slot.lock().await.take();
+    if let Some(remote) = remote
+        && let Ok(remote) = Arc::try_unwrap(remote)
+    {
+        let _ = remote.close().await;
+    }
+}
+
 fn summary(record: crate::store::ConnectionRecord) -> ServerSummary {
     ServerSummary {
         id: record.id,
         name: record.name,
         endpoint: record.endpoint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn server_connection_slots_are_reused_until_eviction_or_shutdown() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let client = Client::open(super::super::ClientOptions {
+            data_dir: Some(directory.path().join("state")),
+            ..Default::default()
+        })
+        .await?;
+        let state = &client.0;
+        let first = state.connection_slot("first")?;
+        let second = state.connection_slot("second")?;
+        assert!(Arc::ptr_eq(&first, &state.connection_slot("first")?));
+        assert!(!Arc::ptr_eq(&first, &second));
+
+        state.evict_connection("first").await;
+        assert!(!Arc::ptr_eq(&first, &state.connection_slot("first")?));
+        assert!(Arc::ptr_eq(&second, &state.connection_slot("second")?));
+
+        client.close().await;
+        assert!(state.connections.lock().is_ok_and(|map| map.is_empty()));
+        assert!(state.connection_slot("second").is_err());
+        Ok(())
     }
 }

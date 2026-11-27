@@ -85,13 +85,15 @@ pub struct ClientOptions {
 #[derive(Clone)]
 pub struct Client(Arc<State>);
 
+type ConnectionSlot = Arc<tokio::sync::Mutex<Option<Arc<Remote>>>>;
+
 struct State {
     selected_program: Mutex<Option<PathBuf>>,
     store: LocalStore,
     directory: PathBuf,
     options: ClientOptions,
     sessions: Mutex<Owners>,
-    connections: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<Weak<Remote>>>>>,
+    connections: Mutex<std::collections::HashMap<String, ConnectionSlot>>,
     shutdown: tokio::sync::OnceCell<()>,
     transfers: Arc<crate::transfers::runtime::Runtime>,
     cleanup_warned: std::sync::atomic::AtomicBool,
@@ -183,6 +185,7 @@ impl Client {
                     }
                 }
                 self.0.transfers.close().await;
+                self.0.close_connections().await;
                 self.0.store.close().await;
             })
             .await;
@@ -261,21 +264,15 @@ impl State {
         &self,
         record: crate::store::ConnectionRecord,
     ) -> Result<Arc<crate::remote::Remote>> {
-        let slot = {
-            let mut connections = self
-                .connections
-                .lock()
-                .map_err(|_| crate::ClientError::RemoteResponse)?;
-            connections
-                .entry(record.id.clone())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(Weak::new())))
-                .clone()
-        };
+        let slot = self.connection_slot(&record.id)?;
         let mut connection = slot.lock().await;
-        if let Some(remote) = connection.upgrade() {
-            remote.recover(false).await?;
-            remote.synchronize(&self.store).await?;
-            return Ok(remote);
+        self.ensure_open()?;
+        if let Some(remote) = connection.as_ref() {
+            if remote.recover(false).await.is_ok() {
+                remote.synchronize(&self.store).await?;
+                return Ok(remote.clone());
+            }
+            *connection = None;
         }
         let remote = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
@@ -295,7 +292,7 @@ impl State {
         ));
         remote.synchronize(&self.store).await?;
         let remote = Arc::new(remote);
-        *connection = Arc::downgrade(&remote);
+        *connection = Some(remote.clone());
         self.cleanup_credentials().await;
         Ok(remote)
     }

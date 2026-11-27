@@ -1,11 +1,11 @@
-use super::{ServerBundle, deploy};
+use super::{ServerBundle, deploy, start};
 use crate::{
     ClientError, Result,
     progress::{PrepareEvent, PrepareStage},
     remote::Remote,
     runtime,
     ssh::SshTransport,
-    store::{ConnectionRecord, LocalStore},
+    store::{ConnectionRecord, LocalStore, ServerAccess},
 };
 use std::path::Path;
 
@@ -45,14 +45,38 @@ pub(super) async fn environment(
             record.runtime = Some(prepared);
         }
     }
-    let access = store.server_access(&record.id).await?;
-    if verify
+    let start_service = async |access: &ServerAccess| {
+        let program = access
+            .service_executable
+            .as_deref()
+            .ok_or(ClientError::Argument(
+                "server is not initialized; run server add with this name",
+            ))?;
+        let root = access
+            .service_root
+            .as_deref()
+            .ok_or(ClientError::RemoteResponse)?;
+        progress(PrepareEvent::Stage(PrepareStage::StartService));
+        start::ensure(&ssh, &record.endpoint, program, root).await
+    };
+    let mut access = store.server_access(&record.id).await?;
+    let needs_install = verify
         || access.service_root.is_none()
         || !access
             .service_executable
             .as_deref()
-            .is_some_and(|path| path.ends_with(&format!("/{}/remote-codex-server", bundle.sha256)))
-    {
+            .is_some_and(|path| path.ends_with(&format!("/{}/remote-codex-server", bundle.sha256)));
+    let running = if needs_install {
+        None
+    } else {
+        match start_service(&access).await {
+            Err(start::Error::MissingExecutable(_)) => None,
+            result => Some(result?),
+        }
+    };
+    let deferred = if let Some(deferred) = running {
+        deferred
+    } else {
         progress(PrepareEvent::Stage(PrepareStage::InstallService));
         let host = runtime::inspect_host(&ssh, &record.endpoint).await?;
         let root = data_dir.unwrap_or(&host.data_dir);
@@ -61,8 +85,12 @@ pub(super) async fn environment(
         store
             .set_service_installation(&record.id, &program, &root, snapshot.revision)
             .await?;
+        access = store.server_access(&record.id).await?;
+        start_service(&access).await?
+    };
+    let remote = Remote::attach(store, record, access, ssh).await?;
+    if deferred {
+        progress(PrepareEvent::Stage(PrepareStage::UseRunningService));
     }
-    let access = store.server_access(&record.id).await?;
-    progress(PrepareEvent::Stage(PrepareStage::StartService));
-    Remote::from_transport_with_progress(store, record, access, ssh, &progress).await
+    Ok(remote)
 }

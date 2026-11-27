@@ -4,6 +4,7 @@ use crate::{
     config::{ConfigInput, ConfigKey, ConfigReport, EffectiveConfig},
     credentials::{NativeVault, set_secret},
 };
+use std::sync::Arc;
 
 pub struct ConfigService {
     pub(super) client: Client,
@@ -113,6 +114,14 @@ impl ConfigService {
         if !changed {
             return;
         }
+        let Ok(slot) = state.connection_slot(&server.id) else {
+            return;
+        };
+        let mut connection = slot.lock().await;
+        if let Some(remote) = connection.as_ref() {
+            let _ = remote.synchronize(&state.store).await;
+            return;
+        }
         if let Ok(remote) = crate::remote::Remote::connect_running(
             &state.store,
             server,
@@ -120,9 +129,9 @@ impl ConfigService {
             true,
         )
         .await
+            && remote.synchronize(&state.store).await.is_ok()
         {
-            let _ = remote.synchronize(&state.store).await;
-            let _ = remote.close().await;
+            *connection = Some(Arc::new(remote));
         }
     }
 }
