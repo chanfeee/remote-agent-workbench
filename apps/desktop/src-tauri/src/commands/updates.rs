@@ -22,7 +22,7 @@ pub(crate) fn start(app: AppHandle) {
                 #[cfg(windows)]
                 let result = super::windows_updates::automatic(&app).await;
                 if let Err(error) = result {
-                    eprintln!("Remote Codex update: {error:?}");
+                    eprintln!("RAW update: {error:?}");
                 }
                 app.state::<AppState>().broadcast(Event::UpdatesChanged);
                 tokio::time::sleep(UPDATE_CHECK_INTERVAL).await;

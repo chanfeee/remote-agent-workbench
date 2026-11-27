@@ -1,7 +1,7 @@
 <p align="center">
-  <img src="apps/desktop/src-tauri/icons/icon.png" width="96" alt="Remote Codex logo">
+  <img src="apps/desktop/src-tauri/icons/icon.png" width="96" alt="RAW logo">
 </p>
-<h1 align="center">Remote Codex</h1>
+<h1 align="center">RAW</h1>
 <p align="center"><strong>Local Codex. Remote execution.</strong></p>
 <p align="center">
   <a href="https://github.com/touale/remote-codex/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/touale/remote-codex/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
@@ -10,8 +10,8 @@
   <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%20x64-555555?style=flat" height="20" alt="Platform: macOS ARM64 and Windows x64"></a>
 </p>
 
-Remote Codex provides a desktop application and CLI for using local Codex sessions
-with remote development environments over SSH. Authentication and session history
+RAW and the companion `remote-codex` CLI connect local Codex sessions
+to remote development environments over SSH. Authentication and session history
 remain local, while project files and command execution reside on the remote server.
 Saved servers and sessions are shared between the desktop application and CLI.
 
@@ -80,7 +80,7 @@ Get the latest release from [GitHub Releases](https://github.com/touale/remote-c
 #### macOS desktop app
 
 Download [remote-codex-app-macos-arm64.dmg](https://github.com/touale/remote-codex/releases/latest/download/remote-codex-app-macos-arm64.dmg),
-open it, and drag **Remote Codex** into **Applications**.
+open it, and drag **RAW** into **Applications**.
 
 #### macOS CLI
 
@@ -136,7 +136,7 @@ npm install -g @openai/codex
 codex --version
 ```
 
-Make `codex` available on PATH. On Windows, Remote Codex also detects the native executable in the standard npm installation. If authentication is required, sign in using either:
+Make `codex` available on PATH. On Windows, RAW also detects the native executable in the standard npm installation. If authentication is required, sign in using either:
 
 - **Desktop:** open **Settings → Codex → Sign in with ChatGPT**.
 - **CLI:** run `codex login`.
@@ -261,7 +261,7 @@ remote file contents and command output; local history is not limited to chat te
 ### What happens when the connection drops?
 
 Submitted remote commands continue running by default. While the local client
-remains open, Remote Codex retries the connection and checks interrupted work before
+remains open, RAW retries the connection and checks interrupted work before
 continuing. Closing the client stops further AI scheduling. After a server reboot,
 the session can be restored, but the original running processes cannot survive.
 

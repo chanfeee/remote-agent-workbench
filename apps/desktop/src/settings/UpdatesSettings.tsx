@@ -55,8 +55,8 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
       await ask({
         title: 'Restart to update?',
         message: value.pending_version
-          ? `Remote Codex v${value.pending_version} is ready. Restart to install the update.`
-          : `Remote Codex v${value.installed_version} is installed. Restart the app to use it.`,
+          ? `RAW v${value.pending_version} is ready. Restart to install the update.`
+          : `RAW v${value.installed_version} is installed. Restart the app to use it.`,
         choices: ['Restart now'],
         cancelLabel: 'Later',
       })
@@ -70,8 +70,8 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
     const answer = await ask({
       title: 'Update available',
       message: value.can_install
-        ? `Remote Codex v${value.latest.version} is available. Update now?`
-        : `Remote Codex v${value.latest.version} is available. Download a release to update this development build.`,
+        ? `RAW v${value.latest.version} is available. Update now?`
+        : `RAW v${value.latest.version} is available. Download a release to update this development build.`,
       choices: [value.can_install ? 'Update now' : 'Open Releases'],
       cancelLabel: 'Later',
     });
@@ -125,7 +125,7 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
   if (!snapshot)
     return (
       <section className="settings-group" aria-busy="true">
-        <h3>Remote Codex</h3>
+        <h3>RAW</h3>
         <p className="muted">Loading update settings…</p>
         <ErrorText message={error} />
       </section>
@@ -136,7 +136,7 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
       <section className="settings-group">
         <div className="setting-row">
           <div>
-            <h3>Remote Codex</h3>
+            <h3>RAW</h3>
             <small>App version {snapshot.current_version}</small>
           </div>
           <button disabled={working} onClick={() => void run('checking', check)}>

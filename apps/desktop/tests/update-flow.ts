@@ -26,7 +26,7 @@ export async function updateFlow() {
         mode: 'manual',
         last_checked: null,
         latest: { version: '1.2.0', url: 'https://example.com/releases' },
-        path: '/fixture/Remote Codex.app',
+        path: '/fixture/RAW.app',
         can_install: true,
         busy: false,
         available: false,

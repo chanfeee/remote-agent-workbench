@@ -111,6 +111,6 @@ export async function serverNavigation(invoke: Invoke, workspace: string, remote
   expect((await invoke<Catalog>('catalog', { archived: false })).live.some((c) => c.session.id === session)).toBe(true);
   await activateTree(`${row(secondary.id)} .tree-label`);
   await invoke('server_remove', { name: secondary.name });
-  await expect($('[aria-label="Start working"]')).toHaveText(expect.stringContaining('Welcome to Remote Codex'));
+  await expect($('[aria-label="Start working"]')).toHaveText(expect.stringContaining('Welcome to RAW'));
   await $(`[data-session-id="${session}"] .tree-label`).click();
 }

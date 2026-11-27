@@ -26,7 +26,7 @@ export async function appVersionIndicator() {
         mode: 'manual',
         last_checked: null,
         latest: null,
-        path: '/fixture/Remote Codex.app',
+        path: '/fixture/RAW.app',
         can_install: true,
         busy: false,
         available: false,
@@ -72,7 +72,7 @@ export async function appVersionIndicator() {
     });
   try {
     await changed();
-    await expect($('[aria-label="Remote Codex version"]')).toHaveText('v1.1.1');
+    await expect($('[aria-label="RAW version"]')).toHaveText('v1.1.1');
     await expect($('button[aria-label^="Update available"]')).not.toExist();
     const update = 'button[aria-label="Update available: v1.2.0"]';
     for (const fail of [false, true]) {
@@ -102,7 +102,7 @@ export async function appVersionIndicator() {
         requestAnimationFrame(() => requestAnimationFrame(() => done()));
       });
       await expect($(update)).toBeDisplayed();
-      await expect($('[aria-label="Remote Codex version"]')).toHaveAttribute('title', 'Remote Codex v1.1.1');
+      await expect($('[aria-label="RAW version"]')).toHaveAttribute('title', 'RAW v1.1.1');
     }
     await $(update).click();
     await expect($('button=Updates')).toHaveAttribute('aria-current', 'page');
@@ -117,7 +117,7 @@ export async function appVersionIndicator() {
     const fits = await browser.execute(() => {
       const aside = document.querySelector('aside')!.getBoundingClientRect();
       const icon = document.querySelector('[aria-label^="Update available"]')!.getBoundingClientRect();
-      const version = document.querySelector('[aria-label="Remote Codex version"]')!.getBoundingClientRect();
+      const version = document.querySelector('[aria-label="RAW version"]')!.getBoundingClientRect();
       const settings = [...document.querySelectorAll('aside button')]
         .find((button) => button.textContent?.trim() === 'Settings')!
         .getBoundingClientRect();
@@ -141,14 +141,14 @@ export async function appVersionIndicator() {
       });
     });
     await changed();
-    await expect($('[aria-label="Remote Codex version"]')).toHaveText('v1.1.1');
+    await expect($('[aria-label="RAW version"]')).toHaveText('v1.1.1');
     await expect($('button[aria-label="Restart to use v1.2.0"]')).toBeDisplayed();
     await browser.execute(() => {
       window.appVersionFixture.fail = true;
     });
     await $('button[aria-label^="Toggle sidebar ("]').click();
     await $('button[aria-label^="Toggle sidebar ("]').click();
-    await expect($('[aria-label="Remote Codex version"]')).toHaveText('—');
+    await expect($('[aria-label="RAW version"]')).toHaveText('—');
     await expect($('button[aria-label^="Update available"]')).not.toExist();
     await expect($('button[aria-label^="Restart to use"]')).not.toExist();
   } finally {

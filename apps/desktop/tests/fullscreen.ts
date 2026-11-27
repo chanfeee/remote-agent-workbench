@@ -12,7 +12,7 @@ async function titlebar(label: string) {
       const header = document.querySelector('main > header')!;
       const spacer = header.firstElementChild!;
       const first = spacer.nextElementSibling!;
-      const title = [...header.children].find((node) => node.textContent === 'Remote Codex');
+      const title = [...header.children].find((node) => node.textContent === 'RAW');
       return {
         fullscreen: document.documentElement.dataset.fullscreen,
         left: first.getBoundingClientRect().left - header.getBoundingClientRect().left,

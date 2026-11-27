@@ -1,4 +1,4 @@
-# Contributing to Remote Codex
+# Contributing to RAW
 
 For release downloads and usage, see the [README](README.md#installation).
 This guide covers building and testing the source checkout.
@@ -54,7 +54,7 @@ npm ci --prefix apps/desktop
 npm --prefix apps/desktop run tauri -- build --bundles app,dmg
 ```
 
-The application is written to `target/release/bundle/macos/Remote Codex.app` and the
+The application is written to `target/release/bundle/macos/RAW.app` and the
 DMG to `target/release/bundle/dmg/`. Configure a signing identity in the build
 environment for release distribution; local builds can use ad-hoc signing.
 

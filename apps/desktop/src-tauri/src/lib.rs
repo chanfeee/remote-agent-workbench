@@ -160,7 +160,7 @@ pub fn run() {
             }
         }),
         Err(error) => {
-            eprintln!("Remote Codex could not start: {error}");
+            eprintln!("RAW could not start: {error}");
             std::process::exit(1);
         }
     }

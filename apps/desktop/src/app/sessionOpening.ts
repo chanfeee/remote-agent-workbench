@@ -61,7 +61,7 @@ export async function prepareSession(
       if (issue.code === 'SESSION_IN_USE' && allowTakeover && !takeover) {
         const answer = await dialog.ask({
           title: 'Take over this session?',
-          message: 'Another Remote Codex process controls this session. Taking over closes that frontend connection.',
+          message: 'Another RAW process controls this session. Taking over closes that frontend connection.',
           choices: ['Take over'],
         });
         if (!answer) return null;

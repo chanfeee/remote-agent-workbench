@@ -36,8 +36,8 @@ pub(crate) async fn preferences(
             value
                 .selected_workspace
                 .as_ref()
-                .map(|(server, path)| format!("{server} · {path} — Remote Codex"))
-                .unwrap_or_else(|| "Remote Codex".into())
+                .map(|(server, path)| format!("{server} · {path} — RAW"))
+                .unwrap_or_else(|| "RAW".into())
         }))?;
         Ok(value)
     } else {
@@ -153,10 +153,10 @@ pub(crate) async fn new_window(
                 preferences
                     .selected_workspace
                     .as_ref()
-                    .map(|(server, path)| format!("{server} · {path} — Remote Codex"))
+                    .map(|(server, path)| format!("{server} · {path} — RAW"))
                     .unwrap_or_else(|| match &target {
-                        Some(WindowTarget::Server { server }) => format!("{server} — Remote Codex"),
-                        _ => "Remote Codex".into(),
+                        Some(WindowTarget::Server { server }) => format!("{server} — RAW"),
+                        _ => "RAW".into(),
                     })
             }),
     )

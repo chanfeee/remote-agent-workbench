@@ -90,6 +90,12 @@ fn extraction_rejects_foreign_roots_and_escaping_links() -> TestResult {
     assert_eq!(fs::read(result)?, b"new");
     archive(&file, "other-program", None)?;
     assert!(package::extract(&file, &output, UpdateComponent::Cli).is_err());
+    for name in ["RAW.app", "Remote Codex.app"] {
+        archive(&file, &format!("{name}/Contents/test"), None)?;
+        let extracted = package::extract(&file, &output, UpdateComponent::App)?;
+        assert_eq!(extracted, output.join(name));
+        assert_eq!(fs::read(extracted.join("Contents/test"))?, b"new");
+    }
     archive(
         &file,
         "Remote Codex.app/Contents/escape",

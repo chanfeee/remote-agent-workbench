@@ -33,12 +33,11 @@ impl WindowTarget {
     }
     pub(crate) fn content_title(&self) -> Option<String> {
         match self {
-            Self::File { document, .. } => Some(format!(
-                "{} · {} — Remote Codex",
-                document.path, document.server
-            )),
+            Self::File { document, .. } => {
+                Some(format!("{} · {} — RAW", document.path, document.server))
+            }
             Self::Diff { document } => Some(format!(
-                "Changes · {} · {} — Remote Codex",
+                "Changes · {} · {} — RAW",
                 document.path, document.server
             )),
             _ => None,

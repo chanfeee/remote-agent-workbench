@@ -25,7 +25,7 @@ export function useResourceActions(
     if (
       !(await ask({
         title: 'Remove workspace?',
-        message: `${workspace.server} · ${workspace.path}\n\nThis closes its local sessions and removes Remote Codex session entries. Native history and remote files are preserved.`,
+        message: `${workspace.server} · ${workspace.path}\n\nThis closes its local sessions and removes RAW session entries. Native history and remote files are preserved.`,
         choices: ['Remove workspace'],
       }))
     )

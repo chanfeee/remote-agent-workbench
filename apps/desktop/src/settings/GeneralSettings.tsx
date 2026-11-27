@@ -18,7 +18,7 @@ export function GeneralSettings({ report }: { report: (error: unknown) => void }
         <div className="setting-row">
           <div>
             <strong>Theme</strong>
-            <small>Choose how Remote Codex looks.</small>
+            <small>Choose how RAW looks.</small>
           </div>
           <div className="theme-options" role="group" aria-label="Appearance">
             {(['system', 'light', 'dark'] as const).map((theme) => {

@@ -125,7 +125,7 @@ function WorkspaceApp({
             <PanelLeft size={17} />
           </IconButton>
           <span className={styles.product} data-tauri-drag-region>
-            Remote Codex
+            RAW
           </span>
           <div className={styles.dragSpace} data-tauri-drag-region />
           <IconButton

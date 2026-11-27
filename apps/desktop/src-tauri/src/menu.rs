@@ -22,12 +22,8 @@ pub(crate) fn install(app: &tauri::App) -> tauri::Result<()> {
         true,
         Some("CmdOrCtrl+Backquote"),
     )?;
-    let app_menu = Submenu::with_items(
-        app,
-        "Remote Codex",
-        true,
-        &[&settings, &Predefined::separator(app)?],
-    )?;
+    let app_menu =
+        Submenu::with_items(app, "RAW", true, &[&settings, &Predefined::separator(app)?])?;
     #[cfg(target_os = "macos")]
     app_menu.append_items(&[
         &Predefined::hide(app, None)?,

@@ -49,8 +49,8 @@ export function AppVersion({ onOpen }: { onOpen: () => void }) {
   return (
     <div className={styles.version}>
       <small
-        aria-label="Remote Codex version"
-        title={error || (snapshot ? `Remote Codex v${snapshot.current_version}` : 'Loading app version…')}
+        aria-label="RAW version"
+        title={error || (snapshot ? `RAW v${snapshot.current_version}` : 'Loading app version…')}
       >
         {snapshot ? `v${snapshot.current_version}` : error ? '—' : '…'}
       </small>

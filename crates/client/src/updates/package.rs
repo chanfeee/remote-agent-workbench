@@ -103,13 +103,14 @@ pub(super) fn verify(path: &Path, signature: &[u8], public_key: &str) -> Result<
 
 #[cfg(not(windows))]
 pub(super) fn extract(archive: &Path, directory: &Path, kind: UpdateComponent) -> Result<PathBuf> {
-    let expected = match kind {
-        UpdateComponent::Cli => "remote-codex",
-        UpdateComponent::App => "Remote Codex.app",
+    let allowed_roots: &[&str] = match kind {
+        UpdateComponent::Cli => &["remote-codex"],
+        UpdateComponent::App => &["RAW.app", "Remote Codex.app"],
     };
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(File::open(archive)?));
     let mut size = 0u64;
     let mut links = Vec::new();
+    let mut archive_root = None;
     for entry in archive.entries()? {
         let mut entry = entry?;
         let path = entry.path()?.into_owned();
@@ -117,7 +118,12 @@ pub(super) fn extract(archive: &Path, directory: &Path, kind: UpdateComponent) -
             .components()
             .filter(|c| *c != Component::CurDir)
             .collect();
-        if parts.first() != Some(&Component::Normal(expected.as_ref()))
+        let root = allowed_roots
+            .iter()
+            .copied()
+            .find(|name| parts.first() == Some(&Component::Normal(name.as_ref())));
+        if root.is_none()
+            || archive_root.is_some_and(|previous| root != Some(previous))
             || parts.iter().any(|c| !matches!(c, Component::Normal(_)))
         {
             return Err(error(
@@ -125,6 +131,7 @@ pub(super) fn extract(archive: &Path, directory: &Path, kind: UpdateComponent) -
                 "An update package contains an unsafe path.",
             ));
         }
+        archive_root = root;
         let entry_type = entry.header().entry_type();
         if !(entry_type.is_file() || entry_type.is_dir() || entry_type.is_symlink()) {
             return Err(error(
@@ -157,7 +164,9 @@ pub(super) fn extract(archive: &Path, directory: &Path, kind: UpdateComponent) -
             ));
         }
     }
-    let path = directory.join(expected);
+    let root =
+        archive_root.ok_or_else(|| error("UPDATE_ARCHIVE", "The update package is empty."))?;
+    let path = directory.join(root);
     if std::fs::symlink_metadata(&path)?.file_type().is_symlink() {
         return Err(error(
             "UPDATE_ARCHIVE",

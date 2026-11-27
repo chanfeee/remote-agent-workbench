@@ -8,13 +8,13 @@ import { restartCloseGuards } from './restart-close';
 import { fullscreenTitlebar } from './fullscreen';
 import { conversationHeading } from './conversation-heading';
 
-describe('Remote Codex desktop', () => {
+describe('RAW desktop', () => {
   it(
     'collapses the conversation heading without losing reading position and remembers the window layout',
     conversationHeading,
   );
   it('removes traffic light spacing only while each native window is fullscreen', fullscreenTitlebar);
-  it('offers Remote Codex update settings without connecting a server', async () => {
+  it('offers RAW update settings without connecting a server', async () => {
     await $('button=Settings').waitForDisplayed();
     await $('button=Settings').click();
     await $('button=Updates').click();
@@ -50,7 +50,7 @@ describe('Remote Codex desktop', () => {
     await expect($('button[aria-label="Refresh files"] svg')).not.toHaveElementClass('spinning');
     await expect($('body')).not.toHaveText(expect.stringContaining('RESOURCE_UNAVAILABLE'));
     await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/light.png'));
-    await expect($('[aria-label="Start working"]')).toHaveText(expect.stringContaining('Welcome to Remote Codex'));
+    await expect($('[aria-label="Start working"]')).toHaveText(expect.stringContaining('Welcome to RAW'));
     await expect($('button[aria-label="Open a file to show the editor"]')).toBeDisabled();
     await expect($('.editor-pane')).not.toExist();
     await expect($('.terminal-panel')).not.toBeDisplayed();

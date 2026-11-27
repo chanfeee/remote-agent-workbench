@@ -111,15 +111,15 @@ jobs:
                             'plugins': {'updater': {'pubkey': (root / 'crates/client/src/updates/public.key').read_text().strip()}}}))
           PY
           npm --prefix apps/desktop run tauri -- build --bundles app,dmg --config "$RUNNER_TEMP/updater-config.json"
-          codesign --verify --deep --strict 'target/release/bundle/macos/Remote Codex.app'
+          codesign --verify --deep --strict 'target/release/bundle/macos/RAW.app'
           for image in target/release/bundle/dmg/*.dmg; do hdiutil verify "$image"; done
           rm -rf target/release-artifacts
           mkdir -p target/release-artifacts
           COPYFILE_DISABLE=1 tar -czf target/release-artifacts/remote-codex-cli-macos-arm64.tar.gz -C target/release remote-codex
           npm --prefix apps/desktop run tauri -- signer sign "$GITHUB_WORKSPACE/target/release-artifacts/remote-codex-cli-macos-arm64.tar.gz"
           cp target/release/bundle/dmg/*.dmg target/release-artifacts/remote-codex-app-macos-arm64.dmg
-          cp 'target/release/bundle/macos/Remote Codex.app.tar.gz' target/release-artifacts/remote-codex-app-macos-arm64.tar.gz
-          cp 'target/release/bundle/macos/Remote Codex.app.tar.gz.sig' target/release-artifacts/remote-codex-app-macos-arm64.tar.gz.sig
+          cp 'target/release/bundle/macos/RAW.app.tar.gz' target/release-artifacts/remote-codex-app-macos-arm64.tar.gz
+          cp 'target/release/bundle/macos/RAW.app.tar.gz.sig' target/release-artifacts/remote-codex-app-macos-arm64.tar.gz.sig
           cd target/release-artifacts
           shasum -a 256 *.tar.gz *.dmg *.sig > SHA256SUMS-macos
       - name: Upload release packages
@@ -212,12 +212,12 @@ jobs:
             cat <<'APP_HELP'
           **macOS: App won’t open?**
 
-          Move **Remote Codex** to **Applications** first. If macOS blocks it, go to **System Settings → Privacy & Security → [Open Anyway](https://support.apple.com/en-us/102445)**.
+          Move **RAW** to **Applications** first. If macOS blocks it, go to **System Settings → Privacy & Security → [Open Anyway](https://support.apple.com/en-us/102445)**.
 
           If you trust this download and it remains blocked, run:
 
           ```sh
-          xattr -dr com.apple.quarantine "/Applications/Remote Codex.app"
+          xattr -dr com.apple.quarantine "/Applications/RAW.app"
           ```
 
           Then open the app again.

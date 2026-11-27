@@ -49,7 +49,7 @@ export function SessionHome({
   return (
     <section className={styles.home} aria-label={server ? 'Server home' : 'Start working'} data-server-id={server?.id}>
       <div className={styles.inner}>
-        <h1>{server ? server.name : target ? 'What would you like to work on?' : 'Welcome to Remote Codex'}</h1>
+        <h1>{server ? server.name : target ? 'What would you like to work on?' : 'Welcome to RAW'}</h1>
         <p>
           {server
             ? `${address} · Choose a workspace or continue a conversation.`
