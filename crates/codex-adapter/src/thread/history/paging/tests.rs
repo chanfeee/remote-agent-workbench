@@ -1,9 +1,9 @@
 use super::*;
 use std::future::ready;
 
-fn bound() -> SessionBinding {
-    SessionBinding {
-        session: binding::session(&json!({"id":"thread"}), "/workspace").unwrap(),
+fn bound() -> Result<SessionBinding, Fault> {
+    Ok(SessionBinding {
+        session: binding::session(&json!({"id":"thread"}), "/workspace")?,
         server_id: "server".into(),
         remote_identity: "remote".into(),
         environment_id: "environment".into(),
@@ -11,7 +11,7 @@ fn bound() -> SessionBinding {
         codex_version: "test".into(),
         execution_mode: "sandboxed".into(),
         revision: 1,
-    }
+    })
 }
 
 fn item(turn: &Value) -> Value {
@@ -19,9 +19,9 @@ fn item(turn: &Value) -> Value {
 }
 
 #[tokio::test]
-async fn sixteen_short_turns_take_two_turn_list_calls() -> Result<(), Fault> {
+async fn sixteen_short_turns_take_two_turn_list_calls() -> Result<(), Box<dyn std::error::Error>> {
     let mut blocks = 0;
-    let page = page(&bound(), None, |method, params| {
+    let page = page(&bound()?, None, |method, params| {
         assert_eq!(params["threadId"], "thread");
         ready(Ok(match method {
             "thread/read" => json!({"thread":{"id":"thread"}}),
@@ -44,14 +44,14 @@ async fn sixteen_short_turns_take_two_turn_list_calls() -> Result<(), Fault> {
         assert_eq!(turn.id, format!("turn-{i}"));
         assert_eq!(turn.items.len(), 1);
     }
-    let cursor: Value = serde_json::from_str(&page.next_cursor.unwrap()).unwrap();
+    let cursor: Value = serde_json::from_str(page.next_cursor.as_deref().ok_or("missing cursor")?)?;
     assert_eq!(cursor["turns"], "after-sixteen");
     Ok(())
 }
 
 #[tokio::test]
 async fn continuation_reuses_the_pinned_turn_and_buffered_descriptors() -> Result<(), Fault> {
-    let bound = bound();
+    let bound = bound()?;
     let first = page(&bound, None, |method, params| {
         ready(Ok(match method {
             "thread/read" => json!({"thread":{"id":"thread"}}),
@@ -77,7 +77,7 @@ async fn continuation_reuses_the_pinned_turn_and_buffered_descriptors() -> Resul
                 }
                 json!({"data":[item(&params["turnId"])]})
             }
-            _ => panic!("unexpected RPC {method}"),
+            _ => return ready(Err(Fault::new("UNEXPECTED_RPC", method))),
         }))
     })
     .await?;
@@ -94,15 +94,17 @@ async fn continuation_reuses_the_pinned_turn_and_buffered_descriptors() -> Resul
 }
 
 #[tokio::test]
-async fn rejects_wrong_thread_metadata_and_invalid_pinned_turns() {
-    let bound = bound();
+async fn rejects_wrong_thread_metadata_and_invalid_pinned_turns() -> Result<(), Fault> {
+    let bound = bound()?;
     let wrong = page(&bound, None, |method, _| {
         assert_eq!(method, "thread/read");
         ready(Ok(json!({"thread":{"id":"other"}})))
     })
-    .await
-    .unwrap_err();
-    assert_eq!(wrong.code, "INVALID_NATIVE_THREAD");
+    .await;
+    assert!(
+        matches!(&wrong, Err(error) if error.code == "INVALID_NATIVE_THREAD"),
+        "{wrong:?}"
+    );
 
     for turn in [
         json!({}),
@@ -111,12 +113,14 @@ async fn rejects_wrong_thread_metadata_and_invalid_pinned_turns() {
     ] {
         let cursor =
             json!({"version":1,"thread":"thread","items":"item-page","turn":turn}).to_string();
-        let error = page(&bound, Some(&cursor), |_, _| async {
-            panic!("invalid cursor reached Codex")
+        let result = page(&bound, Some(&cursor), |method, _| {
+            ready(Err(Fault::new("UNEXPECTED_RPC", method)))
         })
-        .await
-        .unwrap_err();
-        assert_eq!(error.code, "INVALID_NATIVE_HISTORY");
+        .await;
+        assert!(
+            matches!(&result, Err(error) if error.code == "INVALID_NATIVE_HISTORY"),
+            "{result:?}"
+        );
     }
     let cursor =
         json!({"version":1,"thread":"thread","items":"item-page","turn":{"id":"turn"}}).to_string();
@@ -128,17 +132,17 @@ async fn rejects_wrong_thread_metadata_and_invalid_pinned_turns() {
                 assert_eq!(params["cursor"], "item-page");
                 json!({"data":[]})
             }
-            _ => panic!("unexpected RPC {method}"),
+            _ => return ready(Err(Fault::new("UNEXPECTED_RPC", method))),
         }))
     })
-    .await
-    .unwrap();
+    .await?;
     assert_eq!(page.turns[0].id, "turn");
+    Ok(())
 }
 
 #[tokio::test]
-async fn rejects_turn_and_item_cursor_cycles() {
-    let bound = bound();
+async fn rejects_turn_and_item_cursor_cycles() -> Result<(), Fault> {
+    let bound = bound()?;
     let bad_turns = page(&bound, None, |method, params| {
         ready(Ok(match method {
             "thread/read" => json!({"thread":{"id":"thread"}}),
@@ -150,9 +154,11 @@ async fn rejects_turn_and_item_cursor_cycles() {
             _ => unreachable!(),
         }))
     })
-    .await
-    .unwrap_err();
-    assert_eq!(bad_turns.code, "INVALID_NATIVE_HISTORY");
+    .await;
+    assert!(
+        matches!(&bad_turns, Err(error) if error.code == "INVALID_NATIVE_HISTORY"),
+        "{bad_turns:?}"
+    );
 
     let source = ToolOutputSource {
         session: "thread".into(),
@@ -166,7 +172,10 @@ async fn rejects_turn_and_item_cursor_cycles() {
             json!({"data":[item(&params["turnId"])],"nextCursor":next}),
         ))
     })
-    .await
-    .unwrap_err();
-    assert_eq!(bad_items.code, "INVALID_NATIVE_HISTORY");
+    .await;
+    assert!(
+        matches!(&bad_items, Err(error) if error.code == "INVALID_NATIVE_HISTORY"),
+        "{bad_items:?}"
+    );
+    Ok(())
 }

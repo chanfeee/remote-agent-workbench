@@ -38,7 +38,8 @@ pub(super) enum Next {
 }
 
 impl Replay {
-    pub(super) fn push(&mut self, event: SessionEvent, now: Instant) {
+    pub(super) fn push(&mut self, event: SessionEvent, now: Instant) -> serde_json::Result<()> {
+        let bytes = serde_json::to_vec(&event)?.len() + 1;
         let seq = self.through + 1;
         self.through = seq;
         let assistant_turn = match &event {
@@ -76,10 +77,6 @@ impl Replay {
         ) {
             self.controls.push_back((seq, event.clone()));
         }
-        let bytes = serde_json::to_vec(&event)
-            .expect("serializable session event")
-            .len()
-            + 1;
         self.entries.push_back(Entry {
             seq,
             event,
@@ -88,9 +85,12 @@ impl Replay {
             immediate,
         });
         self.bytes += bytes;
-        while self.entries.len() > MAX_ENTRIES || self.bytes > MAX_BYTES {
-            self.bytes -= self.entries.pop_front().unwrap().bytes;
+        while (self.entries.len() > MAX_ENTRIES || self.bytes > MAX_BYTES)
+            && let Some(entry) = self.entries.pop_front()
+        {
+            self.bytes -= entry.bytes;
         }
+        Ok(())
     }
 
     pub(super) fn lose_events(&mut self) {
@@ -261,10 +261,11 @@ mod tests {
     }
 
     #[test]
-    fn first_text_and_barriers_flush_immediately_and_deltas_coalesce() {
+    fn first_text_and_barriers_flush_immediately_and_deltas_coalesce()
+    -> Result<(), Box<dyn std::error::Error>> {
         let now = Instant::now();
         let mut replay = Replay::default();
-        replay.push(message("a", false), now);
+        replay.push(message("a", false), now)?;
         assert!(matches!(
             replay.next(0, now),
             Next::Batch {
@@ -273,8 +274,8 @@ mod tests {
                 ..
             }
         ));
-        replay.push(message("b", false), now);
-        replay.push(message("c", false), now);
+        replay.push(message("b", false), now)?;
+        replay.push(message("c", false), now)?;
         assert!(matches!(replay.next(1, now), Next::Wait(until) if until == now + FLUSH));
         let Next::Batch {
             entries,
@@ -282,26 +283,27 @@ mod tests {
             last: 3,
         } = replay.next(1, now + FLUSH)
         else {
-            panic!("expected timed flush");
+            return Err("expected timed flush".into());
         };
         assert!(matches!(&entries[..], [SessionEvent::Message { text, .. }] if text == "bc"));
-        replay.push(message("abc", true), now);
+        replay.push(message("abc", true), now)?;
         let Next::Batch {
             entries,
             first: 2,
             last: 4,
         } = replay.next(1, now)
         else {
-            panic!("expected immediate barrier");
+            return Err("expected immediate barrier".into());
         };
         assert!(
             matches!(&entries[..], [SessionEvent::Message { text, complete: false, .. },
             SessionEvent::Message { complete: true, .. }] if text == "bc")
         );
+        Ok(())
     }
 
     #[test]
-    fn overflowing_replay_preserves_unacknowledged_controls() {
+    fn overflowing_replay_preserves_unacknowledged_controls() -> serde_json::Result<()> {
         let now = Instant::now();
         let mut replay = Replay::default();
         replay.push(
@@ -309,14 +311,15 @@ mod tests {
                 request_id: "approval".into(),
             },
             now,
-        );
+        )?;
         for _ in 0..MAX_ENTRIES {
-            replay.push(message("chunk", false), now);
+            replay.push(message("chunk", false), now)?;
         }
         assert!(matches!(replay.next(0, now), Next::Checkpoint));
         assert!(matches!(replay.next(1, now), Next::Batch { first: 2, .. }));
         assert_eq!(replay.controls().len(), 1);
         replay.acknowledge(1);
         assert!(replay.controls().is_empty());
+        Ok(())
     }
 }

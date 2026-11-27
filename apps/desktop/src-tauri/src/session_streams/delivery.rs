@@ -1,6 +1,6 @@
 use super::queue::{MAX_BYTES, Next, Replay};
-use crate::events::Event;
-use remote_codex_client::application::{SessionHandle, SessionSnapshot};
+use crate::{error::Result, events::Event};
+use remote_codex_client::application::SessionSnapshot;
 use std::{collections::VecDeque, time::Duration};
 use tokio::time::Instant;
 
@@ -132,11 +132,11 @@ impl Stream {
         stream_id: &str,
         now: Instant,
         room: (usize, usize),
-        snapshot: impl Fn() -> SessionSnapshot,
+        snapshot: impl Fn() -> Result<SessionSnapshot>,
         mut send: impl FnMut(Event),
-    ) -> Option<Instant> {
+    ) -> Result<Option<Instant>> {
         if !self.ready {
-            return None;
+            return Ok(None);
         }
         let (before_count, before_bytes) = self.credits();
         self.retry(now, &mut send);
@@ -158,14 +158,14 @@ impl Stream {
                         last_seq: last.to_string(),
                         entries,
                     };
-                    let bytes = wire_size(&event);
+                    let bytes = wire_size(&event)?;
                     if bytes > MAX_BYTES {
-                        self.checkpoint_event(stream_id, &snapshot)
+                        self.checkpoint_event(stream_id, &snapshot)?
                     } else {
                         (last, event, bytes)
                     }
                 }
-                Next::Checkpoint => self.checkpoint_event(stream_id, &snapshot),
+                Next::Checkpoint => self.checkpoint_event(stream_id, &snapshot)?,
                 Next::Wait(at) => {
                     flush_at = Some(at);
                     break;
@@ -186,19 +186,21 @@ impl Stream {
             });
             room = (room.0 - 1, room.1 - bytes);
         }
-        [flush_at, self.flights.front().map(|flight| flight.retry_at)]
-            .into_iter()
-            .flatten()
-            .min()
+        Ok(
+            [flush_at, self.flights.front().map(|flight| flight.retry_at)]
+                .into_iter()
+                .flatten()
+                .min(),
+        )
     }
 
     fn checkpoint_event(
         &self,
         stream_id: &str,
-        snapshot: impl FnOnce() -> SessionSnapshot,
-    ) -> (u64, Event, usize) {
+        snapshot: impl FnOnce() -> Result<SessionSnapshot>,
+    ) -> Result<(u64, Event, usize)> {
         let through = self.replay.through;
-        let mut snapshot = snapshot();
+        let mut snapshot = snapshot()?;
         if self.replay.closed.is_some() {
             snapshot.closed = true;
         }
@@ -212,29 +214,24 @@ impl Stream {
         };
         // A checkpoint is an out-of-band recovery frame. Reserve the entire byte
         // window if reliable controls make it larger than the batch budget.
-        let bytes = wire_size(&event).min(MAX_BYTES);
-        (through, event, bytes)
+        let bytes = wire_size(&event)?.min(MAX_BYTES);
+        Ok((through, event, bytes))
     }
 }
 
-fn wire_size(event: &Event) -> usize {
-    serde_json::to_vec(event)
-        .expect("serializable session delivery")
-        .len()
-}
-
-pub(super) fn snapshot(handle: &SessionHandle) -> SessionSnapshot {
-    handle.snapshot().expect("session snapshot lock poisoned")
+fn wire_size(event: &Event) -> serde_json::Result<usize> {
+    Ok(serde_json::to_vec(event)?.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{error::Error, session_streams::sequence};
     use remote_codex_client::application::SessionEvent;
 
-    fn opening() -> SessionSnapshot {
+    fn opening() -> Result<SessionSnapshot> {
         use remote_codex_client::application::{CollaborationMode, ConfirmedSettings};
-        SessionSnapshot {
+        Ok(SessionSnapshot {
             status: Default::default(),
             current_turn: None,
             goal: None,
@@ -250,30 +247,30 @@ mod tests {
                 approval_policy: "never".into(),
                 reviewer: "user".into(),
             },
-            environment: serde_json::from_value(serde_json::json!({"status": "ready"})).unwrap(),
+            environment: serde_json::from_value(serde_json::json!({"status": "ready"}))?,
             turn: None,
             pending: vec![],
             closed: false,
-        }
+        })
     }
 
     #[test]
-    fn handshake_cumulative_ack_gap_replay_and_watchdog() {
+    fn handshake_cumulative_ack_gap_replay_and_watchdog() -> Result<()> {
         let now = Instant::now();
-        let mut stream = Stream::new("session".into(), 1, opening());
+        let mut stream = Stream::new("session".into(), 1, opening()?);
         let mut emitted = Vec::new();
         let mut flush = |stream: &mut Stream, at| {
             emitted.clear();
             stream.flush("stream", at, (16, MAX_BYTES), opening, |event| {
                 emitted.push(event)
-            });
+            })?;
             emitted
                 .iter()
                 .map(|event| match event {
-                    Event::SessionBatch { last_seq, .. } => last_seq.parse::<u64>().unwrap(),
-                    _ => panic!("expected replay batch"),
+                    Event::SessionBatch { last_seq, .. } => sequence(last_seq),
+                    _ => Err(Error::new("TEST_DELIVERY", "expected replay batch")),
                 })
-                .collect::<Vec<_>>()
+                .collect::<Result<Vec<_>>>()
         };
         for index in 1..=5 {
             stream.replay.push(
@@ -281,27 +278,28 @@ mod tests {
                     message: index.to_string(),
                 },
                 now,
-            );
+            )?;
         }
-        assert!(flush(&mut stream, now).is_empty());
+        assert!(flush(&mut stream, now)?.is_empty());
         assert!(!stream.ready(1));
         assert!(stream.ready(0));
-        assert_eq!(flush(&mut stream, now), [1, 2, 3, 4]);
-        assert!(flush(&mut stream, now + WATCHDOG - Duration::from_millis(1)).is_empty());
-        assert_eq!(flush(&mut stream, now + WATCHDOG), [1, 2, 3, 4]);
+        assert_eq!(flush(&mut stream, now)?, [1, 2, 3, 4]);
+        assert!(flush(&mut stream, now + WATCHDOG - Duration::from_millis(1))?.is_empty());
+        assert_eq!(flush(&mut stream, now + WATCHDOG)?, [1, 2, 3, 4]);
         assert!(!stream.ack(5));
         assert!(stream.ack(2));
-        assert_eq!(flush(&mut stream, now + WATCHDOG), [5]);
+        assert_eq!(flush(&mut stream, now + WATCHDOG)?, [5]);
         stream.resync(3);
-        assert_eq!(flush(&mut stream, now + WATCHDOG), [4, 5]);
+        assert_eq!(flush(&mut stream, now + WATCHDOG)?, [4, 5]);
         assert!(stream.ack(5));
         assert_eq!(stream.credits(), (0, 0));
+        Ok(())
     }
 
     #[test]
-    fn watchdog_checkpoints_an_overwritten_batch_and_keeps_close_until_ack() {
+    fn watchdog_checkpoints_an_overwritten_batch_and_keeps_close_until_ack() -> Result<()> {
         let now = Instant::now();
-        let mut stream = Stream::new("session".into(), 1, opening());
+        let mut stream = Stream::new("session".into(), 1, opening()?);
         assert!(stream.ready(0));
         stream.replay.push(
             SessionEvent::ApprovalRequested {
@@ -311,19 +309,19 @@ mod tests {
                 subagent: false,
             },
             now,
-        );
-        stream.flush("stream", now, (16, MAX_BYTES), opening, |_| {});
+        )?;
+        stream.flush("stream", now, (16, MAX_BYTES), opening, |_| {})?;
         for _ in 0..256 {
             stream.replay.push(
                 SessionEvent::Warning {
                     message: "queued".into(),
                 },
                 now,
-            );
+            )?;
         }
         stream
             .replay
-            .push(SessionEvent::Closed { reason: None }, now);
+            .push(SessionEvent::Closed { reason: None }, now)?;
         let mut emitted = Vec::new();
         stream.flush(
             "stream",
@@ -331,7 +329,7 @@ mod tests {
             (16, MAX_BYTES),
             opening,
             |event| emitted.push(event),
-        );
+        )?;
         let [
             Event::SessionCheckpoint {
                 through_seq,
@@ -341,7 +339,7 @@ mod tests {
             },
         ] = emitted.as_slice()
         else {
-            panic!("expected checkpoint");
+            return Err(Error::new("TEST_DELIVERY", "expected checkpoint"));
         };
         assert_eq!(through_seq, "258");
         assert!(snapshot.closed);
@@ -356,5 +354,6 @@ mod tests {
         assert!(stream.ack(258));
         assert!(stream.finished());
         assert!(stream.replay.controls().is_empty());
+        Ok(())
     }
 }

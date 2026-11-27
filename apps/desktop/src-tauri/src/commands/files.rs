@@ -1,10 +1,10 @@
 use crate::{
     error::{Error, Result},
-    state::AppState,
+    state::{AppState, unavailable},
 };
 use remote_codex_client::application::*;
 use serde::Deserialize;
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn file_preview_read(
@@ -186,7 +186,6 @@ pub(crate) async fn file_find(
 #[tauri::command]
 pub(crate) async fn file_search(
     window: WebviewWindow,
-    state: State<'_, AppState>,
     context: String,
     query: String,
     glob: Option<String>,
@@ -194,6 +193,7 @@ pub(crate) async fn file_search(
     max_matches: Option<u32>,
     cursor: Option<String>,
 ) -> Result<TextSearchPage> {
+    let state = window.try_state::<AppState>().ok_or_else(unavailable)?;
     Ok(state
         .window(&window)?
         .files(&context)?

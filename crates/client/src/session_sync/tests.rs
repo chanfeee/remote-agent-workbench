@@ -98,20 +98,20 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
     assert_eq!(saved.execution_mode, "unrestricted");
     assert_eq!(saved.revision, config.revision.saved);
     assert_eq!(store.workspaces(&server.id).await?, ["/project"]);
-    assert!(receipt::load(&path)?.unwrap().matches(&metadata));
+    assert!(receipt::load(&path)?.is_some_and(|receipt| receipt.matches(&metadata)));
     let wrong = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"wrong\"}}\n";
-    assert_eq!(
-        rollout::import(&home, &metadata, wrong).unwrap_err().code(),
-        "SYNC_INTEGRITY_MISMATCH"
-    );
-    assert_eq!(
-        rollout::import(&home, &manifest(wrong), wrong)
-            .unwrap_err()
-            .code(),
-        "SYNC_INTEGRITY_MISMATCH"
-    );
+    for manifest in [&metadata, &manifest(wrong)] {
+        let result = rollout::import(&home, manifest, wrong);
+        assert_eq!(
+            result.as_ref().err().map(ClientError::code),
+            Some("SYNC_INTEGRITY_MISMATCH")
+        );
+    }
     assert_eq!(fs::read(&destination)?, NATIVE);
-    assert_eq!(fs::read_dir(destination.parent().unwrap())?.count(), 1);
+    let parent = destination
+        .parent()
+        .ok_or("rollout has no parent directory")?;
+    assert_eq!(fs::read_dir(parent)?.count(), 1);
     Ok(())
 }
 
@@ -119,8 +119,11 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
 fn operations_require_opt_in_and_a_capable_service() -> TestResult {
     let mut layer = ConfigLayer::new();
     assert_eq!(
-        sync_dir(&resolve(&layer)?).unwrap_err().code(),
-        "SESSION_SYNC_DISABLED"
+        sync_dir(&resolve(&layer)?)
+            .as_ref()
+            .err()
+            .map(ClientError::code),
+        Some("SESSION_SYNC_DISABLED")
     );
     layer.set("session_sync.enabled", ConfigInput::Plain("true"))?;
     assert_eq!(sync_dir(&resolve(&layer)?)?, None);
@@ -135,8 +138,11 @@ fn operations_require_opt_in_and_a_capable_service() -> TestResult {
         Some("/shared/store")
     );
     assert_eq!(
-        require_capability(&[]).unwrap_err().code(),
-        "SERVICE_UPDATE_REQUIRED"
+        require_capability(&[])
+            .as_ref()
+            .err()
+            .map(ClientError::code),
+        Some("SERVICE_UPDATE_REQUIRED")
     );
     require_capability(&[SESSION_SYNC_CAPABILITY.into()])?;
     Ok(())

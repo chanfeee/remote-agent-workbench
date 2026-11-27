@@ -58,11 +58,10 @@ async fn run(home: &Path, thread: &str, path: &Path) -> Scan {
     let deadline = Instant::now() + SCAN_TIME;
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel_on_drop = CancelOnDrop(cancelled.clone());
-    let joined = tokio::time::timeout_at(deadline.into(), async {
-        let permit = WORKERS
-            .acquire()
-            .await
-            .expect("usage semaphore remains open");
+    tokio::time::timeout_at(deadline.into(), async {
+        let Ok(permit) = WORKERS.acquire().await else {
+            return Scan::Error;
+        };
         let (home, thread, path) = (home.to_owned(), thread.to_owned(), path.to_owned());
         tokio::task::spawn_blocking(move || {
             // The timed-out async caller can leave while this worker is still in a disk read.
@@ -74,13 +73,10 @@ async fn run(home: &Path, thread: &str, path: &Path) -> Scan {
             scan(&home, &thread, &path, &budget)
         })
         .await
+        .unwrap_or(Scan::Error)
     })
-    .await;
-    match joined {
-        Ok(Ok(outcome)) => outcome,
-        Ok(Err(_)) => Scan::Error,
-        Err(_) => Scan::Budget,
-    }
+    .await
+    .unwrap_or(Scan::Budget)
 }
 
 fn scan(home: &Path, thread: &str, path: &Path, budget: &Budget) -> Scan {

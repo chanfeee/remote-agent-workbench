@@ -28,7 +28,7 @@ pub(crate) enum SessionOpened {
     },
     Open {
         session: Session,
-        settings: ConfirmedSettings,
+        settings: Box<ConfirmedSettings>,
         models: Vec<ModelOption>,
         snapshot: Box<SessionSnapshot>,
         has_history: bool,
@@ -162,7 +162,7 @@ async fn opened(context: &WindowState, live: &LiveSession) -> Result<SessionOpen
     let (checkpoint, snapshot) = context.session_opening(live)?;
     Ok(SessionOpened::Open {
         session: live.session().clone(),
-        settings: snapshot.settings.clone(),
+        settings: Box::new(snapshot.settings.clone()),
         models,
         snapshot: Box::new(snapshot),
         has_history: live.persisted_id().is_some(),
@@ -179,9 +179,9 @@ async fn register(
         Ok(live) => match opened(context, &live).await {
             Ok(result) => return Ok(result),
             Err(error) => {
-                context.remove_live_session(&live);
-                context.retire_session_stream(&live.stream_id);
-                error
+                let removed = context.remove_live_session(&live);
+                let retired = context.retire_session_stream(&live.stream_id);
+                removed.and(retired).err().unwrap_or(error)
             }
         },
         Err(error) => error,

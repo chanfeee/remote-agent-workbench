@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::symlink;
 
-type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -11,14 +11,14 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().canonicalize().unwrap().join("shared");
-        Self {
+    fn new() -> TestResult<Self> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().canonicalize()?.join("shared");
+        Ok(Self {
             _temp: temp,
-            dir: dir.to_str().unwrap().into(),
+            dir: dir.to_str().ok_or("sync directory is not UTF-8")?.into(),
             sync: SessionSync::default(),
-        }
+        })
     }
 
     fn start(
@@ -34,7 +34,7 @@ impl Fixture {
                 expected_revision,
             },
         )?;
-        Ok(serde_json::from_value(value).unwrap())
+        serde_json::from_value(value).checked("TEST_RESPONSE", "invalid upload token")
     }
 
     fn write(&mut self, token: &str, bytes: &[u8]) -> Result<()> {
@@ -55,7 +55,7 @@ impl Fixture {
         let value = self
             .sync
             .dispatch("first", &Request::CommitSyncPush { token })?;
-        Ok(serde_json::from_value(value).unwrap())
+        serde_json::from_value(value).checked("TEST_RESPONSE", "invalid sync manifest")
     }
 
     fn read(&mut self, offset: u64, expected_revision: Option<u64>) -> Result<SyncChunk> {
@@ -68,7 +68,7 @@ impl Fixture {
                 expected_revision,
             },
         )?;
-        Ok(serde_json::from_value(value).unwrap())
+        serde_json::from_value(value).checked("TEST_RESPONSE", "invalid sync chunk")
     }
 }
 
@@ -90,9 +90,18 @@ fn manifest(bytes: &[u8]) -> SyncedSessionManifest {
     }
 }
 
+fn assert_fault<T>(result: Result<T>, code: &str) {
+    let fault = result.err();
+    assert_eq!(
+        fault.as_ref().map(|fault| fault.code.as_str()),
+        Some(code),
+        "{fault:?}"
+    );
+}
+
 #[test]
 fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new()?;
     let contents = vec![b'x'; 2 * SYNC_CHUNK + 17];
     let upload = fixture.start(manifest(&contents), None)?;
     fixture.write(&upload, &contents)?;
@@ -128,11 +137,11 @@ fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
             .is_empty()
     );
     let files = std::fs::read_dir(&fixture.dir)?
-        .map(|entry| Ok(entry?.file_name().into_string().unwrap()))
+        .map(|entry| entry.map(|entry| entry.file_name()))
         .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
     assert_eq!(
         files.into_iter().collect::<Vec<_>>(),
-        ["thread-1.manifest.json", "thread-1.rollout.jsonl"]
+        ["thread-1.manifest.json", "thread-1.rollout.jsonl"].map(std::ffi::OsString::from)
     );
     let raw = std::fs::read(std::path::Path::new(&fixture.dir).join("thread-1.manifest.json"))?;
     assert_eq!(
@@ -144,40 +153,31 @@ fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
 
 #[test]
 fn competing_commits_conflict_and_stale_pulls_cannot_mix_revisions() -> TestResult {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new()?;
     let first = fixture.start(manifest(b"first"), None)?;
     let stale = fixture.start(manifest(b"stale"), None)?;
     fixture.write(&first, b"first")?;
     fixture.write(&stale, b"stale")?;
     fixture.commit(first)?;
-    assert_eq!(
-        fixture.commit(stale).unwrap_err().code,
-        "SYNC_REVISION_CONFLICT"
-    );
-    assert_eq!(
-        fixture.start(manifest(b"a"), None).unwrap_err().code,
-        "SYNC_REVISION_CONFLICT"
+    assert_fault(fixture.commit(stale), "SYNC_REVISION_CONFLICT");
+    assert_fault(
+        fixture.start(manifest(b"a"), None),
+        "SYNC_REVISION_CONFLICT",
     );
     let update = fixture.start(manifest(b"second"), Some(1))?;
     fixture.write(&update, b"second")?;
     assert_eq!(fixture.commit(update)?.revision, 2);
-    assert_eq!(
-        fixture.read(1, Some(1)).err().unwrap().code,
-        "SYNC_REVISION_CONFLICT"
-    );
+    assert_fault(fixture.read(1, Some(1)), "SYNC_REVISION_CONFLICT");
     assert_eq!(fixture.read(0, Some(2))?.bytes, b"second");
     Ok(())
 }
 
 #[test]
 fn rejects_bad_hashes_on_commit_and_pull() -> TestResult {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new()?;
     let upload = fixture.start(manifest(b"abc"), None)?;
     fixture.write(&upload, b"bad")?;
-    assert_eq!(
-        fixture.commit(upload).unwrap_err().code,
-        "SYNC_INTEGRITY_MISMATCH"
-    );
+    assert_fault(fixture.commit(upload), "SYNC_INTEGRITY_MISMATCH");
     let upload = fixture.start(manifest(b"abc"), None)?;
     fixture.write(&upload, b"abc")?;
     fixture.commit(upload)?;
@@ -185,37 +185,25 @@ fn rejects_bad_hashes_on_commit_and_pull() -> TestResult {
         std::path::Path::new(&fixture.dir).join("thread-1.rollout.jsonl"),
         b"bad",
     )?;
-    assert_eq!(
-        fixture.read(0, None).err().unwrap().code,
-        "SYNC_INTEGRITY_MISMATCH"
-    );
+    assert_fault(fixture.read(0, None), "SYNC_INTEGRITY_MISMATCH");
     Ok(())
 }
 
 #[test]
 fn rejects_traversal_symlinks_and_oversized_rollouts() -> TestResult {
-    let mut fixture = Fixture::new();
+    let mut fixture = Fixture::new()?;
     for id in ["../outside", "a/b", "a..b", "a\0b", "a\nb"] {
         let mut invalid = manifest(b"x");
         invalid.session_id = id.into();
-        assert_eq!(
-            fixture.start(invalid, None).unwrap_err().code,
-            "SYNC_INVALID_ID"
-        );
+        assert_fault(fixture.start(invalid, None), "SYNC_INVALID_ID");
     }
     let mut large = manifest(b"x");
     large.rollout_bytes = MAX_SYNC_ROLLOUT + 1;
-    assert_eq!(
-        fixture.start(large, None).unwrap_err().code,
-        "SYNC_ROLLOUT_SIZE"
-    );
+    assert_fault(fixture.start(large, None), "SYNC_ROLLOUT_SIZE");
     let parent = fixture._temp.path().canonicalize()?;
     let target = tempfile::tempdir_in(&parent)?;
     symlink(target.path(), &fixture.dir)?;
-    assert_eq!(
-        fixture.start(manifest(b"x"), None).unwrap_err().code,
-        "SYNC_INVALID_PATH"
-    );
+    assert_fault(fixture.start(manifest(b"x"), None), "SYNC_INVALID_PATH");
     std::fs::remove_file(&fixture.dir)?;
     let root = disk::root(Some(&fixture.dir))?;
     drop(root);
@@ -224,10 +212,7 @@ fn rejects_traversal_symlinks_and_oversized_rollouts() -> TestResult {
     for file in ["thread-1.manifest.json", "thread-1.rollout.jsonl"] {
         let link = std::path::Path::new(&fixture.dir).join(file);
         symlink(&target_file, &link)?;
-        assert_eq!(
-            fixture.start(manifest(b"x"), None).unwrap_err().code,
-            "SYNC_INVALID_PATH"
-        );
+        assert_fault(fixture.start(manifest(b"x"), None), "SYNC_INVALID_PATH");
         std::fs::remove_file(link)?;
     }
     assert_eq!(std::fs::read_to_string(target_file)?, "outside");

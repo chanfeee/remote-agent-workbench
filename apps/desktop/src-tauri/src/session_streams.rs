@@ -108,7 +108,20 @@ impl WindowState {
             sessions.insert(id, live.clone());
         }
         self.session_wake.notify_waiters();
-        tokio::spawn(pump(Arc::downgrade(self), live.clone(), receiver, app));
+        let owner = Arc::downgrade(self);
+        let running = live.clone();
+        tokio::spawn(async move {
+            let stream_id = running.stream_id.clone();
+            if let Err(error) = pump(&owner, running, receiver, app).await {
+                eprintln!("RAW session stream: {error:?}");
+                if let Some(context) = owner.upgrade() {
+                    let _ = context.retire_session_stream(&stream_id);
+                    context.send(Event::Notice {
+                        message: "Session updates stopped because the stream failed.".into(),
+                    });
+                }
+            }
+        });
         Ok(live)
     }
 
@@ -164,25 +177,24 @@ impl WindowState {
         Ok(())
     }
 
-    pub(crate) fn retire_session_stream(&self, id: &str) {
+    pub(crate) fn retire_session_stream(&self, id: &str) -> Result<()> {
         self.session_streams
             .lock()
-            .expect("session streams lock poisoned")
+            .map_err(|_| unavailable())?
             .0
             .remove(id);
         self.session_wake.notify_waiters();
+        Ok(())
     }
 
-    pub(crate) fn remove_live_session(&self, live: &LiveSession) -> bool {
-        remove_incarnation(
-            &mut self
-                .sessions
-                .lock()
-                .expect("session ownership lock poisoned"),
+    pub(crate) fn remove_live_session(&self, live: &LiveSession) -> Result<bool> {
+        let mut sessions = self.sessions.lock().map_err(|_| unavailable())?;
+        Ok(remove_incarnation(
+            &mut sessions,
             &live.session().id,
             &live.stream_id,
             |session| &session.stream_id,
-        )
+        ))
     }
 }
 
@@ -216,30 +228,27 @@ fn remove_incarnation<T>(
 }
 
 async fn pump(
-    owner: Weak<WindowState>,
+    owner: &Weak<WindowState>,
     live: LiveSession,
     mut receiver: broadcast::Receiver<SessionEvent>,
     app: tauri::AppHandle,
-) {
+) -> Result<()> {
     let mut ended = false;
     while let Some(context) = owner.upgrade() {
         let wake = context.session_wake.notified();
         let deadline = {
-            let mut streams = context
-                .session_streams
-                .lock()
-                .expect("session streams lock poisoned");
+            let mut streams = context.session_streams.lock().map_err(|_| unavailable())?;
             let room = streams.room();
             let Some(stream) = streams.0.get_mut(&live.stream_id) else {
-                return;
+                return Ok(());
             };
             stream.flush(
                 &live.stream_id,
                 Instant::now(),
                 room,
-                || delivery::snapshot(&live),
+                || Ok(live.snapshot()?),
                 |event| context.send(event),
-            )
+            )?
         };
         let received = tokio::select! {
             event = receiver.recv(), if !ended => event,
@@ -262,23 +271,21 @@ async fn pump(
             changed = matches!(event, SessionEvent::SessionUpdated { .. });
         }
         if ended {
-            changed |= context.remove_live_session(&live);
+            changed |= context.remove_live_session(&live)?;
         }
         if changed {
             app.state::<AppState>().changed();
         }
-        let mut streams = context
-            .session_streams
-            .lock()
-            .expect("session streams lock poisoned");
+        let mut streams = context.session_streams.lock().map_err(|_| unavailable())?;
         if let Some(stream) = streams.0.get_mut(&live.stream_id) {
             if let Some(event) = event {
-                stream.replay.push(event, Instant::now());
+                stream.replay.push(event, Instant::now())?;
             } else {
                 stream.replay.lose_events();
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

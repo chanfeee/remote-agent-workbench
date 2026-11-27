@@ -135,18 +135,20 @@ fn cancelled_workers_exit_before_touching_the_rollout() {
 }
 
 #[test]
-fn report_prefilter_accepts_formatted_records_and_ignores_other_events() {
+fn report_prefilter_accepts_formatted_records_and_ignores_other_events() -> Result {
     let mut other = br#"{"type":"event_msg","payload":{"type":"turn_completed"}}"#.to_vec();
     other.reverse();
     assert!(reversed_report(&mut other).is_none());
 
     let line = report(40, 200);
-    let value: Value = serde_json::from_str(&line).unwrap();
+    let value: Value = serde_json::from_str(&line)?;
     let mut formatted = format!(
         "{{ \"payload\" : {} , \"type\" : \"event_msg\" }}",
         value["payload"]
     )
     .into_bytes();
     formatted.reverse();
-    assert_eq!(reversed_report(&mut formatted).unwrap().last_tokens, 40);
+    let usage = reversed_report(&mut formatted).ok_or("Expected native usage")?;
+    assert_eq!(usage.last_tokens, 40);
+    Ok(())
 }

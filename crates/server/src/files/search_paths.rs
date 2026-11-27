@@ -207,6 +207,12 @@ pub(super) fn basename(path: &str) -> &str {
 }
 
 pub(super) fn open_candidate(root: &Dir, path: &Path) -> std::io::Result<Option<File>> {
+    let name = path.file_name().ok_or_else(|| {
+        std_io::Error::new(
+            ErrorKind::InvalidInput,
+            "workspace candidate has no file name",
+        )
+    })?;
     let mut dir = root.try_clone()?;
     for parent in path.parent().into_iter().flat_map(Path::iter) {
         let metadata = dir.symlink_metadata(parent)?;
@@ -215,9 +221,6 @@ pub(super) fn open_candidate(root: &Dir, path: &Path) -> std::io::Result<Option<
         }
         dir = io::open_dir_nofollow(&dir, parent)?;
     }
-    let name: &OsStr = path
-        .file_name()
-        .expect("workspace candidate has a file name");
     if !dir.symlink_metadata(name)?.is_file() {
         return Ok(None);
     }

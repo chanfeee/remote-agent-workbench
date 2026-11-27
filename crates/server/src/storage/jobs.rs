@@ -255,8 +255,9 @@ mod tests {
     use remote_codex_protocol::JobOutputPage;
 
     #[tokio::test]
-    async fn jobs_page_respects_cursor_and_filters() -> Result<()> {
-        let root = tempfile::tempdir().expect("temporary storage directory");
+    async fn jobs_page_respects_cursor_and_filters()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
         let store = Store::open(&root.path().join("state")).await?;
         sqlx::query("INSERT INTO jobs(id,process_id,kind,profile,channel,thread,cwd,state,created_at) VALUES
             ('f','p','command','other','channel','chat','/','running',30),
@@ -265,7 +266,7 @@ mod tests {
             ('c','p','command','owner','channel','other-chat','/','starting',20),
             ('b','p','command','owner','channel','chat','/','running',20),
             ('a','first','command','owner','channel','chat','/','starting',10)")
-            .execute(&store.pool).await.expect("job fixtures");
+            .execute(&store.pool).await?;
         let first = store.jobs_page("owner", None, None, Some(2), None).await?;
         let second = store
             .jobs_page("owner", None, None, Some(2), first.next_cursor.as_deref())
@@ -290,8 +291,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn persisted_output_decodes_as_the_typed_page() -> Result<()> {
-        let root = tempfile::tempdir().expect("temporary storage directory");
+    async fn persisted_output_decodes_as_the_typed_page()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
         let store = Store::open(&root.path().join("state")).await?;
         let id = store
             .record_job("owner", "channel", &json!({"processId":"p"}), "command")
@@ -302,8 +304,7 @@ mod tests {
                 &json!({"processId":"p","seq":1,"stream":"stdout","chunk":"YQ=="}),
             )
             .await?;
-        let page: JobOutputPage = serde_json::from_value(store.job_output("owner", &id, 0).await?)
-            .expect("typed persisted output");
+        let page: JobOutputPage = serde_json::from_value(store.job_output("owner", &id, 0).await?)?;
         assert_eq!(page.job.id, id);
         assert_eq!(page.chunks[0].chunk, "YQ==");
         assert!(page.next_cursor > 0);

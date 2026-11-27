@@ -148,9 +148,11 @@ mod tests {
             });
             Ok("reverted output".into())
         })
-        .await
-        .unwrap_err();
-        assert_eq!(stale.code(), "HISTORY_READ_STALE");
+        .await;
+        assert!(
+            matches!(&stale, Err(error) if error.code() == "HISTORY_READ_STALE"),
+            "{stale:?}"
+        );
         assert!(cache.lock().await.entries.is_empty());
         let fresh = OutputCache::read_chunk(&cache, &source, 0, current, async {
             Ok("current output".into())
@@ -158,7 +160,7 @@ mod tests {
         .await?;
         assert_eq!(fresh.text, "current output");
         let cached = OutputCache::read_chunk(&cache, &source, 0, current, async {
-            panic!("cache hit made a native request")
+            Err(ClientError::Argument("cache hit made a native request"))
         })
         .await?;
         assert_eq!(cached.text, fresh.text);

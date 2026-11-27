@@ -1,11 +1,13 @@
-use crate::{error::Result, state::AppState};
+use crate::{
+    error::Result,
+    state::{AppState, unavailable},
+};
 use remote_codex_client::application::{Job, JobOutputPage, JobsPage};
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn jobs_list(
     window: WebviewWindow,
-    app: State<'_, AppState>,
     server: String,
     thread: Option<String>,
     state: Option<String>,
@@ -13,6 +15,7 @@ pub(crate) async fn jobs_list(
     cursor: Option<String>,
     cached_only: Option<bool>,
 ) -> Result<JobsPage> {
+    let app = window.try_state::<AppState>().ok_or_else(unavailable)?;
     let context = app.window(&window)?;
     Ok(context
         .client

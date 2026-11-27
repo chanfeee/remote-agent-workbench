@@ -189,7 +189,8 @@ pub(super) fn diff(
             Err(error) => {
                 let (valid, rest) = remaining.split_at(error.valid_up_to());
                 let mut end = valid.len().min(DIFF_BYTES - diff.len());
-                let valid = std::str::from_utf8(valid).expect("valid UTF-8 prefix");
+                let valid = std::str::from_utf8(valid)
+                    .checked("FILE_GIT", "Cannot decode Git diff output.")?;
                 while !valid.is_char_boundary(end) {
                     end -= 1;
                 }

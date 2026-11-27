@@ -97,7 +97,7 @@ impl<'a> Search<'a> {
         let mut next = None;
         for path in self.paths() {
             if Instant::now() >= self.deadline {
-                next = self.resume(path, 0, 0);
+                next = self.resume(path, 0, 0)?;
                 break;
             }
             if self.matches_glob(path)
@@ -106,7 +106,7 @@ impl<'a> Search<'a> {
             {
                 bytes += encoded_size(path)?;
                 if paths.len() == self.limit || bytes > PAGE_BYTES {
-                    next = Some(cursor(path, 0, 0));
+                    next = Some(cursor(path, 0, 0)?);
                     break;
                 }
                 paths.push(path.clone());
@@ -145,7 +145,7 @@ impl<'a> Search<'a> {
                 1
             };
             if Instant::now() >= self.deadline {
-                next = self.resume(path, first_line, 0);
+                next = self.resume(path, first_line, 0)?;
                 break;
             }
             if !self.matches_glob(path) {
@@ -157,7 +157,7 @@ impl<'a> Search<'a> {
             for (index, line) in text.lines().enumerate().skip((first_line - 1) as usize) {
                 let number = index as u32 + 1;
                 if Instant::now() >= self.deadline {
-                    next = self.resume(path, number, 0);
+                    next = self.resume(path, number, 0)?;
                     break 'files;
                 }
                 let folded;
@@ -194,7 +194,7 @@ impl<'a> Search<'a> {
                     };
                     bytes += encoded_size(&result)?;
                     if matches.len() == self.limit || bytes > PAGE_BYTES {
-                        next = Some(cursor(path, number, column));
+                        next = Some(cursor(path, number, column)?);
                         break 'files;
                     }
                     matches.push(result);
@@ -229,10 +229,10 @@ impl<'a> Search<'a> {
         })
     }
 
-    fn resume(&self, path: &str, line: u32, column: u32) -> Option<String> {
+    fn resume(&self, path: &str, line: u32, column: u32) -> Result<Option<String>> {
         let advanced =
             (path, line, column) > (self.start.path.as_str(), self.start.line, self.start.column);
-        advanced.then(|| cursor(path, line, column))
+        advanced.then(|| cursor(path, line, column)).transpose()
     }
 }
 
@@ -250,13 +250,13 @@ fn check_query(query: &str) -> Result<()> {
     Ok(())
 }
 
-fn cursor(path: &str, line: u32, column: u32) -> String {
+fn cursor(path: &str, line: u32, column: u32) -> Result<String> {
     serde_json::to_string(&Position {
         path: path.into(),
         line,
         column,
     })
-    .expect("workspace search cursor serializes")
+    .checked("FILE_SEARCH", "Cannot encode search cursor.")
 }
 
 fn regular_candidate(root: &Dir, path: &str) -> Result<Option<(File, u64)>> {

@@ -69,7 +69,7 @@ async fn offline_read<T: Send + 'static>(
     let permit = OFFLINE_READERS
         .acquire()
         .await
-        .expect("offline semaphore remains open");
+        .map_err(|_| ClientError::RemoteResponse)?;
     // Keep the permit through App Server shutdown even if the preview is discarded.
     Ok(tokio::spawn(async move {
         let _permit = permit;

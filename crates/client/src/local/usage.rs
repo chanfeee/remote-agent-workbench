@@ -73,7 +73,10 @@ mod tests {
         let scan = intent.usage_revision;
         intent.observe(&SessionEvent::UsageChanged { usage: usage(12) });
         assert!(restore(&mut intent, scan, usage(6)).is_none());
-        assert_eq!(intent.status.usage.as_ref().unwrap().total_tokens, 12);
+        assert_eq!(
+            intent.status.usage.as_ref().map(|usage| usage.total_tokens),
+            Some(12)
+        );
 
         let scan = intent.usage_revision;
         intent.usage_revision += 1;

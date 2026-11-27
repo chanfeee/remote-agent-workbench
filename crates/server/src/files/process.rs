@@ -28,8 +28,11 @@ pub(super) fn capture(
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let mut stdout = child.stdout.take().expect("piped subprocess stdout");
     let result = (|| {
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing subprocess stdout pipe"))?;
         fcntl_setfl(&stdout, fcntl_getfl(&stdout)? | OFlags::NONBLOCK)?;
         let mut bytes = Vec::new();
         let mut buffer = [0; 16 * 1024];

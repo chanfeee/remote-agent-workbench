@@ -44,8 +44,9 @@ mod tests {
     use remote_codex_protocol::{Call, Request, VERSION};
 
     #[tokio::test]
-    async fn cancellation_requires_an_owned_active_job_and_live_executor() -> Result<()> {
-        let root = tempfile::tempdir().expect("temporary service directory");
+    async fn cancellation_requires_an_owned_active_job_and_live_executor()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
         let service = Service::open(&root.path().join("state")).await?;
         let id = service
             .store
@@ -63,16 +64,25 @@ mod tests {
             expected_identity: Some(service.store.identity.clone()),
             request: Request::CancelJob { id: id.clone() },
         };
-        let other = service.dispatch(&request("other")).await.unwrap_err();
-        assert_eq!(other.code, "JOB_NOT_FOUND");
-        let unavailable = service.dispatch(&request("owner")).await.unwrap_err();
-        assert_eq!(unavailable.code, "JOB_UNAVAILABLE");
+        let other = service.dispatch(&request("other")).await;
+        assert!(
+            matches!(&other, Err(fault) if fault.code == "JOB_NOT_FOUND"),
+            "{other:?}"
+        );
+        let unavailable = service.dispatch(&request("owner")).await;
+        assert!(
+            matches!(&unavailable, Err(fault) if fault.code == "JOB_UNAVAILABLE"),
+            "{unavailable:?}"
+        );
         service
             .store
             .set_job_state(&id, "completed", Some(0))
             .await?;
-        let finished = service.dispatch(&request("owner")).await.unwrap_err();
-        assert_eq!(finished.code, "JOB_NOT_RUNNING");
+        let finished = service.dispatch(&request("owner")).await;
+        assert!(
+            matches!(&finished, Err(fault) if fault.code == "JOB_NOT_RUNNING"),
+            "{finished:?}"
+        );
         Ok(())
     }
 }

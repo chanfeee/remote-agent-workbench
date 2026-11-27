@@ -179,9 +179,7 @@ pub(super) async fn page<F: Future<Output = Result<Value, Fault>>>(
         page.turns.push(projected);
         if position.items.is_some() {
             // Pin this turn and keep the rest of its fetched block for the continuation.
-            raw.as_object_mut()
-                .expect("validated turn object")
-                .remove("items");
+            raw.as_object_mut().ok_or_else(invalid)?.remove("items");
             position.turn = Some(raw);
             break;
         }

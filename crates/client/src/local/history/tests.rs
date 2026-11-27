@@ -13,7 +13,7 @@ async fn draft_returns_its_own_session_without_reader_or_store() -> Result<()> {
         state: "idle".into(),
     };
     let page = session_page(&session, false, async {
-        panic!("draft accessed persisted history")
+        Err(ClientError::Argument("draft accessed persisted history"))
     })
     .await?;
     assert_eq!(page.session.id, session.id);
@@ -39,14 +39,15 @@ async fn discards_history_and_output_crossing_generation_or_revision_changes() {
         },
     ] {
         let current = Cell::new(initial);
-        let error = fenced_read(initial, || Ok(current.get()), pending(), async {
+        let result = fenced_read(initial, || Ok(current.get()), pending(), async {
             current.set(changed);
             Ok("obsolete content")
         })
-        .await
-        .unwrap_err();
-        assert_eq!(error.code(), "HISTORY_READ_STALE");
-        assert!(error.retryable());
+        .await;
+        assert!(
+            matches!(&result, Err(error) if error.code() == "HISTORY_READ_STALE" && error.retryable()),
+            "{result:?}"
+        );
     }
 }
 
@@ -66,9 +67,12 @@ async fn owner_cancellation_drops_the_read_before_another_rpc() {
         async {
             closed.send_replace(true);
             tokio::task::yield_now().await;
-            panic!("dependent request ran after close");
+            Err(ClientError::Argument("dependent request ran after close"))
         },
     )
     .await;
-    assert_eq!(result.unwrap_err().code(), "HISTORY_READ_STALE");
+    assert!(
+        matches!(&result, Err(error) if error.code() == "HISTORY_READ_STALE"),
+        "{result:?}"
+    );
 }
