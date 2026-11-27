@@ -7,7 +7,12 @@ pub(super) async fn check(path: &Path) -> Result<()> {
     let mut connection =
         SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path).read_only(true))
             .await
-            .checked("STORAGE_ERROR", "cannot inspect database")?;
+            .map_err(|error| {
+                Fault::new(
+                    "STORAGE_ERROR",
+                    &format!("cannot inspect database ({error})"),
+                )
+            })?;
     let result = async {
         let app: i64 = sqlx::query_scalar("PRAGMA application_id")
             .fetch_one(&mut connection)

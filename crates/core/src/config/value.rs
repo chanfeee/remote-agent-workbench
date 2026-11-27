@@ -114,6 +114,27 @@ pub(crate) fn parse_value(key: &ConfigKey, raw: &str) -> Result<ConfigValue, Con
                 "expected sandboxed or unrestricted",
             )),
         },
+        ValueKind::RemoteCodexPath => {
+            if raw == "auto" || crate::path::absolute(raw) {
+                Ok(ConfigValue::Text(raw.to_owned()))
+            } else {
+                Err(ConfigError::InvalidValue(
+                    "expected a remote absolute Codex executable path or auto",
+                ))
+            }
+        }
+        ValueKind::ServiceDataDir => {
+            let path = raw.trim_end_matches('/');
+            if raw == "auto"
+                || (crate::path::within(path, "/") && !path.split('/').any(|part| part == "."))
+            {
+                Ok(ConfigValue::Text(path.to_owned()))
+            } else {
+                Err(ConfigError::InvalidValue(
+                    "expected a remote absolute data directory or auto",
+                ))
+            }
+        }
         ValueKind::Environment => {
             if let ConfigKey::Environment(name) = key {
                 if name.is_proxy_address() {

@@ -173,7 +173,26 @@ async fn replace(
     if before == after {
         return revision(connection, server).await;
     }
-    resolve(after)?;
+    let next = resolve(after)?;
+    if resolve(before)?.service_data_dir() != next.service_data_dir() {
+        let initialized: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM server_access WHERE server=? AND remote_identity IS NOT NULL)",
+        )
+        .bind(server)
+        .fetch_one(&mut *connection)
+        .await?;
+        if initialized {
+            return Err(ClientError::Argument(
+                "the data directory of an initialized server is fixed; add a separate server profile to use a different directory",
+            ));
+        }
+        sqlx::query(
+            "UPDATE server_access SET service_executable=NULL,service_root=NULL WHERE server=?",
+        )
+        .bind(server)
+        .execute(&mut *connection)
+        .await?;
+    }
     codec::save(connection, server, after).await?;
     let count = sqlx::query(
         "UPDATE server_revisions SET revision=revision+1 WHERE id=? AND revision<9223372036854775807",

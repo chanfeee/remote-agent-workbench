@@ -22,7 +22,14 @@ pub(crate) async fn ensure(
     match decode(output.status, &output.stdout, &output.stderr)? {
         ServiceStart::Ready => Ok(false),
         ServiceStart::Waiting(activity) if activity.channels >= 0 && activity.jobs >= 0 => Ok(true),
-        ServiceStart::Failed(fault) => Err(fault.into()),
+        ServiceStart::Failed(mut fault) => {
+            if fault.code == "SERVICE_ERROR" && fault.message == "remote service failed to start" {
+                fault
+                    .message
+                    .push_str(&format!(". See {root}/service.log on the SSH host"));
+            }
+            Err(fault.into())
+        }
         _ => Err(ClientError::RemoteResponse),
     }
 }

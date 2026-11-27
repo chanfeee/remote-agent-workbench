@@ -1,4 +1,4 @@
-use super::LocalStore;
+use super::{LocalStore, Revision};
 use crate::{ClientError, Result};
 use std::path::Path;
 
@@ -77,17 +77,23 @@ impl LocalStore {
         id: &str,
         program: &str,
         root: &str,
+        expected: Revision,
     ) -> Result<()> {
         let mut tx = self.access_write(id).await?;
-        sqlx::query(
+        let count = sqlx::query(
             "UPDATE server_access SET service_executable=?,service_root=coalesce(service_root,?)
-             WHERE server=?",
+             WHERE server=? AND ?=(SELECT revision FROM server_revisions WHERE id=server_access.server)",
         )
         .bind(program)
         .bind(root)
         .bind(id)
+        .bind(expected.saved)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+        if count != 1 {
+            return Err(ClientError::RevisionConflict);
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -97,13 +103,17 @@ impl LocalStore {
         id: &str,
         revision: i64,
         identity: &str,
+        root: &str,
     ) -> Result<()> {
         let mut tx = self.access_write(id).await?;
-        let stored: Option<String> =
-            sqlx::query_scalar("SELECT remote_identity FROM server_access WHERE server=?")
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT remote_identity FROM server_access WHERE server=? AND service_root=?",
+        )
+        .bind(id)
+        .bind(root)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ClientError::RevisionConflict)?;
         if stored.as_deref().is_some_and(|old| old != identity) {
             return Err(remote_codex_protocol::Fault::new(
                 "REMOTE_IDENTITY_CHANGED",

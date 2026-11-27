@@ -3,6 +3,15 @@ pub fn absolute(path: &str) -> bool {
     path.starts_with('/') && !path.chars().any(char::is_control)
 }
 
+/// A remote executable's parent directory, when it can be a single PATH entry.
+pub fn executable_directory(path: &str) -> Option<&str> {
+    let (directory, _) = path.rsplit_once('/')?;
+    if !absolute(path) || directory.contains(':') {
+        return None;
+    }
+    Some(if directory.is_empty() { "/" } else { directory })
+}
+
 pub fn relative(path: &str) -> bool {
     !path.starts_with('/')
         && !path.contains('\0')

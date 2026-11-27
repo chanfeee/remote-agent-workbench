@@ -38,6 +38,12 @@ pub(crate) struct AddArgs {
     pub(crate) environment: Vec<String>,
     #[arg(long, value_parser=["sandboxed", "unrestricted"])]
     pub(crate) execution_mode: Option<String>,
+    /// Absolute remote Codex executable path, or auto for managed installation.
+    #[arg(long, value_name = "PATH|auto")]
+    pub(crate) remote_codex: Option<String>,
+    /// Private data directory on the remote host's local disk.
+    #[arg(long, value_name = "PATH|auto")]
+    pub(crate) service_data_dir: Option<String>,
     #[arg(long)]
     pub(crate) identity: Option<PathBuf>,
     #[arg(long, conflicts_with = "identity")]

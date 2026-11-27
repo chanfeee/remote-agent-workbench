@@ -14,6 +14,7 @@ pub(crate) async fn prepare(
     cache: &Path,
     version: &str,
     known: Option<&RuntimeInfo>,
+    data_dir: Option<&str>,
     progress: impl Fn(PrepareEvent),
 ) -> Result<RuntimeInfo> {
     progress(PrepareEvent::Stage(PrepareStage::InspectHost));
@@ -21,10 +22,11 @@ pub(crate) async fn prepare(
     progress(PrepareEvent::Stage(PrepareStage::InspectRuntime));
     let package = release::resolve(cache, version, known).await?;
     let operation = uuid::Uuid::new_v4().to_string();
-    let archive = format!("{}/.incoming-{operation}.tar.gz", host.data_dir);
+    let data_dir = data_dir.unwrap_or(&host.data_dir);
+    let archive = format!("{data_dir}/.incoming-{operation}.tar.gz");
     let bindings = format!(
         "RC_ROOT={}\nRC_VERSION={}\nRC_SHA256={}\nRC_ARCHIVE={}\nRC_OPERATION={}\n",
-        quote(&host.data_dir)?,
+        quote(data_dir)?,
         quote(version)?,
         quote(&package.sha256)?,
         quote(&archive)?,

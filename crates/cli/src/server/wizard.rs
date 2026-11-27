@@ -65,6 +65,12 @@ pub(crate) async fn collect(cli: &Cli, client: &Client, args: &AddArgs) -> Resul
     if let Some(mode) = &args.execution_mode {
         changes.push(("execution.mode".into(), mode.clone()));
     }
+    if let Some(path) = &args.remote_codex {
+        changes.push(("execution.codex_path".into(), path.clone()));
+    }
+    if let Some(path) = &args.service_data_dir {
+        changes.push(("service.data_dir".into(), path.clone()));
+    }
     for setting in &args.environment {
         let (key, value) = setting
             .split_once('=')

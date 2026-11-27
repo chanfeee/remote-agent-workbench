@@ -43,14 +43,28 @@ impl Execution {
         root: &Path,
         id: &str,
         profile: &str,
-        runtime: Runtime,
+        mut runtime: Runtime,
         selected: &remote_codex_protocol::ExecutionRuntime,
         updates: tokio::sync::watch::Receiver<crate::profiles::LiveSettings>,
         store: Store,
     ) -> Result<Arc<Self>> {
+        let program = runtime::resolve(root, selected, runtime.codex_path.as_deref()).await?;
+        if let Some(directory) = runtime
+            .codex_path
+            .as_deref()
+            .and_then(remote_codex_core::path::executable_directory)
+        {
+            let path = runtime
+                .env
+                .entry("PATH".into())
+                .or_insert_with(|| std::env::var("PATH").unwrap_or_default());
+            if !path.is_empty() {
+                path.insert(0, ':');
+            }
+            path.insert_str(0, directory);
+        }
         let home = root.join("executors").join(id);
         paths::private(&home)?;
-        let program = runtime::resolve(root, selected).await?;
         let backend = Executor::start(&program, &home, &runtime.env).await?;
         store
             .create_channel(id, profile, runtime.config.revision)

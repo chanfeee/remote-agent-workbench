@@ -19,6 +19,8 @@ pub enum ValueKind {
     GraceSeconds,
     RetryAttempts,
     ExecutionMode,
+    RemoteCodexPath,
+    ServiceDataDir,
     Environment,
     ProxyMode,
     Identity,
@@ -62,6 +64,21 @@ impl ConfigKey {
                 ApplyPolicy::NewProcess,
                 Some(ConfigValue::Text("sandboxed".into())),
             ),
+            Self::RemoteCodexPath => (
+                ValueKind::RemoteCodexPath,
+                ApplyPolicy::NewProcess,
+                Some(ConfigValue::Text("auto".into())),
+            ),
+            Self::SyncSkills => (
+                ValueKind::Boolean,
+                ApplyPolicy::NewProcess,
+                Some(ConfigValue::Boolean(false)),
+            ),
+            Self::ServiceDataDir => (
+                ValueKind::ServiceDataDir,
+                ApplyPolicy::NextReconnect,
+                Some(ConfigValue::Text("auto".into())),
+            ),
             Self::SshHost | Self::SshUser | Self::SshPort => {
                 (ValueKind::Identity, ApplyPolicy::ReadOnly, None)
             }
@@ -75,10 +92,13 @@ impl ConfigKey {
     }
 }
 
-pub(crate) const DEFAULT_KEYS: [ConfigKey; 5] = [
+pub(crate) const DEFAULT_KEYS: [ConfigKey; 8] = [
     ConfigKey::Background,
     ConfigKey::DisconnectGraceSeconds,
     ConfigKey::ReconnectMaxAttempts,
     ConfigKey::ProxyMode,
     ConfigKey::ExecutionMode,
+    ConfigKey::RemoteCodexPath,
+    ConfigKey::SyncSkills,
+    ConfigKey::ServiceDataDir,
 ];

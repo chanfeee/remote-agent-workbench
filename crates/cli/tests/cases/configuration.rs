@@ -66,6 +66,9 @@ async fn configuration_lists_the_supported_public_settings() -> TestResult {
             "reconnect.max_attempts",
             "proxy.mode",
             "execution.mode",
+            "execution.codex_path",
+            "skills.sync",
+            "service.data_dir",
             "ssh.host",
             "ssh.user",
             "ssh.port"
@@ -164,6 +167,37 @@ async fn configuration_is_persistent_per_server_and_syncs_only_its_target() -> T
         serde_json::from_slice::<serde_json::Value>(&other.stdout)?["data"]["saved_revision"],
         0
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn remote_codex_path_can_be_set_per_server_and_unset() -> TestResult {
+    let root = tempfile::tempdir()?;
+    seed(root.path()).await?;
+    let key = "execution.codex_path";
+    let path = "/shared toolchain/bin/codex";
+    let invalid = run(
+        root.path(),
+        &["config", "set", key, "~/bin/codex", "-n", "dev"],
+    )?;
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!root.path().join("ssh.log").exists());
+
+    let written = run(root.path(), &["config", "set", key, path, "-n", "dev"])?;
+    assert!(
+        written.status.success(),
+        "{}",
+        String::from_utf8_lossy(&written.stderr)
+    );
+    let dev = run(root.path(), &["config", "get", key, "-n", "dev"])?;
+    assert_eq!(dev.stdout, format!("{path}\n").as_bytes());
+    let prod = run(root.path(), &["config", "get", key, "-n", "prod"])?;
+    assert_eq!(prod.stdout, b"auto\n");
+
+    let removed = run(root.path(), &["config", "unset", key, "-n", "dev"])?;
+    assert!(removed.status.success());
+    let restored = run(root.path(), &["config", "get", key, "-n", "dev"])?;
+    assert_eq!(restored.stdout, b"auto\n");
     Ok(())
 }
 

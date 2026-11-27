@@ -25,18 +25,25 @@ pub(super) async fn environment(
         ));
     }
     let verify = version.is_some();
+    let snapshot = store.config_snapshot(&record.id).await?;
+    let data_dir = snapshot.effective.service_data_dir();
     if let Some(version) = version {
-        let prepared = runtime::prepare(
-            &ssh,
-            &record.endpoint,
-            &directory.join("cache/runtime"),
-            version,
-            record.runtime.as_ref(),
-            &progress,
-        )
-        .await?;
-        store.remember_runtime(&record.id, &prepared).await?;
-        record.runtime = Some(prepared);
+        if let Some(path) = snapshot.effective.remote_codex_path() {
+            runtime::verify_installed(&ssh, &record.endpoint, path, version, &progress).await?;
+        } else {
+            let prepared = runtime::prepare(
+                &ssh,
+                &record.endpoint,
+                &directory.join("cache/runtime"),
+                version,
+                record.runtime.as_ref(),
+                data_dir,
+                &progress,
+            )
+            .await?;
+            store.remember_runtime(&record.id, &prepared).await?;
+            record.runtime = Some(prepared);
+        }
     }
     let access = store.server_access(&record.id).await?;
     if verify
@@ -48,10 +55,11 @@ pub(super) async fn environment(
     {
         progress(PrepareEvent::Stage(PrepareStage::InstallService));
         let host = runtime::inspect_host(&ssh, &record.endpoint).await?;
+        let root = data_dir.unwrap_or(&host.data_dir);
         let (program, root) =
-            deploy::install(&ssh, &record.endpoint, &host.data_dir, bundle, &progress).await?;
+            deploy::install(&ssh, &record.endpoint, root, bundle, &progress).await?;
         store
-            .set_service_installation(&record.id, &program, &root)
+            .set_service_installation(&record.id, &program, &root, snapshot.revision)
             .await?;
     }
     let access = store.server_access(&record.id).await?;

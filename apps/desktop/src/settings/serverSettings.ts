@@ -5,6 +5,9 @@ interface ServerSettings {
   proxy: string;
   background: boolean;
   retryAttempts: string;
+  remoteCodexPath: string;
+  syncSkills: boolean;
+  serviceDataDir: string;
 }
 
 export function serverSettingsChanges(current: ServerSettings, saved: ConfigReport | null): [string, string][] {
@@ -23,6 +26,17 @@ export function serverSettingsChanges(current: ServerSettings, saved: ConfigRepo
   }
   if (!saved || current.retryAttempts !== String(value('reconnect.max_attempts') ?? 10)) {
     changes.push(['reconnect.max_attempts', current.retryAttempts]);
+  }
+  const remoteCodex = current.remoteCodexPath || 'auto';
+  if (remoteCodex !== (value('execution.codex_path') ?? 'auto')) {
+    changes.push(['execution.codex_path', remoteCodex]);
+  }
+  if (current.syncSkills !== (value('skills.sync') === true)) {
+    changes.push(['skills.sync', String(current.syncSkills)]);
+  }
+  const dataDir = current.serviceDataDir || 'auto';
+  if (dataDir !== (value('service.data_dir') ?? 'auto')) {
+    changes.push(['service.data_dir', dataDir]);
   }
   return changes;
 }

@@ -15,6 +15,7 @@ pub(crate) struct Runtime {
     pub(crate) background: bool,
     pub(crate) grace: u64,
     pub(crate) unrestricted: bool,
+    pub(crate) codex_path: Option<String>,
     pub(crate) mcp: Vec<remote_codex_protocol::ExecutionCommand>,
 }
 
@@ -81,6 +82,7 @@ impl Runtime {
             background,
             grace,
             unrestricted,
+            codex_path: config_core.remote_codex_path().map(str::to_owned),
             mcp: Vec::new(),
         })
     }

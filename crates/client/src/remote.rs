@@ -188,7 +188,15 @@ impl Remote {
         let revision = config.revision;
         self.call(Request::Configure(config)).await?;
         store
-            .acknowledge_config(&self.server.id, revision, &self.identity.identity)
+            .acknowledge_config(
+                &self.server.id,
+                revision,
+                &self.identity.identity,
+                self.access
+                    .service_root
+                    .as_deref()
+                    .ok_or(ClientError::RemoteResponse)?,
+            )
             .await
     }
 

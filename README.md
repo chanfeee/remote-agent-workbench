@@ -27,7 +27,7 @@ Saved servers and sessions are shared between the desktop application and CLI.
 - **Workspaces and sessions:** manage remote servers, workspaces, and conversations across the desktop app and CLI.
 - **Files and terminals:** edit and compare files, transfer folders, and work in integrated remote terminals.
 - **Planning and goals:** revise plans and continue persistent goals with optional token budgets.
-- **Skills and MCP:** reuse local Skills and run MCP servers locally or remotely.
+- **Skills and MCP:** optionally sync local Skills and run MCP servers locally or remotely.
 - **Connection recovery:** reconnect automatically and restore sessions after execution environment interruptions.
 
 <table align="center">
@@ -189,8 +189,45 @@ remote-codex config list -n dev
 SSH keys, agents, and saved passwords are supported. Server proxy settings apply
 to remote commands; local Codex uses the local network configuration.
 
-**Skills and MCP.** Enabled Skill resources are prepared on the remote server;
-install their required dependencies separately. Locally configured MCP servers run
+**Remote Codex executable.** Reuse an existing installation by setting an absolute
+path on the remote server. In the desktop app, use **Remote Codex executable**
+in **Add server** or **Server settings**. In the CLI:
+
+```sh
+# Set the path before the first connection and package setup.
+remote-codex server add -n dev --addr developer@host --remote-codex /shared/bin/codex
+
+# Change the path for an existing server, or restore automatic installation.
+remote-codex config set execution.codex_path /shared/bin/codex -n dev
+remote-codex config unset execution.codex_path -n dev
+```
+
+Use the same Codex CLI version on both machines. Remote Codex checks the selected
+executable on server setup and session startup. It adds the executable's directory
+to the front of the remote PATH so launchers can find tools installed alongside them.
+An unusable path or version mismatch
+stops startup. Changing the path takes effect the next time you open a session.
+The Remote Codex service still handles the SSH session, files, and execution.
+
+**Remote service data directory.** When the remote home is on a network
+filesystem, select a private directory on the SSH host's local disk in
+**Add server** or **Server settings**. The service keeps its SQLite WAL database
+there. Use a fixed SSH hostname so reconnects reach the same disk. Choose the
+directory before the first successful connection. For an initialized server,
+create a separate profile to use a different location. Temporary locations
+are subject to the host's cleanup policy.
+
+```sh
+remote-codex server add -n dev --addr developer@login-node.example \
+  --service-data-dir /var/tmp/remote-codex-developer
+remote-codex config set service.data_dir /var/tmp/remote-codex-developer -n dev
+```
+
+**Skills and MCP.** Local Skill resources stay on the local machine by default.
+To copy enabled Skill resources for new sessions on a specific server, turn on
+**Sync local Codex Skills to this server** in its settings or run
+`remote-codex config set skills.sync true -n dev`. Install any required Skill
+dependencies separately. Locally configured MCP servers run
 locally. Remote project stdio MCP servers run on the server after explicit trust
 and can be managed under **Settings → MCP**.
 
@@ -198,8 +235,9 @@ and can be managed under **Settings → MCP**.
 
 ### Does the server need a separate Codex installation or login?
 
-No. Remote Codex automatically installs a verified execution package matching the
-local Codex version. Login is handled locally. If the local version is incompatible
+By default, Remote Codex installs a verified execution package matching the local
+Codex version. You can also configure an existing executable on the server.
+Login is handled locally. If the local version is incompatible
 or its official execution package is unavailable, Remote Codex reports an error.
 
 ### Where is data stored?

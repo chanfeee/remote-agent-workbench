@@ -25,6 +25,7 @@ impl SshTransport {
             let send = async {
                 input.write_all(script.as_bytes()).await?;
                 input.shutdown().await?;
+                drop(input);
                 Result::Ok(())
             };
             let (_, stdout, stderr) = tokio::try_join!(send, bounded(stdout), bounded(stderr))?;

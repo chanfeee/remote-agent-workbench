@@ -3,7 +3,7 @@ umask 077
 PATH=/usr/local/bin:/usr/bin:/bin
 export PATH
 test ! -L "$RC_ROOT"
-test "$(stat -c %a "$RC_ROOT")" = 700
+test "$(stat -c %u:%a "$RC_ROOT")" = "$(id -u):700"
 for RC_DIR in "$RC_ROOT/locks" "$RC_ROOT/runtimes" "$RC_ROOT/runtimes/service"; do
     test ! -L "$RC_DIR"
     mkdir -p "$RC_DIR"

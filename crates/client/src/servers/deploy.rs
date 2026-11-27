@@ -31,7 +31,7 @@ pub(super) async fn install(
         .script(
             endpoint,
             &format!(
-                "set -eu\numask 077; test ! -L {}; mkdir -p {}; test \"$(stat -c %a {})\" = 700; if test -f {}; then sha256sum {}; fi\n",
+                "set -eu\numask 077; test ! -L {}; mkdir -p {}; test \"$(stat -c %u:%a {})\" = \"$(id -u):700\"; if test -f {}; then sha256sum {}; fi\n",
                 quote(root)?,
                 quote(root)?,
                 quote(root)?,

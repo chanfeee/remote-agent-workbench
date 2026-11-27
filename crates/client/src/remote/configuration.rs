@@ -12,7 +12,12 @@ pub(super) async fn resolve(store: &LocalStore, record: &ConnectionRecord) -> Re
     let vault = NativeVault::new(&store.installation_id().await?);
     let mut values = BTreeMap::new();
     for (key, value) in snapshot.effective.entries() {
-        if *key == ConfigKey::ReconnectMaxAttempts {
+        if matches!(
+            key,
+            ConfigKey::ReconnectMaxAttempts | ConfigKey::SyncSkills | ConfigKey::ServiceDataDir
+        ) || (*key == ConfigKey::RemoteCodexPath
+            && snapshot.effective.remote_codex_path().is_none())
+        {
             continue;
         }
         let raw = match value {

@@ -24,6 +24,9 @@ export function ServerDialog({
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
   const [retryAttempts, setRetryAttempts] = useState('10');
+  const [remoteCodexPath, setRemoteCodexPath] = useState('');
+  const [syncSkills, setSyncSkills] = useState(false);
+  const [serviceDataDir, setServiceDataDir] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [config, setConfig] = useState<ConfigReport | null>(null);
@@ -37,6 +40,11 @@ export function ServerDialog({
           setProxy(String(value('env.https_proxy') ?? ''));
           setBackground(value('background') !== false);
           setRetryAttempts(String(value('reconnect.max_attempts') ?? 10));
+          const path = value('execution.codex_path');
+          setRemoteCodexPath(typeof path === 'string' && path !== 'auto' ? path : '');
+          setSyncSkills(value('skills.sync') === true);
+          const dataDir = value('service.data_dir');
+          setServiceDataDir(typeof dataDir === 'string' && dataDir !== 'auto' ? dataDir : '');
         })
         .catch((error) => setError(failure(error).message));
   }, [server]);
@@ -44,7 +52,10 @@ export function ServerDialog({
     if (busy || (server && !config)) return;
     setBusy(true);
     setError('');
-    const settings = serverSettingsChanges({ useProxy, proxy, background, retryAttempts }, config);
+    const settings = serverSettingsChanges(
+      { useProxy, proxy, background, retryAttempts, remoteCodexPath, syncSkills, serviceDataDir },
+      config,
+    );
     try {
       if (server)
         await call('server_config', { name: server.name, updates: settings, revision: config?.saved_revision ?? null });
@@ -140,6 +151,30 @@ export function ServerDialog({
             </label>
           </>
         )}
+        <label className="field">
+          <span>
+            Remote Codex executable <small>Absolute path on the server. Leave blank for automatic installation.</small>
+          </span>
+          <input
+            value={remoteCodexPath}
+            placeholder="/home/user/.local/bin/codex"
+            onChange={(event) => setRemoteCodexPath(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>
+            Remote service data directory <small>Private absolute path on the remote host’s local disk.</small>
+          </span>
+          <input
+            value={serviceDataDir}
+            placeholder="/var/tmp/remote-codex-user"
+            onChange={(event) => setServiceDataDir(event.target.value)}
+          />
+        </label>
+        <label className="check-field">
+          <input type="checkbox" checked={syncSkills} onChange={(event) => setSyncSkills(event.target.checked)} />
+          Sync local Codex Skills to this server
+        </label>
         <label className="check-field">
           <input type="checkbox" checked={useProxy} onChange={(event) => setUseProxy(event.target.checked)} />
           Use a proxy for remote commands

@@ -26,7 +26,9 @@ enum Action {
     Relay,
 }
 
-#[tokio::main]
+// Each SSH relay and startup check is a separate process. Sizing each runtime
+// to the host's CPU count can exhaust per-user thread limits on login nodes.
+#[tokio::main(worker_threads = 2)]
 async fn main() -> std::process::ExitCode {
     let args = Args::parse();
     let json = matches!(args.command, Action::Ensure { json: true });

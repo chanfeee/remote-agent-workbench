@@ -83,6 +83,20 @@ impl EffectiveConfig {
         self.settings.iter().map(|(key, entry)| (key, &entry.value))
     }
 
+    pub fn remote_codex_path(&self) -> Option<&str> {
+        match self.get(&ConfigKey::RemoteCodexPath) {
+            Some(ConfigValue::Text(path)) if path != "auto" => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn service_data_dir(&self) -> Option<&str> {
+        match self.get(&ConfigKey::ServiceDataDir) {
+            Some(ConfigValue::Text(path)) if path != "auto" => Some(path),
+            _ => None,
+        }
+    }
+
     pub fn proxy_mode(&self) -> ProxyMode {
         match self.get(&ConfigKey::ProxyMode) {
             Some(ConfigValue::ProxyMode(mode)) => *mode,

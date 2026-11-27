@@ -1,11 +1,13 @@
 mod download;
 mod install;
+mod installed;
 mod release;
 
 use crate::{ClientError, Result, connection::SshEndpoint, ssh::SshTransport};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use install::prepare;
+pub(crate) use installed::verify_installed;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 // Persisted installation hint. Older records also contain executable/reused,
@@ -18,7 +20,7 @@ pub(crate) struct RuntimeInfo {
 
 impl RuntimeInfo {
     pub(crate) fn reference(&self) -> remote_codex_protocol::ExecutionRuntime {
-        remote_codex_protocol::ExecutionRuntime {
+        remote_codex_protocol::ExecutionRuntime::Managed {
             version: self.version.clone(),
             platform: self.platform.clone(),
             archive_sha256: self.archive_sha256.clone(),

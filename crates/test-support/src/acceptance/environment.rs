@@ -119,10 +119,13 @@ impl Environment {
             .bind(&server.id)
             .fetch_one(&pool)
             .await?;
-        let runtime: remote_codex_protocol::ExecutionRuntime = serde_json::from_str(&runtime)?;
-        let package = runtimes
-            .join("codex")
-            .join(format!("{}-{}", runtime.version, runtime.platform));
+        let remote_codex_protocol::ExecutionRuntime::Managed {
+            version, platform, ..
+        } = serde_json::from_str(&runtime)?
+        else {
+            return Err("expected a managed Codex runtime".into());
+        };
+        let package = runtimes.join("codex").join(format!("{version}-{platform}"));
         // The isolated supervisor resolves packages relative to its own root.
         // Copy the verified package; a symlink is intentionally rejected by it.
         self.command(&format!(

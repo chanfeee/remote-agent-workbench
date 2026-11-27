@@ -52,15 +52,29 @@ impl Recipe {
     ) -> Result<Generation> {
         let environment = format!("rc_{}", remote.server.id.replace('-', ""));
         let program = remote_codex_adapter::program::inspect(&self.program).await?;
-        let runtime = crate::runtime::prepare(
-            &remote.ssh,
-            &remote.server.endpoint,
-            &self.runtime_cache,
-            &program.version,
-            remote.server.runtime.as_ref(),
-            progress,
-        )
-        .await?;
+        let runtime = if let Some(path) = self.config.remote_codex_path() {
+            crate::runtime::verify_installed(
+                &remote.ssh,
+                &remote.server.endpoint,
+                path,
+                &program.version,
+                progress,
+            )
+            .await?;
+            remote_codex_protocol::ExecutionRuntime::Installed { path: path.into() }
+        } else {
+            crate::runtime::prepare(
+                &remote.ssh,
+                &remote.server.endpoint,
+                &self.runtime_cache,
+                &program.version,
+                remote.server.runtime.as_ref(),
+                self.config.service_data_dir(),
+                progress,
+            )
+            .await?
+            .reference()
+        };
         program.verify()?;
         progress(PrepareEvent::Stage(PrepareStage::ConnectExecution));
         let approvals = Arc::new(approvals::Approvals::default());
@@ -68,7 +82,7 @@ impl Recipe {
         let bridge = Bridge::start(
             remote.clone(),
             self.revision,
-            runtime.reference(),
+            runtime,
             mcp.commands,
             approvals.clone(),
             permissions.clone(),
@@ -90,8 +104,14 @@ impl Recipe {
             codex
                 .register_environment(&environment, &bridge.url)
                 .await?;
-            let skills =
-                SkillMap::prepare(&codex, &remote, &self.home, progress, expected_skills).await?;
+            let skills = if matches!(
+                self.config.get(&crate::config::ConfigKey::SyncSkills),
+                Some(crate::config::ConfigValue::Boolean(true))
+            ) {
+                SkillMap::prepare(&codex, &remote, &self.home, progress, expected_skills).await?
+            } else {
+                SkillMap::default()
+            };
             progress(PrepareEvent::Stage(PrepareStage::OpenLocalSession));
             let opened = codex
                 .open(OpenThread {

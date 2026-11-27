@@ -10,11 +10,16 @@ pub struct RemoteConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ExecutionRuntime {
-    pub version: String,
-    pub platform: String,
-    pub archive_sha256: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum ExecutionRuntime {
+    Managed {
+        version: String,
+        platform: String,
+        archive_sha256: String,
+    },
+    Installed {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

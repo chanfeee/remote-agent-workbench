@@ -82,6 +82,8 @@ impl SshTransport {
             let send = async {
                 transfer::copy_with_progress(input, &mut stdin, progress).await?;
                 stdin.shutdown().await?;
+                // A Unix child pipe only delivers EOF when its writer is dropped.
+                drop(stdin);
                 Result::Ok(())
             };
             let (_, output, diagnostic) =

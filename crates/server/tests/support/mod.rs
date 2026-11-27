@@ -13,7 +13,7 @@ pub(crate) fn runtime(
     }
     let digest = "a".repeat(64);
     std::fs::write(package.join(".archive-sha256"), &digest)?;
-    Ok(remote_codex_protocol::ExecutionRuntime {
+    Ok(remote_codex_protocol::ExecutionRuntime::Managed {
         version: "1.0.0-fixture".into(),
         platform: "linux-x86_64".into(),
         archive_sha256: digest,
