@@ -4481,7 +4481,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "remote-codex"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "clap",
  "console",
@@ -4505,7 +4505,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-adapter"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -4526,7 +4526,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-client"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -4570,7 +4570,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4580,7 +4580,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-desktop"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures-util",
  "remote-codex-client",
@@ -4603,7 +4603,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-platform"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cap-std",
  "nix 0.31.3",
@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-protocol"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4626,7 +4626,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-server"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cap-std",
  "clap",
@@ -4649,7 +4649,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-test-support"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "clap",
  "nix 0.31.3",
@@ -4670,7 +4670,7 @@ dependencies = [
 
 [[package]]
 name = "remote-codex-transfer"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
