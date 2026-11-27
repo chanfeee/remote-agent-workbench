@@ -1,5 +1,7 @@
 mod authentication;
 mod commands;
+#[cfg(feature = "e2e")]
+mod e2e;
 mod error;
 mod events;
 mod menu;
@@ -10,6 +12,11 @@ mod transfer_grants;
 use tauri::Manager;
 
 pub fn run() {
+    #[cfg(feature = "e2e")]
+    if let Err(error) = e2e::validate_environment() {
+        eprintln!("RAW Test requires the isolated desktop E2E runner: {error:?}");
+        std::process::exit(1);
+    }
     let context = tauri::generate_context!();
     #[cfg(windows)]
     let context = {
@@ -38,7 +45,8 @@ pub fn run() {
     #[cfg(feature = "e2e")]
     let builder = builder
         .plugin(tauri_plugin_wdio::init())
-        .plugin(tauri_plugin_wdio_webdriver::init());
+        .plugin(tauri_plugin_wdio_webdriver::init())
+        .plugin(e2e::plugin());
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let application = builder
@@ -49,9 +57,9 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .on_webview_event(transfer_grants::dropped)
         .setup(|app| {
             menu::install(app)?;
+            #[cfg(not(feature = "e2e"))]
             commands::updates::start(app.handle().clone());
             Ok(())
         })
@@ -131,6 +139,7 @@ pub fn run() {
             commands::window::external_link
         ])
         .on_window_event(|window, event| {
+            transfer_grants::dropped(window, event);
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 commands::window::destroyed(window.app_handle(), window.label());
             }

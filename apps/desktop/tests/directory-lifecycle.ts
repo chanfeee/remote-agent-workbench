@@ -1,3 +1,4 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, expect } from '@wdio/globals';
 import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { Catalog } from '../src/bridge/types';
@@ -57,7 +58,7 @@ export async function coldDirectoryBrowsing(invoke: Invoke, remote: string) {
   expect(events('authentication').length - authenticationBefore).toBe(2);
   unlinkSync(challenge);
   writeFileSync(
-    new URL('../../../.artifacts/desktop-e2e/directory-connections.json', import.meta.url),
+    artifactPath('directory-connections.json'),
     JSON.stringify(
       {
         authentication_prompts: events('authentication').length - authenticationBefore,

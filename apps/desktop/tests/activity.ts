@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 
 export async function activityTimes(setTheme: (theme: 'light' | 'dark') => Promise<unknown>) {
   await browser.setWindowSize(1100, 800);
@@ -30,7 +30,7 @@ export async function activityTimes(setTheme: (theme: 'light' | 'dark') => Promi
     );
     expect(layout.every((item) => item.inside && item.ellipsis)).toBe(true);
     expect(Math.max(...layout.map((r) => r.right)) - Math.min(...layout.map((r) => r.right))).toBeLessThanOrEqual(1);
-    await browser.saveScreenshot(path.resolve(`../../.artifacts/desktop-e2e/activity-${theme}.png`));
+    await browser.saveScreenshot(artifactPath(`activity-${theme}.png`));
   }
   await $('button=Activity boundary').click();
   await browser.waitUntil(async () => (await row('recent').$('time').getText()) === '1m', { timeout: 5000 });

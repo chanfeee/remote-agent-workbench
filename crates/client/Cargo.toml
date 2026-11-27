@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+desktop-e2e = []
+
 [dependencies]
 remote-codex-transfer = { path = "../transfer" }
 remote-codex-core = { path = "../core" }

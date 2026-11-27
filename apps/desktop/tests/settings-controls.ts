@@ -1,6 +1,6 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { withExecuteOptions } from '@wdio/tauri-service';
-import path from 'node:path';
 import type { AppPreferences } from '../src/bridge/preferences';
 import type { SessionSnapshot } from '../src/bridge/types';
 import { invokeWindow } from './invoke';
@@ -17,7 +17,7 @@ export async function sharedAppearanceAndUsage() {
   await browser.waitUntil(
     async () => (await invoke<AppPreferences>('app_preferences', { patch: null })).session_tokens,
   );
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/settings-general-light.png'));
+  await browser.saveScreenshot(artifactPath('settings-general-light.png'));
   await $('[role=dialog] button[aria-label=Close]').click();
   const label = await invoke<string>('new_window', { target: null });
   await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
@@ -66,7 +66,7 @@ export async function sharedAppearanceAndUsage() {
   await browser.waitUntil(async () => !(await $('.account-usage').getText()).includes('Checking usage limits'));
   await expect($('.account-usage')).toHaveText(expect.stringContaining('Usage limits'));
   await expect($('.account-usage')).not.toHaveText(expect.stringContaining('100% left'));
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/settings-codex.png'));
+  await browser.saveScreenshot(artifactPath('settings-codex.png'));
   await $('[role=dialog] button[aria-label=Close]').click();
   await expect($('footer')).toHaveText(expect.stringContaining('No workspace selected'));
 }
@@ -110,7 +110,7 @@ export async function startupWithoutConnection(
   await expect($('.usage-strip')).not.toHaveText(expect.stringContaining('Context —'));
   await $('button[aria-label="Session status (/status)"]').click();
   await expect($('.session-status')).toHaveText(expect.stringContaining('Session total'));
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/restored-usage.png'));
+  await browser.saveScreenshot(artifactPath('restored-usage.png'));
   await $('[role="dialog"] button[aria-label="Close"]').click();
   await browser.tauri.execute(({ core }) => {
     setTimeout(() => {

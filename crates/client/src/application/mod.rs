@@ -2,6 +2,8 @@
 mod authentication;
 mod config;
 mod directory;
+#[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
+mod e2e;
 mod files;
 mod handle;
 mod local_extensions;

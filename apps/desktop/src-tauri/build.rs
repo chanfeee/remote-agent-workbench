@@ -21,9 +21,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         PathBuf::from(env::var("OUT_DIR")?).join("bundled.rs"),
         generated,
     )?;
-    tauri_build::try_build(
-        tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(command_names::COMMANDS)),
-    )?;
+    // Tauri writes shared schemas before copying them into each build's OUT_DIR.
+    let schema_dir = root.join("gen");
+    fs::create_dir_all(&schema_dir)?;
+    let schema_lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(schema_dir.join("build.lock"))?;
+    schema_lock.lock()?;
+    let attributes = tauri_build::Attributes::new()
+        .app_manifest(tauri_build::AppManifest::new().commands(command_names::COMMANDS));
+    let attributes = if env::var_os("CARGO_FEATURE_E2E").is_some() {
+        attributes.plugin(
+            "desktop-fixtures",
+            tauri_build::InlinedPlugin::new().commands(&["drop_file", "register_ssh"]),
+        )
+    } else {
+        attributes
+    };
+    tauri_build::try_build(attributes)?;
     Ok(())
 }

@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 import { coldDirectoryBrowsing } from './directory-lifecycle';
 import { activateTree, contextAt, rowMenu } from './interaction-controls';
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -45,7 +45,7 @@ export async function initializeWorkspace(invoke: Invoke, remote: string) {
     await rowMenu(selector, label);
   }
   await contextAt('.workspace-row .tree-label');
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/workspace-context-menu.png'));
+  await browser.saveScreenshot(artifactPath('workspace-context-menu.png'));
   await $('[role="menuitem"]=Remove workspace…').click();
   await expect($('[role="dialog"]')).toHaveText(expect.stringContaining('Remove workspace?'));
   await $('button=Cancel').click();

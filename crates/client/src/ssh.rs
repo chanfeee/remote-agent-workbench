@@ -105,6 +105,19 @@ impl SshTransport {
 
 #[cfg(unix)]
 fn base_command(options: &ConnectOptions, endpoint: &SshEndpoint) -> tokio::process::Command {
+    ssh_command(options, endpoint, ssh_home().as_deref())
+}
+
+fn ssh_home() -> Option<PathBuf> {
+    std::env::var_os("REMOTE_CODEX_SSH_HOME").map(PathBuf::from)
+}
+
+#[cfg(unix)]
+fn ssh_command(
+    options: &ConnectOptions,
+    endpoint: &SshEndpoint,
+    profile: Option<&Path>,
+) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("ssh");
     command.args([
         "-T",
@@ -119,8 +132,33 @@ fn base_command(options: &ConnectOptions, endpoint: &SshEndpoint) -> tokio::proc
         "-o",
         "ForwardAgent=no",
     ]);
-    if let Some(config) = &options.config {
+    let profile_ssh = profile.map(|home| home.join(".ssh"));
+    let config = options
+        .config
+        .clone()
+        .or_else(|| profile_ssh.as_ref().map(|ssh| ssh.join("config")));
+    if let Some(config) = config {
         command.arg("-F").arg(config);
+    }
+    if let Some(ssh) = profile_ssh {
+        command
+            .args([
+                "-o",
+                "GlobalKnownHostsFile=none",
+                "-o",
+                "IdentityAgent=none",
+                "-o",
+                "IdentityFile=none",
+                "-o",
+                "AddKeysToAgent=no",
+            ])
+            .arg("-o")
+            .arg(format!(
+                "UserKnownHostsFile={}",
+                ssh.join("known_hosts").display()
+            ));
+        #[cfg(target_os = "macos")]
+        command.args(["-o", "IgnoreUnknown=UseKeychain", "-o", "UseKeychain=no"]);
     }
     if options.batch && options.credentials.is_none() {
         command.args(["-o", "BatchMode=yes"]);
@@ -146,4 +184,53 @@ pub(crate) fn quote(value: &str) -> Result<String> {
         return Err(ClientError::RemoteResponse);
     }
     Ok(format!("'{}'", value.replace('\'', "'\"'\"'")))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn development_ssh_resolves_its_own_alias_host_keys_and_identity() -> Result<()> {
+        let profile = tempfile::Builder::new().prefix("raw dev ").tempdir()?;
+        let ssh = profile.path().join(".ssh");
+        std::fs::create_dir(&ssh)?;
+        let identity = ssh.join("dev_key");
+        std::fs::write(
+            ssh.join("config"),
+            format!(
+                "Host fixture\n  HostName dev.example.invalid\n  IdentityFile \"{}\"\n",
+                identity.display()
+            ),
+        )?;
+        let endpoint = SshEndpoint::parse("fixture", None)?;
+        let output = ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
+            .args(["-G", "--", endpoint.host()])
+            .output()
+            .await?;
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let config = String::from_utf8(output.stdout).map_err(|_| ClientError::RemoteResponse)?;
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "hostname dev.example.invalid")
+        );
+        assert!(config.lines().any(|line| line == "identityagent none"));
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "globalknownhostsfile none")
+        );
+        assert_eq!(
+            config
+                .lines()
+                .filter_map(|line| line.strip_prefix("identityfile "))
+                .collect::<Vec<_>>(),
+            ["none", &identity.to_string_lossy()]
+        );
+        assert!(config.lines().any(
+            |line| line == format!("userknownhostsfile {}", ssh.join("known_hosts").display())
+        ));
+        Ok(())
+    }
 }

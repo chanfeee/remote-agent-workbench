@@ -1,3 +1,4 @@
+import { artifactPath } from './e2e-artifacts';
 import { directoryNavigation } from './directory-navigation';
 import { enterEditorText } from './editor-input';
 import { windowNavigation } from './window-navigation';
@@ -5,7 +6,6 @@ import { contentWindows } from './content-windows';
 import { chatFollow } from './chat-follow';
 import { $, browser, expect } from '@wdio/globals';
 import { withExecuteOptions } from '@wdio/tauri-service';
-import path from 'node:path';
 import { createServer, type Socket } from 'node:net';
 import { once } from 'node:events';
 import type { Catalog, SessionSnapshot, TextFile } from '../src/bridge/types';
@@ -306,7 +306,7 @@ describe('A real SSH workspace in the native desktop', () => {
       await $('button=Settings').click();
       await $('button=Light').click();
       await $('[role=dialog] button[aria-label=Close]').click();
-      await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/workspace-light.png'));
+      await browser.saveScreenshot(artifactPath('workspace-light.png'));
     });
     await step('browses server roots with zero, one or multiple workspaces and preserves navigation', async () => {
       await serverNavigation(invoke, workspace, remote, session);
@@ -379,9 +379,9 @@ describe('A real SSH workspace in the native desktop', () => {
       await $('button=Settings').click();
       await $('button=Dark').click();
       await $('[role=dialog] button[aria-label=Close]').click();
-      await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/workspace-dark.png'));
+      await browser.saveScreenshot(artifactPath('workspace-dark.png'));
       await browser.setWindowSize(900, 600);
-      await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/minimum.png'));
+      await browser.saveScreenshot(artifactPath('minimum.png'));
     });
     await step('refreshes the workspace tree and manages archives independently', async () => {
       await refreshTree();

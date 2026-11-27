@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, $$, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 import { edgeScrollbar } from './scroll-controls';
 
 export async function mathRendering() {
@@ -32,7 +32,7 @@ export async function mathRendering() {
     expect(metrics.font).toContain('KaTeX');
     expect(metrics.loaded).toBeGreaterThan(0);
     await edgeScrollbar('#fixture-wide-math .katex-display', 'x');
-    await browser.saveScreenshot(path.resolve(`../../.artifacts/desktop-e2e/math-${theme}.png`));
+    await browser.saveScreenshot(artifactPath(`math-${theme}.png`));
   }
   await $('button=Stream formula').click();
   await $('#fixture-stream-math .katex-display').waitForDisplayed();

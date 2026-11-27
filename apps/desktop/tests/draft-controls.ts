@@ -1,3 +1,4 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { writeFileSync } from 'node:fs';
 import type { Catalog, SessionSnapshot } from '../src/bridge/types';
@@ -35,10 +36,7 @@ export async function immediateDraft(invoke: Invoke) {
     }
     return samples;
   });
-  writeFileSync(
-    new URL('../../../.artifacts/desktop-e2e/new-session-performance.json', import.meta.url),
-    JSON.stringify(samples),
-  );
+  writeFileSync(artifactPath('new-session-performance.json'), JSON.stringify(samples));
   expect(Math.max(...samples)).toBeLessThan(100);
   const after = await invoke<Catalog>('catalog', { archived: false });
   expect(after.live.length).toBe(before.live.length);

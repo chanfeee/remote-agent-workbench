@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { edgeScrollbar } from './scroll-controls';
 import { diffContentWindow } from './content-windows';
@@ -76,9 +76,7 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(theme);
       await expect($('html')).toHaveAttribute('data-theme', theme);
-      await browser.saveScreenshot(
-        fileURLToPath(new URL(`../../../.artifacts/desktop-e2e/tool-records-${theme}.png`, import.meta.url)),
-      );
+      await browser.saveScreenshot(artifactPath(`tool-records-${theme}.png`));
     }
     await row('search').$('a').click();
     await expect($('[role="alert"]')).toHaveText('Cannot open this link in the browser.');

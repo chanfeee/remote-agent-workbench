@@ -13,6 +13,17 @@ const pdfAssets = ['cmaps', 'standard_fonts', 'wasm'].flatMap((directory) =>
 export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
+    ...(mode === 'e2e'
+      ? [
+          {
+            name: 'desktop-e2e-entry',
+            transformIndexHtml: {
+              order: 'pre' as const,
+              handler: (html: string) => html.replace('src="/src/main.tsx"', 'src="/tests/e2e-entry.ts"'),
+            },
+          },
+        ]
+      : []),
     {
       name: 'pdf-resources',
       generateBundle() {
@@ -32,5 +43,9 @@ export default defineConfig(({ mode }) => ({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   ...(mode === 'test' && { cacheDir: '../../.artifacts/test/desktop-unit/vite' }),
-  build: { target: 'safari15', chunkSizeWarningLimit: 2000 },
+  build: {
+    target: 'safari15',
+    chunkSizeWarningLimit: 2000,
+    ...(mode === 'e2e' && { outDir: '../../.artifacts/test/desktop-e2e/frontend', emptyOutDir: true }),
+  },
 }));

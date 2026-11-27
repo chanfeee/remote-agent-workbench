@@ -1,4 +1,3 @@
-import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Commands } from './commands';
@@ -82,7 +81,7 @@ export function watchFullscreen(changed: (fullscreen: boolean) => void, report: 
 }
 
 export function onFileDrag(listener: (position: { x: number; y: number } | null) => void) {
-  return getCurrentWebview().onDragDropEvent(({ payload }) => {
+  return getCurrentWindow().onDragDropEvent(({ payload }) => {
     if (payload.type === 'enter' || payload.type === 'over') listener(payload.position);
     else if (payload.type === 'leave') listener(null);
   });

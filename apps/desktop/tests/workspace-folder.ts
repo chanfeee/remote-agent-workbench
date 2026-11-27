@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 import type { Catalog, DirectoryPage } from '../src/bridge/types';
 import { activateTree, contextAt } from './interaction-controls';
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -30,7 +30,7 @@ export async function workspaceFolderCreation(invoke: Invoke, remote: string) {
   await name.setValue(folder);
   await expect(location).toBeDisabled();
   await expect($('button=Open workspace')).toBeDisabled();
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/add-workspace-new-folder.png'));
+  await browser.saveScreenshot(artifactPath('add-workspace-new-folder.png'));
   await $('button=Create folder').click();
   await expect(location).toHaveValue(`${remote}/${folder}`);
   await expect($('.new-workspace-folder')).not.toExist();

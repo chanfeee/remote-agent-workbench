@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { enterEditorText } from './editor-input';
 import type { Catalog, Server, TextFile } from '../src/bridge/types';
@@ -82,9 +82,7 @@ export async function serverNavigation(invoke: Invoke, workspace: string, remote
   expect(await $('.terminal-tab.selected > button').getText()).toMatch(/^\//);
   await expect($('.terminal-tab.selected')).not.toHaveText(expect.stringContaining(remote));
   await $('button[aria-label="Close terminal"]').click();
-  await browser.saveScreenshot(
-    fileURLToPath(new URL('../../../.artifacts/desktop-e2e/server-home-light.png', import.meta.url)),
-  );
+  await browser.saveScreenshot(artifactPath('server-home-light.png'));
   await activateTree(`${row(first.id)} .tree-label`);
   await expect($('[aria-label="Recent sessions"]')).toHaveText(expect.stringContaining('desktop-test'));
   await $(home).$('button[aria-label="New session"]').click();

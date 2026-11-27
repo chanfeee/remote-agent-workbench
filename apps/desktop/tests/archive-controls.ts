@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import type { Catalog } from '../src/bridge/types';
 import { contextAt } from './interaction-controls';
@@ -19,9 +19,7 @@ export async function archiveAndRestore(invoke: Invoke, id: string) {
   await expect($('[aria-label="Archived sessions"]')).toHaveText(expect.stringContaining('No matching sessions'));
   await $('input[aria-label="Search archived sessions"]').setValue('desktop-test');
   await $(row).waitForDisplayed();
-  await browser.saveScreenshot(
-    fileURLToPath(new URL('../../../.artifacts/desktop-e2e/archived-sessions.png', import.meta.url)),
-  );
+  await browser.saveScreenshot(artifactPath('archived-sessions.png'));
   await $(row).$('button=Restore').click();
   await $(row).waitForExist({ reverse: true });
   await expect($('[aria-label="Archived sessions"]')).toHaveText(expect.stringContaining('No matching sessions'));

@@ -158,7 +158,7 @@ export function FileTree({
               onDragStart={(event) => drag.start(event, entry)}
               onDragEnd={drag.end}
               data-move-target={entry.directory && !entry.symlink ? entry.path : undefined}
-              data-upload-target={parent}
+              data-upload-target={entry.directory && !entry.symlink ? entry.path : parent}
               data-drop-target={entry.directory && (drop.target === entry.path || drag.target === entry.path)}
               style={{ paddingLeft: 8 + depth * 14 }}
             >

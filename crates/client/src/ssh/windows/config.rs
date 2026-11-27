@@ -10,7 +10,9 @@ pub(in crate::ssh) struct Config {
 
 impl Config {
     pub(in crate::ssh) fn load(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Self> {
-        let home = remote_codex_platform::fs::home_dir()?;
+        let home = super::super::ssh_home()
+            .map(Ok)
+            .unwrap_or_else(remote_codex_platform::fs::home_dir)?;
         let path = options
             .config
             .clone()

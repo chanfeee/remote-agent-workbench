@@ -1,0 +1,149 @@
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { connect, createServer, type Server, type Socket } from 'node:net';
+import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { artifactPath } from './e2e-artifacts';
+
+async function listen(server: Server) {
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Loopback port unavailable');
+  return address.port;
+}
+
+async function close(server: Server) {
+  if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+async function stop(child?: ChildProcess) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  const ended = once(child, 'exit');
+  child.kill();
+  const timeout = setTimeout(3000, false, { ref: false });
+  if (!(await Promise.race([ended.then(() => true), timeout]))) {
+    child.kill('SIGKILL');
+    await ended;
+  }
+}
+
+export async function loopbackSsh(run: string) {
+  const root = path.join(run, 'fixture-ssh');
+  const workspace = path.join(root, 'workspace');
+  const serviceState = path.join(root, 'service');
+  mkdirSync(path.join(workspace, 'incoming'), { recursive: true, mode: 0o700 });
+  mkdirSync(serviceState, { mode: 0o700 });
+  writeFileSync(path.join(workspace, 'first.txt'), 'first fixture\n');
+  for (const key of ['host', 'client']) {
+    execFileSync('/usr/bin/ssh-keygen', [
+      '-q',
+      '-t',
+      'ed25519',
+      '-N',
+      '',
+      '-C',
+      'raw-desktop-e2e',
+      '-f',
+      path.join(root, key),
+    ]);
+  }
+  const reserved = createServer();
+  const serverPort = await listen(reserved);
+  await close(reserved);
+  const authorized = path.join(root, 'authorized_keys');
+  writeFileSync(authorized, 'restrict ' + readFileSync(path.join(root, 'client.pub'), 'utf8'), { mode: 0o600 });
+  const config = path.join(root, 'sshd_config');
+  writeFileSync(
+    config,
+    [
+      `Port ${serverPort}`,
+      'ListenAddress 127.0.0.1',
+      `HostKey "${path.join(root, 'host')}"`,
+      `PidFile "${path.join(root, 'sshd.pid')}"`,
+      `AuthorizedKeysFile "${authorized}"`,
+      'StrictModes no',
+      'UsePAM no',
+      'PasswordAuthentication no',
+      'KbdInteractiveAuthentication no',
+      'PrintMotd no',
+      'DisableForwarding yes',
+      'PermitTTY no',
+      `SetEnv ZDOTDIR=${root} CODEX_HOME=${path.join(root, 'codex')}`,
+    ].join('\n') + '\n',
+    { mode: 0o600 },
+  );
+  const sockets = new Set<Socket>();
+  let online = true;
+  let connections = 0;
+  const proxy = createServer((client) => {
+    client.on('error', () => {});
+    if (!online) return client.destroy();
+    connections++;
+    const server = connect(serverPort, '127.0.0.1');
+    sockets.add(client);
+    client.on('close', () => {
+      sockets.delete(client);
+      server.destroy();
+    });
+    server.on('error', () => client.destroy());
+    server.on('close', () => client.destroy());
+    client.pipe(server).pipe(client);
+  });
+  let daemon: ChildProcess | undefined;
+  let service: ChildProcess | undefined;
+  const cleanup = async () => {
+    for (const socket of sockets) socket.destroy();
+    await close(proxy);
+    await stop(daemon);
+    await stop(service);
+  };
+  try {
+    const port = await listen(proxy);
+    const knownHosts = path.join(process.env.REMOTE_CODEX_SSH_HOME!, '.ssh', 'known_hosts');
+    const hostKey = readFileSync(path.join(root, 'host.pub'), 'utf8');
+    writeFileSync(knownHosts, `[127.0.0.1]:${port} ${hostKey}`, { flag: 'a', mode: 0o600 });
+    daemon = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const sshLog = createWriteStream(artifactPath('fixture-sshd.log'));
+    daemon.stderr!.pipe(sshLog);
+    const serviceBinary = new URL(
+      '../../../.artifacts/test/desktop-e2e/cargo/debug/remote-codex-server',
+      import.meta.url,
+    );
+    service = spawn(serviceBinary.pathname, ['--state', serviceState, 'serve'], {
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    service.stderr!.pipe(createWriteStream(artifactPath('fixture-service.log')));
+    const hash = createHash('sha256').update(realpathSync(serviceState)).digest('hex').slice(0, 24);
+    const socket = `/tmp/remote-codex-${process.geteuid!()}/${hash}.sock`;
+    const deadline = Date.now() + 10000;
+    while (!existsSync(socket) || !existsSync(path.join(root, 'sshd.pid'))) {
+      if (Date.now() > deadline || daemon.exitCode !== null || service.exitCode !== null)
+        throw new Error('Loopback fixture startup failed. See fixture-sshd.log and fixture-service.log.');
+      await setTimeout(50);
+    }
+    return {
+      workspace,
+      port,
+      connections: () => connections,
+      disconnect: () => {
+        online = false;
+        for (const socket of sockets) socket.destroy();
+      },
+      reconnect: () => {
+        online = true;
+      },
+      cleanup,
+    };
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
+}

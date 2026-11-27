@@ -146,15 +146,13 @@ jobs:
         with:
           name: execution-service
           path: target/execution-service
-      - run: npm run check:frontend --prefix apps/desktop
       - run: cargo clippy -p remote-codex-desktop --all-targets --locked --offline -- -D warnings
       - name: Verify macOS update replacement
         run: cargo test -p remote-codex-client updates::tests::atomic_replacement --locked --offline
       - name: Build isolated desktop E2E application
-        run: |
-          npm --prefix apps/desktop run build -- --mode e2e
-          export TAURI_CONFIG="$(cat apps/desktop/src-tauri/tauri.e2e.conf.json)"
-          cargo build -p remote-codex-desktop --locked --offline --features e2e,custom-protocol
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: npm --prefix apps/desktop run build:e2e
       - run: npm --prefix apps/desktop run test:e2e
 
   windows:
@@ -190,9 +188,7 @@ jobs:
       - run: cargo build -p remote-codex --locked --offline
       - run: ./target/debug/remote-codex.exe --help
       - name: Build isolated desktop E2E application
-        shell: pwsh
-        run: |
-          npm --prefix apps/desktop run build -- --mode e2e
-          $env:TAURI_CONFIG = Get-Content apps/desktop/src-tauri/tauri.e2e.conf.json -Raw
-          cargo build -p remote-codex-desktop --locked --offline --features e2e,custom-protocol
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: npm --prefix apps/desktop run build:e2e
       - run: npm --prefix apps/desktop run test:e2e

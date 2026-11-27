@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 import { activateTree, rowMenu } from './interaction-controls';
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -59,7 +59,7 @@ export async function workspaceGroups(invoke: Invoke, workspace: string, remote:
   await expect($(child('test'))).toBeDisplayed();
   await activateTree(`[data-workspace-path="${remote}"] .tree-label`);
   await expect($('.workspace-path')).toHaveText(remote);
-  await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/workspace-groups.png'));
+  await browser.saveScreenshot(artifactPath('workspace-groups.png'));
 }
 
 export async function editorTabs(remote: string) {

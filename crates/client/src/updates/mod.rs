@@ -110,6 +110,22 @@ impl Updater {
         self.snapshot().await
     }
 
+    #[cfg(feature = "desktop-e2e")]
+    pub async fn check_fixture(&self) -> Result<UpdateSnapshot> {
+        let lock = self.lock()?;
+        let current = semver::Version::parse(&self.current.version)
+            .map_err(|_| error("UPDATE_METADATA", "Invalid test application version."))?;
+        let release = release::select(&serde_json::json!({
+            "tag_name": format!("v{}.0.0", current.major + 1),
+            "draft": false,
+            "prerelease": false,
+            "assets": [],
+        }))?;
+        self.save_release(&release)?;
+        drop(lock);
+        self.snapshot().await
+    }
+
     pub async fn install(
         &self,
         report: &(dyn Fn(UpdateProgress) + Send + Sync),
@@ -164,10 +180,14 @@ impl Updater {
 
     async fn refresh_release(&self) -> Result<release::Release> {
         let release = release::latest().await?;
+        self.save_release(&release)?;
+        Ok(release)
+    }
+
+    fn save_release(&self, release: &release::Release) -> Result<()> {
         storage::change(&self.root, |s| {
             s.last_checked = Some(storage::now());
             s.release = Some(release.clone());
-        })?;
-        Ok(release)
+        })
     }
 }

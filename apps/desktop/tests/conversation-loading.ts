@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { activateTree } from './interaction-controls';
 import { newSession } from './navigation-controls';
@@ -112,16 +112,10 @@ export async function conversationLoading(session: string) {
       await $('button=Settings').click();
       await $(`button=${theme}`).click();
       await $('[role="dialog"] button[aria-label="Close"]').click();
-      await browser.saveScreenshot(
-        fileURLToPath(
-          new URL(`../../../.artifacts/desktop-e2e/conversation-loading-${theme.toLowerCase()}.png`, import.meta.url),
-        ),
-      );
+      await browser.saveScreenshot(artifactPath(`conversation-loading-${theme.toLowerCase()}.png`));
     }
     await browser.setWindowSize(900, 600);
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/conversation-loading-minimum.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('conversation-loading-minimum.png'));
     await browser.setWindowSize(1280, 800);
     // Leaving while history is pending keeps the draft; a stale failure must not replace it.
     await newSession();
@@ -178,9 +172,7 @@ export async function conversationLoading(session: string) {
     expect(await browser.execute(() => window.conversationLoadingGate.counts)).toEqual(counts);
     await expect($(loading)).not.toExist();
   } catch (error) {
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/conversation-loading-failure.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('conversation-loading-failure.png'));
     throw error;
   } finally {
     await browser.execute(() => {

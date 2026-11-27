@@ -1,4 +1,8 @@
 {
+  "productName": "RAW Test",
+  "build": {
+    "frontendDist": "../../../.artifacts/test/desktop-e2e/frontend"
+  },
   "app": {
     "withGlobalTauri": true,
     "security": {
@@ -10,7 +14,10 @@
           "permissions": [
             "wdio:default",
             "wdio-webdriver:default",
+            "desktop-fixtures:allow-drop-file",
+            "desktop-fixtures:allow-register-ssh",
             "core:window:allow-close",
+            "core:window:allow-set-focus",
             "core:window:allow-set-fullscreen"
           ]
         }

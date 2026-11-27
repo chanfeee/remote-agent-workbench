@@ -1,6 +1,6 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { writeFileSync } from 'node:fs';
-import path from 'node:path';
 it('keeps a long conversation responsive while typing, scrolling, streaming and resizing', async () => {
   await $('section[aria-label="Connections and sessions"]').waitForDisplayed();
   await browser.execute(() => window.dispatchEvent(new Event('remote-codex:performance-fixture')));
@@ -9,9 +9,7 @@ it('keeps a long conversation responsive while typing, scrolling, streaming and 
   await $('[data-performance-result]').waitForExist({ timeout: 120000 });
   const result = JSON.parse(await $('[data-performance-result]').getText());
   writeFileSync(
-    path.resolve(
-      `../../.artifacts/desktop-e2e/performance-${process.env.REMOTE_CODEX_PERF_BASELINE ? 'before' : 'after'}.json`,
-    ),
+    artifactPath(`performance-${process.env.REMOTE_CODEX_PERF_BASELINE ? 'before' : 'after'}.json`),
     JSON.stringify(result, null, 2),
   );
   if (!process.env.REMOTE_CODEX_PERF_BASELINE) {
@@ -26,6 +24,6 @@ it('keeps a long conversation responsive while typing, scrolling, streaming and 
   for (const theme of ['light', 'dark']) {
     await browser.tauri.execute(async ({ core }, theme) => core.invoke('app_preferences', { patch: { theme } }), theme);
     await expect($('html')).toHaveAttribute('data-theme', theme);
-    await browser.saveScreenshot(path.resolve(`../../.artifacts/desktop-e2e/transfers-${theme}.png`));
+    await browser.saveScreenshot(artifactPath(`transfers-${theme}.png`));
   }
 });

@@ -111,6 +111,7 @@ export default function EditorSurface({
           path={fileUri(active)}
           value={active.text}
           options={{ ...options, readOnly: uploading || !!active.transferring }}
+          wrapperProps={{ style: { display: 'flex', position: 'absolute', inset: 0 } }}
           onMount={setEditor}
           onChange={(value) => onChange(active.key, value ?? '')}
         />

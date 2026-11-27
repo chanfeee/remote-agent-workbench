@@ -1,7 +1,7 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { withExecuteOptions } from '@wdio/tauri-service';
 import { writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { invokeWindow } from './invoke';
 import { edgeScrollbar, holdScrollbar, openSelect, pointerAt } from './scroll-controls';
 import { toolRecords } from './tool-records';
@@ -138,13 +138,8 @@ describe('Shared controls in native WebKit', () => {
       });
       expect(appearance.outline).toBe('none');
       expect(appearance.thumb).not.toBe('rgba(0, 0, 0, 0)');
-      writeFileSync(
-        path.resolve(`../../.artifacts/desktop-e2e/select-${theme.toLowerCase()}-appearance.json`),
-        JSON.stringify(appearance, null, 2),
-      );
-      await browser.saveScreenshot(
-        path.resolve(`../../.artifacts/desktop-e2e/settings-select-${theme.toLowerCase()}.png`),
-      );
+      writeFileSync(artifactPath(`select-${theme.toLowerCase()}-appearance.json`), JSON.stringify(appearance, null, 2));
+      await browser.saveScreenshot(artifactPath(`settings-select-${theme.toLowerCase()}.png`));
       await browser.keys('Escape');
       await $('button=Sessions').click();
       await expect($('[aria-label="Archived sessions"]')).toBeDisplayed();
@@ -176,7 +171,7 @@ describe('Shared controls in native WebKit', () => {
     );
     await edgeScrollbar('.conflict-editor .original .monaco-scrollable-element', 'y');
     await edgeScrollbar('.conflict-editor .modified .monaco-scrollable-element', 'y');
-    await browser.saveScreenshot(path.resolve('../../.artifacts/desktop-e2e/scrolling-diff.png'));
+    await browser.saveScreenshot(artifactPath('scrolling-diff.png'));
     await $('[role="dialog"] button[aria-label="Close"]').click();
   });
   it('expands tool records with actual details and keeps them open during updates', async () => {

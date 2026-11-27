@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 interface FirstGate {
   resume?: (error?: string) => void;
@@ -55,9 +55,7 @@ export async function firstMessage() {
     await $(input).setValue('Next instruction stays here.');
     await browser.keys('Enter');
     expect(await browser.execute(() => window.firstMessageGate.calls)).toBe(1);
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/first-message-loading.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('first-message-loading.png'));
     await browser.execute(() => window.firstMessageGate.resume?.('Connection interrupted before submission.'));
     await $('.submission-error').waitForDisplayed();
     await expect($(input)).toHaveValue('Next instruction stays here.');

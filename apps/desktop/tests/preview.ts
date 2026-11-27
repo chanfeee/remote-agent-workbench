@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { enterEditorText } from './editor-input';
 import { previewPdf, previewSvg, previewMarkdown } from './preview-data';
@@ -98,18 +98,14 @@ export async function filePreviews() {
     await browser.waitUntil(() =>
       browser.execute(() => document.querySelectorAll('.pdfViewer .page[data-loaded="true"] canvas').length > 0),
     );
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/preview-pdf.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('preview-pdf.png'));
     await $('button[aria-label="Open diagram.svg"]').click();
     await browser.waitUntil(() =>
       browser.execute(() => (document.querySelector('.image-viewport img') as HTMLImageElement)?.naturalWidth === 360),
     );
     await expect($('.image-preview')).toHaveText(expect.stringContaining('360 × 220'));
     await $('button=100%').click();
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/preview-image.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('preview-image.png'));
     await $('button=Open notes/readme.md').click();
     await $('.monaco-editor').waitForDisplayed();
     await $('button=Edit draft').click();
@@ -129,9 +125,7 @@ export async function filePreviews() {
     expect(
       await browser.execute(() => window.previewFixture.reads.filter((path) => path === 'notes/diagram.svg').length),
     ).toBe(1);
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/preview-markdown.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('preview-markdown.png'));
     await $('button=Preview').click();
     await expect($('.monaco-editor')).not.toExist();
     await $('button[aria-label^="Save file ("]').click();

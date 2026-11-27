@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { heldFile, holdFiles, releaseFile, restoreFiles } from './file-gate';
 import { activateTree } from './interaction-controls';
@@ -8,8 +8,7 @@ const selected = '.editor-tab.selected .tab-name';
 const skeleton = '[aria-label="Loading file content"]';
 const save = 'button[aria-label^="Save file ("]';
 const close = (name: string) => $(`button[aria-label="Close ${name}"]`).click();
-const screenshot = (name: string) =>
-  browser.saveScreenshot(fileURLToPath(new URL(`../../../.artifacts/desktop-e2e/${name}.png`, import.meta.url)));
+const screenshot = (name: string) => browser.saveScreenshot(artifactPath(`${name}.png`));
 
 export async function directoryLoading(invoke: Invoke, workspace: string, remote: string) {
   for (const path of ['loading', 'loading/branch', 'loading/retry-folder'])

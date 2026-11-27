@@ -91,6 +91,7 @@ pub(crate) async fn download(
     snapshot(app).await
 }
 
+#[cfg(not(feature = "e2e"))]
 pub(crate) async fn automatic(app: &AppHandle) -> Result<()> {
     let updater = super::updates::updater()?;
     let current = snapshot(app).await?;

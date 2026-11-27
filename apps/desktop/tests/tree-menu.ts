@@ -1,5 +1,5 @@
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import path from 'node:path';
 import { contextAt } from './interaction-controls';
 import { pointerAt } from './scroll-controls';
 
@@ -40,8 +40,7 @@ export async function treeMenuHighlight(setTheme: (theme: 'light' | 'dark') => P
       await expect($(`${selected} .tree-label`)).toHaveAttribute('aria-selected', 'true');
       await expect($(`${server} .tree-label`)).toHaveAttribute('aria-selected', 'false');
       await expect($(`${session} .tree-label`)).toHaveAttribute('aria-selected', 'false');
-      if (row === session)
-        await browser.saveScreenshot(path.resolve(`../../.artifacts/desktop-e2e/tree-menu-${theme}.png`));
+      if (row === session) await browser.saveScreenshot(artifactPath(`tree-menu-${theme}.png`));
       await browser.keys('Escape');
       await $('[role="menu"]').waitForExist({ reverse: true });
       await $('button=Fixture settings').moveTo();

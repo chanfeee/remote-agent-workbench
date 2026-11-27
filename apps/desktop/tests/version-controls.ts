@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import type { UpdateSnapshot } from '../src/bridge/updates';
 
@@ -129,9 +129,7 @@ export async function appVersionIndicator() {
       await browser.execute((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await browser.saveScreenshot(
-        fileURLToPath(new URL(`../../../.artifacts/desktop-e2e/app-version-${theme}.png`, import.meta.url)),
-      );
+      await browser.saveScreenshot(artifactPath(`app-version-${theme}.png`));
     }
     await browser.execute(() => {
       Object.assign(window.appVersionFixture.snapshot, {

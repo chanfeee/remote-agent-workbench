@@ -110,9 +110,9 @@ def check_application_boundary():
 def check_desktop_boundary():
     errors = []
     root = ROOT / "apps/desktop/src"
-    imports = re.compile(r"(?:from\s*|import\s*\()\s*['\"]([^'\"]+)['\"]")
+    imports = re.compile(r"\b(?:from|import\s*\(?)\s*['\"]([^'\"]+)['\"]")
     for path in root.rglob("*"):
-        if path.suffix not in {".ts", ".tsx"} or path.name.endswith(".test.ts"):
+        if path.suffix not in {".ts", ".tsx"} or path.name.endswith((".test.ts", ".test.tsx")):
             continue
         relative = path.relative_to(root)
         source = path.read_text()
@@ -123,8 +123,7 @@ def check_desktop_boundary():
                 continue
             resolved = (path.parent / target).resolve()
             if not resolved.is_relative_to(root):
-                if relative != Path("main.tsx"):
-                    errors.append(f"Production import outside src: {relative} -> {target}")
+                errors.append(f"Production import outside src: {relative} -> {target}")
                 continue
             owner = resolved.relative_to(root).parts[0]
             domain = relative.parts[0]

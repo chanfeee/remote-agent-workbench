@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { call, listen, onFileDrag } from '../bridge/client';
 import type { Granted } from '../bridge/files';
+import { isMac } from '../bridge/platform';
 
 function dropTarget(element: HTMLElement, x: number, y: number): string | null {
   const hit = document.elementFromPoint(x, y);
@@ -20,8 +21,11 @@ export function useFileDrop(
   useEffect(() => {
     let disposed = false;
     let stopNative: (() => void) | undefined;
-    const locate = (x: number, y: number) =>
-      area.current ? dropTarget(area.current, x / devicePixelRatio, y / devicePixelRatio) : null;
+    // Wry's macOS drag callback supplies Cocoa points. Windows supplies physical pixels.
+    const locate = (x: number, y: number) => {
+      const scale = isMac ? 1 : devicePixelRatio;
+      return area.current ? dropTarget(area.current, x / scale, y / scale) : null;
+    };
     void onFileDrag((position) => setTarget(position ? locate(position.x, position.y) : null))
       .then((stop) => {
         if (disposed) stop();

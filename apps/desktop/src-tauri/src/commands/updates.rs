@@ -2,15 +2,20 @@ use crate::{
     error::Result,
     state::{AppState, Event},
 };
+#[cfg(not(feature = "e2e"))]
+use remote_codex_client::application::UPDATE_CHECK_INTERVAL;
 use remote_codex_client::application::{
-    UPDATE_CHECK_INTERVAL, UpdateComponent, UpdateMode, UpdateProgress, UpdateSnapshot, Updater,
+    UpdateComponent, UpdateMode, UpdateProgress, UpdateSnapshot, Updater,
 };
-use tauri::{AppHandle, Manager, State, ipc::Channel};
+#[cfg(not(feature = "e2e"))]
+use tauri::Manager;
+use tauri::{AppHandle, State, ipc::Channel};
 
 pub(super) fn updater() -> Result<Updater> {
     Ok(Updater::open(None, UpdateComponent::App)?)
 }
 
+#[cfg(not(feature = "e2e"))]
 pub(crate) fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Ok(updater) = updater() {
@@ -41,7 +46,10 @@ pub(crate) async fn update_check(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<UpdateSnapshot> {
+    #[cfg(not(feature = "e2e"))]
     let result = updater()?.check().await;
+    #[cfg(feature = "e2e")]
+    let result = updater()?.check_fixture().await;
     state.broadcast(Event::UpdatesChanged);
     result?;
     snapshot(&app).await

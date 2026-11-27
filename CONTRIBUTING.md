@@ -104,8 +104,7 @@ For desktop backend changes, prepare the service and run the Cargo checks withou
 npm run check:frontend --prefix apps/desktop
 ```
 
-This covers formatting, types, tests and the production frontend build. CI also
-builds the isolated desktop E2E application and runs its UI checks.
+This covers formatting, types, tests and the production frontend build.
 
 ### Desktop frontend interactions
 
@@ -118,6 +117,35 @@ The `frontend` CI job runs these tests on Linux with headless Chromium. The
 Vitest browser configuration uses temporary browser contexts and test fixtures.
 Browser installation, cache and reports are under `.artifacts/test/desktop-browser/`.
 On Linux, pass `-- --with-deps` to the browser install script to install Chromium's system dependencies.
+
+### Desktop end-to-end tests
+
+Prepare the Linux execution service and install desktop dependencies as in the
+product build. Then run:
+
+```sh
+npm --prefix apps/desktop run build:e2e
+npm --prefix apps/desktop run test:e2e
+```
+
+The runner launches RAW Test with its own application identifier and fresh
+session, preferences, Codex and SSH state. Reports and the SSH service logs
+are under `.artifacts/test/desktop-e2e/runs/`. Pre-seeded state can use
+`REMOTE_CODEX_E2E_ROOT` with a dedicated directory under `.artifacts/test/desktop-e2e/`.
+
+On macOS the suite starts a loopback-only OpenSSH daemon with temporary keys
+and a host build of the execution service. It drops the SSH connection during
+a file operation, retries in the editor, delivers a synthetic Tauri drop to
+the native grant handler, and checks that the bytes reach the selected folder.
+It also exercises a dirty editor handoff across native windows. Set
+`REMOTE_CODEX_E2E_CODEX` to a compatible absolute Codex path to include the
+conversation reconnect test. That case uses a local fixture provider and
+checks that reconnecting an idle conversation sends no inference request.
+
+The updater reads synthetic release metadata in RAW Test. The native suite
+checks persistence, install rejection for the test binary and the restart
+guards. The client update tests cover signature checks and atomic replacement
+in temporary directories.
 
 ### Linux VM package tests
 

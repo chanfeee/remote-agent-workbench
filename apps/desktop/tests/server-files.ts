@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, $$, browser, expect } from '@wdio/globals';
 import { enterEditorText } from './editor-input';
 import type { Catalog, Server, TextFile } from '../src/bridge/types';
@@ -17,14 +17,10 @@ export async function emptyServerFiles(invoke: Invoke, server: Server, other: Se
     request = await heldFile('file_context_open', server.name);
     await expect($(home)).toHaveAttribute('data-server-id', server.id);
     await expect($(loading)).toBeDisplayed();
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/server-files-loading.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('server-files-loading.png'));
     await invoke('app_preferences', { patch: { theme: 'dark' } });
     await expect($('html')).toHaveAttribute('data-theme', 'dark');
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/server-files-loading-dark.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('server-files-loading-dark.png'));
     await invoke('app_preferences', { patch: { theme: 'light' } });
     // A response arriving after leaving must neither navigate nor retain its file handle.
     await activateTree(row(other));
@@ -90,7 +86,5 @@ export async function emptyServerFiles(invoke: Invoke, server: Server, other: Se
   await $('.file-row .tree-label[title="tmp"]').waitForDisplayed();
   await expect($('.workspace-path')).toHaveText('/');
   expect(await workspaces()).toHaveLength(0);
-  await browser.saveScreenshot(
-    fileURLToPath(new URL('../../../.artifacts/desktop-e2e/server-files-root.png', import.meta.url)),
-  );
+  await browser.saveScreenshot(artifactPath('server-files-root.png'));
 }

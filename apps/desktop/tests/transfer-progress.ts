@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 
 export async function transferProgress() {
@@ -17,9 +17,7 @@ export async function transferProgress() {
     await expect(progress).toHaveAttribute('value', '50');
     await expect(trigger).toHaveAttribute('title', expect.stringContaining('200.0 MiB / 400.0 MiB'));
     await expect($('#transfer-status-fixture progress[aria-label="Transfer progress"]')).toHaveAttribute('value', '25');
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/transfer-progress.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('transfer-progress.png'));
     await trigger.click();
     await expect($('[data-transfer-id="upload"]')).toBeDisplayed();
     await expect($('[data-transfer-id="download"]')).toBeDisplayed();
@@ -40,9 +38,7 @@ export async function transferProgress() {
       );
     });
     expect(fits).toBe(true);
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/transfer-progress-narrow.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('transfer-progress-narrow.png'));
     await $('button=preparing').click();
     await expect(trigger).toHaveText(expect.stringContaining('Preparing…'));
     await expect(progress).not.toHaveAttribute('value');

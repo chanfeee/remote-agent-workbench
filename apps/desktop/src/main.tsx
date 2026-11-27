@@ -1,6 +1,3 @@
-if (import.meta.env.MODE === 'e2e') {
-  await import('@wdio/tauri-plugin');
-}
 import { createRoot } from 'react-dom/client';
 import App from './app/App';
 import './styles/chat.css';
@@ -20,11 +17,5 @@ import './ui/scroll/scroll.css';
 const disposeScrollbars = installScrollbars(document);
 import.meta.hot?.dispose(disposeScrollbars);
 const root = document.getElementById('root');
-if (root) {
-  const renderer = createRoot(root);
-  renderer.render(<App />);
-  if (import.meta.env.MODE === 'e2e') {
-    (await import('../tests/performance.fixture')).installPerformanceFixture(renderer);
-    (await import('../tests/controls.fixture')).installControlsFixture(renderer);
-  }
-}
+export const renderer = root ? createRoot(root) : null;
+renderer?.render(<App />);

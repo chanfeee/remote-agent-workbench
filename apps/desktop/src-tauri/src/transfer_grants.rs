@@ -58,17 +58,16 @@ impl Grants {
         Ok(paths)
     }
 }
-pub(crate) fn dropped(webview: &tauri::Webview, event: &tauri::WebviewEvent) {
-    let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) = event
-    else {
+pub(crate) fn dropped(window: &tauri::Window, event: &tauri::WindowEvent) {
+    let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) = event else {
         return;
     };
-    let state = webview.app_handle().state::<AppState>();
+    let state = window.app_handle().state::<AppState>();
     let context = state
         .windows
         .lock()
         .ok()
-        .and_then(|w| w.get(webview.label()).cloned());
+        .and_then(|w| w.get(window.label()).cloned());
     if let Some(context) = context {
         match context.grants.insert(paths.clone()) {
             Ok(grant) => context.send(Event::FilesDropped {

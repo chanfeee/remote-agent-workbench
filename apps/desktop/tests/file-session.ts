@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import { activateTree, contextAt } from './interaction-controls';
 
@@ -99,9 +99,7 @@ export async function fileFolderSessions() {
       await browser.execute((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await browser.saveScreenshot(
-        fileURLToPath(new URL(`../../../.artifacts/desktop-e2e/file-folder-${theme}.png`, import.meta.url)),
-      );
+      await browser.saveScreenshot(artifactPath(`file-folder-${theme}.png`));
     }
     const target = '/workspace/a/src/项目 space';
     const open = async () => {

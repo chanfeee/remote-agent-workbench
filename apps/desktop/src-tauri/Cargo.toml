@@ -23,7 +23,7 @@ tauri-plugin-opener = "~2.5.5"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
-e2e = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
+e2e = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver", "remote-codex-client/desktop-e2e"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

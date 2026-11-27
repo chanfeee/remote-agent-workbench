@@ -1,4 +1,4 @@
-import { fileURLToPath } from 'node:url';
+import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
 import type { UpdateSnapshot } from '../src/bridge/updates';
 
@@ -98,9 +98,7 @@ export async function updateFlow() {
     await expect($('button=Checking…')).not.toExist();
     await expect($('.settings-modal .spinning')).not.toExist();
     await expect($('.settings-modal button[aria-label="Close"]')).toBeDisabled();
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/update-available.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('update-available.png'));
     await $('button=Later').click();
     expect(await browser.execute(() => window.updateFlow.installs)).toBe(0);
 
@@ -125,9 +123,7 @@ export async function updateFlow() {
     await expect($('#update-mode')).toBeDisplayed();
     await browser.execute(() => window.updateFlow.release!());
     await prompt('Restart to update?').waitForDisplayed();
-    await browser.saveScreenshot(
-      fileURLToPath(new URL('../../../.artifacts/desktop-e2e/update-restart.png', import.meta.url)),
-    );
+    await browser.saveScreenshot(artifactPath('update-restart.png'));
     await $('button=Later').click();
     await expect($('button=Restart now')).toBeEnabled();
     await expect($('.settings-modal button[aria-label="Close"]')).toBeEnabled();
