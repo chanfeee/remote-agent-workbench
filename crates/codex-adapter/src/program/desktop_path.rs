@@ -1,40 +1,32 @@
-use nix::{
-    sys::signal::{Signal, killpg},
-    unistd::Pid,
-};
 use std::{
     ffi::{OsStr, OsString},
     io,
     os::unix::ffi::OsStringExt,
     path::PathBuf,
-    process::Stdio,
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command, sync::OnceCell};
+use tokio::{process::Command, sync::OnceCell};
+
+mod capture;
+use capture::{capture, sanitize_failure};
+#[cfg(test)]
+use capture::{ProbeGroup, has_sentinels};
 
 const START: &[u8] = b"\0remote-codex-path\0";
 const END: &[u8] = b"\0remote-codex-end\0";
 const MAX_SHELL_OUTPUT: usize = 64 * 1024;
 const SCRIPT: &str = "printf '\\000remote-codex-path\\000'; /usr/bin/printenv PATH; printf '\\000remote-codex-end\\000'";
 
-// Dropping a cancelled probe must also stop the shell's subprocesses.
-struct ProbeGroup(Option<Pid>);
-
-impl Drop for ProbeGroup {
-    fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            let _ = killpg(pid, Signal::SIGKILL);
-        }
-    }
-}
-
 pub(super) async fn get() -> Option<OsString> {
     static PATH: OnceCell<Option<OsString>> = OnceCell::const_new();
     PATH.get_or_init(|| async {
         match resolve().await {
             Ok(path) => Some(path),
-            Err(_) => {
-                eprintln!("remote-codex: Could not load the login shell PATH; using the inherited PATH. Local MCP tools may be unavailable.");
+            Err(error) => {
+                eprintln!(
+                    "remote-codex: Could not load the login shell PATH ({}); using the inherited PATH. Local MCP tools may be unavailable.",
+                    sanitize_failure(&error.to_string())
+                );
                 None
             }
         }
@@ -52,52 +44,6 @@ async fn resolve() -> io::Result<OsString> {
     command.args(["-ilc", SCRIPT]).current_dir(user.dir);
     let output = capture(command, Duration::from_secs(3)).await?;
     merge(std::env::var_os("PATH").as_deref(), &output)
-}
-
-async fn capture(mut command: Command, timeout: Duration) -> io::Result<Vec<u8>> {
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut group = ProbeGroup(
-        child
-            .id()
-            .and_then(|id| i32::try_from(id).ok())
-            .map(Pid::from_raw),
-    );
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("shell output unavailable"))?
-        .take(MAX_SHELL_OUTPUT as u64 + 1);
-    let result = tokio::time::timeout(timeout, async {
-        let mut output = Vec::new();
-        stdout.read_to_end(&mut output).await?;
-        if output.len() > MAX_SHELL_OUTPUT {
-            return Err(io::Error::other("shell output too large"));
-        }
-        if !child.wait().await?.success() {
-            return Err(io::Error::other("login shell failed"));
-        }
-        Ok(output)
-    })
-    .await
-    .unwrap_or_else(|_| {
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "login shell timed out",
-        ))
-    });
-    if result.is_err() {
-        drop(group);
-        let _ = child.kill().await;
-    } else {
-        group.0 = None;
-    }
-    result
 }
 
 fn merge(inherited: Option<&OsStr>, output: &[u8]) -> io::Result<OsString> {
@@ -136,6 +82,7 @@ fn merge(inherited: Option<&OsStr>, output: &[u8]) -> io::Result<OsString> {
 mod tests {
     use super::*;
     use crate::{engine::Engine, program::Launch};
+    use nix::unistd::Pid;
     use std::os::unix::fs::PermissionsExt;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -246,6 +193,43 @@ done
             })
             .await?;
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sentinel_ends_capture_and_kills_a_background_writer() -> TestResult {
+        let home = tempfile::tempdir()?;
+        let pid_file = home.path().join("background-pid");
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args([
+                "-c",
+                "printf '\\000remote-codex-path\\000/user/bin'; sleep 30 & echo \"$!\" > \"$1\"; printf '\\000remote-codex-end\\000'; wait",
+                "fixture",
+            ])
+            .arg(&pid_file);
+        let started = std::time::Instant::now();
+        let output = capture(shell, Duration::from_secs(3)).await?;
+        assert!(has_sentinels(&output));
+        assert!(started.elapsed() < Duration::from_millis(500));
+
+        let pid = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Ok(value) = std::fs::read_to_string(&pid_file)
+                    && let Ok(pid) = value.trim().parse::<i32>()
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while nix::sys::signal::kill(Pid::from_raw(pid), None).is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
         Ok(())
     }
 }

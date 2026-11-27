@@ -1,6 +1,9 @@
 use super::{ConnectOptions, SshTransport, base_command, interaction, master};
 use crate::{Result, connection::SshEndpoint};
-use std::process::Stdio;
+use std::{
+    process::Stdio,
+    sync::atomic::Ordering,
+};
 use tokio::process::Command;
 
 impl SshTransport {
@@ -9,6 +12,9 @@ impl SshTransport {
         endpoint: &SshEndpoint,
         command: &str,
     ) -> Result<super::SshProcess> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(crate::ClientError::Argument("SSH transport is closed"));
+        }
         let child = self
             .command(endpoint, Some(command), false)
             .stdin(Stdio::piped())
@@ -39,6 +45,7 @@ impl SshTransport {
         .await?;
         Ok(Self {
             options,
+            closed: std::sync::atomic::AtomicBool::new(false),
             socket_dir,
             master: tokio::sync::Mutex::new(master),
         })
@@ -49,6 +56,9 @@ impl SshTransport {
         endpoint: &SshEndpoint,
         interactive: bool,
     ) -> Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(crate::ClientError::Argument("SSH transport is closed"));
+        }
         self.reconnect(endpoint, interactive, false).await
     }
 
@@ -63,6 +73,9 @@ impl SshTransport {
         silent: bool,
     ) -> Result<()> {
         let mut current = self.master.lock().await;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(crate::ClientError::Argument("SSH transport is closed"));
+        }
         let socket = self.socket_dir.path().join("control");
         if current.alive()? && socket.try_exists()? {
             return Ok(());
@@ -84,14 +97,25 @@ impl SshTransport {
     }
 
     pub(crate) fn healthy(&self) -> bool {
-        self.master
+        !self.closed.load(Ordering::Acquire)
+            && self.master
             .try_lock()
             .is_ok_and(|mut master| master.alive().unwrap_or(false))
             && self.socket_dir.path().join("control").exists()
     }
 
     pub(crate) async fn close(self) -> Result<()> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
         self.master.into_inner().close().await
+    }
+
+    pub(crate) async fn shutdown(&self) -> Result<()> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        self.master.lock().await.stop().await
     }
 
     pub(crate) fn command(

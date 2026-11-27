@@ -1,6 +1,7 @@
 //! Application boundary shared by the CLI and desktop clients.
 mod authentication;
 mod config;
+pub(crate) mod connections;
 mod directory;
 #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
 mod e2e;
@@ -54,7 +55,7 @@ pub use remote_codex_core::session::{
 pub use server::{AddServer, ServerList, ServerService, ServerSummary};
 pub use session::{OpenSession, PreparedSession, ProjectTrust, SessionService};
 
-use crate::{Result, progress::PrepareEvent, remote::Remote, store::LocalStore};
+use crate::{Result, progress::PrepareEvent, store::LocalStore};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
@@ -85,15 +86,13 @@ pub struct ClientOptions {
 #[derive(Clone)]
 pub struct Client(Arc<State>);
 
-type ConnectionSlot = Arc<tokio::sync::Mutex<Option<Arc<Remote>>>>;
-
 struct State {
     selected_program: Mutex<Option<PathBuf>>,
     store: LocalStore,
     directory: PathBuf,
     options: ClientOptions,
     sessions: Mutex<Owners>,
-    connections: Mutex<std::collections::HashMap<String, ConnectionSlot>>,
+    connections: connections::ConnectionPool,
     shutdown: tokio::sync::OnceCell<()>,
     transfers: Arc<crate::transfers::runtime::Runtime>,
     cleanup_warned: std::sync::atomic::AtomicBool,
@@ -119,7 +118,7 @@ impl Client {
             directory,
             options,
             sessions: Mutex::new(Owners::default()),
-            connections: Mutex::new(std::collections::HashMap::new()),
+            connections: connections::ConnectionPool::default(),
             shutdown: tokio::sync::OnceCell::new(),
             transfers: Arc::default(),
             cleanup_warned: std::sync::atomic::AtomicBool::new(false),
@@ -260,40 +259,4 @@ impl State {
         }
     }
 
-    async fn connect(
-        &self,
-        record: crate::store::ConnectionRecord,
-    ) -> Result<Arc<crate::remote::Remote>> {
-        let slot = self.connection_slot(&record.id)?;
-        let mut connection = slot.lock().await;
-        self.ensure_open()?;
-        if let Some(remote) = connection.as_ref() {
-            if remote.recover(false).await.is_ok() {
-                remote.synchronize(&self.store).await?;
-                return Ok(remote.clone());
-            }
-            *connection = None;
-        }
-        let remote = crate::ssh::interaction::scope(
-            self.options.authentication.clone(),
-            crate::servers::ensure(
-                &self.store,
-                &self.directory,
-                record,
-                self.options.ssh_config.clone(),
-                self.options.interactive,
-                self.bundle(),
-                |event| self.progress(event),
-            ),
-        )
-        .await?;
-        self.progress(PrepareEvent::Stage(
-            crate::progress::PrepareStage::Synchronize,
-        ));
-        remote.synchronize(&self.store).await?;
-        let remote = Arc::new(remote);
-        *connection = Some(remote.clone());
-        self.cleanup_credentials().await;
-        Ok(remote)
-    }
 }

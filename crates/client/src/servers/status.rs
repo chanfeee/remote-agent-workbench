@@ -1,4 +1,9 @@
-use crate::{ClientError, Result, remote::Remote, store::LocalStore};
+use crate::{
+    ClientError, Result,
+    application::connections::ConnectionPool,
+    remote::Remote,
+    store::LocalStore,
+};
 use futures_util::{StreamExt, stream};
 
 use serde::Serialize;
@@ -14,6 +19,7 @@ pub struct ServerStatus {
 
 pub(crate) async fn refresh(
     store: &LocalStore,
+    connections: &ConnectionPool,
     selected: Option<&str>,
     ssh_config: Option<PathBuf>,
 ) -> Result<Vec<ServerStatus>> {
@@ -28,9 +34,14 @@ pub(crate) async fn refresh(
                 let name = record.name.clone();
                 let server_id = record.id.clone();
                 let operation = async {
+                    if connections.synchronize_cached(&server_id, store).await? {
+                        return Ok::<_, ClientError>(());
+                    }
                     let remote = Remote::connect_running(store, record, ssh_config, true).await?;
-                    remote.synchronize(store).await?;
-                    remote.close().await?;
+                    let synchronized = remote.synchronize(store).await;
+                    let closed = remote.close().await;
+                    synchronized?;
+                    closed?;
                     Ok::<_, ClientError>(())
                 };
                 let result = tokio::time::timeout(Duration::from_secs(10), operation).await;
@@ -47,7 +58,11 @@ pub(crate) async fn refresh(
                     },
                     Ok(Err(error)) => ServerStatus {
                         server: name,
-                        status: "unavailable".into(),
+                        status: if matches!(error.code(), "SSH_AUTH_REQUIRED" | "SSH_SAVED_PASSWORD_REJECTED") {
+                            "auth_required".into()
+                        } else {
+                            "unavailable".into()
+                        },
                         error: Some(error.to_string()),
                         checked_at,
                     },

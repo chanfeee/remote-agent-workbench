@@ -2,14 +2,17 @@ use crate::{ClientError, Result, connection::SshEndpoint};
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 use tokio::io::{AsyncRead, AsyncWriteExt};
 
 #[cfg(unix)]
 mod askpass;
+mod authentication_flow;
 mod capture;
 pub(crate) mod credentials;
+mod diagnostics;
 pub(crate) mod interaction;
 #[cfg(unix)]
 mod master;
@@ -25,6 +28,7 @@ pub(crate) use process::{Reader, SshProcess, Writer};
 
 pub(crate) struct SshTransport {
     options: ConnectOptions,
+    closed: AtomicBool,
     #[cfg(unix)]
     socket_dir: tempfile::TempDir,
     #[cfg(unix)]

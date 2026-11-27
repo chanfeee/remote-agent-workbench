@@ -176,4 +176,8 @@ impl Remote {
     pub(crate) async fn close(self) -> Result<()> {
         self.ssh.close().await
     }
+
+    pub(crate) async fn shutdown(&self) -> Result<()> {
+        self.ssh.shutdown().await
+    }
 }

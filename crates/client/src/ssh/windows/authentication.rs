@@ -4,6 +4,7 @@ use crate::{
     connection::SshEndpoint,
     ssh::{
         ConnectOptions,
+        authentication_flow::{self, AttemptState, ChallengePrompt},
         interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
     },
 };
@@ -41,6 +42,7 @@ pub(super) async fn authenticate(
     endpoint: &SshEndpoint,
 ) -> Result<()> {
     let target = &config.target;
+    let mut state = AttemptState::default();
     let saved = match &options.credentials {
         Some(credentials) => credentials
             .resolve(options, endpoint)
@@ -48,14 +50,17 @@ pub(super) async fn authenticate(
             .map(|(_, value)| value),
         None => None,
     };
-    if let Some(password) = &saved
-        && handle
+    if let Some(password) = &saved {
+        match handle
             .authenticate_password(&target.user, password.as_str())
             .await
             .map_err(failure)?
-            .success()
-    {
-        return Ok(());
+        {
+            russh::client::AuthResult::Success => return Ok(()),
+            russh::client::AuthResult::Failure {
+                partial_success, ..
+            } => state.record_saved_password_failure(partial_success),
+        }
     }
     for path in &config.identities {
         if !path.is_file() {
@@ -66,13 +71,20 @@ pub(super) async fn authenticate(
             Ok(key) => key,
             Err(russh::keys::Error::KeyIsEncrypted)
             | Err(russh::keys::Error::SshKey(russh::keys::ssh_key::Error::Encrypted)) => {
-                let passphrase = prompt(
+                if options.batch {
+                    continue;
+                }
+                let passphrase = match prompt(
                     options.interaction.as_ref(),
                     &target.hostname,
                     AuthenticationKind::Passphrase,
                     format!("Passphrase for {}", path.display()),
                 )
-                .await?;
+                .await
+                {
+                    Ok(passphrase) => passphrase,
+                    Err(error) => return Err(map_prompt_error(error, &state)),
+                };
                 load_secret_key(path, Some(&passphrase)).map_err(invalid_key)?
             }
             Err(error) => return Err(invalid_key(error)),
@@ -90,40 +102,153 @@ pub(super) async fn authenticate(
             .await
             .map_err(failure)?
             .flatten();
-        if handle
+        match handle
             .authenticate_publickey(
                 &target.user,
                 PrivateKeyWithHashAlg::new(Arc::new(key), hash),
             )
             .await
             .map_err(failure)?
-            .success()
         {
-            return Ok(());
+            russh::client::AuthResult::Success => return Ok(()),
+            russh::client::AuthResult::Failure { .. } => {}
         }
     }
-    for _ in 0..3 {
-        let password = prompt(
-            options.interaction.as_ref(),
-            &target.hostname,
-            AuthenticationKind::Password,
-            target.password_prompt(),
-        )
-        .await?;
-        if handle
-            .authenticate_password(&target.user, password.as_str())
+
+    if keyboard_interactive(handle, target, options).await.map_err(|error| {
+        map_prompt_error(error, &state)
+    })? {
+        return Ok(());
+    }
+
+    if !options.batch {
+        for _ in 0..3 {
+            let password = match prompt(
+                options.interaction.as_ref(),
+                &target.hostname,
+                AuthenticationKind::Password,
+                target.password_prompt(),
+            )
             .await
-            .map_err(failure)?
-            .success()
-        {
-            return Ok(());
+            {
+                Ok(password) => password,
+                Err(error) => return Err(map_prompt_error(error, &state)),
+            };
+            match handle
+                .authenticate_password(&target.user, password.as_str())
+                .await
+                .map_err(failure)?
+            {
+                russh::client::AuthResult::Success => return Ok(()),
+                russh::client::AuthResult::Failure {
+                    partial_success: true,
+                    ..
+                } => {
+                    if keyboard_interactive(handle, target, options)
+                        .await
+                        .map_err(|error| map_prompt_error(error, &state))?
+                    {
+                        return Ok(());
+                    }
+                }
+                russh::client::AuthResult::Failure { .. } => {}
+            }
         }
     }
-    Err(remote_codex_protocol::Fault::new(
-        "SSH_AUTH_REQUIRED",
-        "SSH authentication failed. Check the saved password or identity.",
+    Err(authentication_failure(&state))
+}
+
+async fn keyboard_interactive(
+    handle: &mut Handle,
+    target: &crate::ssh::target::Target,
+    options: &ConnectOptions,
+) -> Result<bool> {
+    let mut response = handle
+        .authenticate_keyboard_interactive_start(&target.user, None)
+        .await
+        .map_err(failure)?;
+    for round in 0..=authentication_flow::MAX_KEYBOARD_INTERACTIVE_ROUNDS {
+        match response {
+            russh::client::KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            russh::client::KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            russh::client::KeyboardInteractiveAuthResponse::InfoRequest {
+                name,
+                instructions,
+                prompts,
+            } => {
+                let challenge: Vec<_> = prompts
+                    .iter()
+                    .map(|prompt| ChallengePrompt {
+                        text: prompt.prompt.clone(),
+                        echo: prompt.echo,
+                    })
+                    .collect();
+                match authentication_flow::prompt_decision(
+                    options.batch,
+                    options.interaction.is_some(),
+                    &challenge,
+                    round,
+                ) {
+                    authentication_flow::PromptDecision::RespondEmpty => {
+                        response = handle
+                            .authenticate_keyboard_interactive_respond(Vec::new())
+                            .await
+                            .map_err(failure)?;
+                    }
+                    authentication_flow::PromptDecision::Stop => return Ok(false),
+                    authentication_flow::PromptDecision::Prompt(kind) => {
+                        let mut responses = Vec::with_capacity(prompts.len());
+                        for item in prompts {
+                            let message =
+                                [name.as_str(), instructions.as_str(), item.prompt.as_str()]
+                                    .into_iter()
+                                    .filter(|value| !value.trim().is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("\n");
+                            responses.push(
+                                prompt(
+                                    options.interaction.as_ref(),
+                                    &target.hostname,
+                                    kind.clone(),
+                                    message,
+                                )
+                                .await?
+                                .to_string(),
+                            );
+                        }
+                        response = handle
+                            .authenticate_keyboard_interactive_respond(responses)
+                            .await
+                            .map_err(failure)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn authentication_failure(state: &AttemptState) -> crate::ClientError {
+    let saved_rejected = state.failure_code() == "SSH_SAVED_PASSWORD_REJECTED";
+    remote_codex_protocol::Fault::new(
+        state.failure_code(),
+        if saved_rejected {
+            "saved SSH password was rejected; update it with remote-codex server auth -n NAME, then reopen or resume the session"
+        } else {
+            "SSH authentication is required. Connect interactively to continue."
+        },
     )
-    .into())
+    .into()
+}
+
+fn map_prompt_error(error: crate::ClientError, state: &AttemptState) -> crate::ClientError {
+    if error.code() == "SSH_AUTH_REQUIRED"
+        && state.failure_code() == "SSH_SAVED_PASSWORD_REJECTED"
+    {
+        authentication_failure(state)
+    } else {
+        error
+    }
 }
 
 fn invalid_key(error: russh::keys::Error) -> crate::ClientError {

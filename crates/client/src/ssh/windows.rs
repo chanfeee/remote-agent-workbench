@@ -5,7 +5,13 @@ mod stream;
 use super::{ConnectOptions, SshProcess, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint};
 use russh::client;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
+    time::Duration,
+};
 use tokio::sync::Mutex;
 
 type Handle = client::Handle<host_key::Verifier>;
@@ -67,6 +73,7 @@ impl SshTransport {
         let handle = connect(&options, endpoint, !options.batch).await?;
         Ok(Self {
             options,
+            closed: std::sync::atomic::AtomicBool::new(false),
             native: Connection(Mutex::new(handle)),
         })
     }
@@ -75,7 +82,13 @@ impl SshTransport {
         endpoint: &SshEndpoint,
         interactive: bool,
     ) -> Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
         let mut handle = self.native.0.lock().await;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
         if handle.is_closed() {
             *handle = connect(&self.options, endpoint, interactive).await?;
         }
@@ -85,12 +98,28 @@ impl SshTransport {
         self.ensure_connected(endpoint, false).await
     }
     pub(crate) fn healthy(&self) -> bool {
-        self.native.0.try_lock().is_ok_and(|h| !h.is_closed())
+        !self.closed.load(Ordering::Acquire)
+            && self.native.0.try_lock().is_ok_and(|h| !h.is_closed())
     }
     pub(crate) async fn close(self) -> Result<()> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
         self.native
             .0
             .into_inner()
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await
+            .map_err(failure)
+    }
+    pub(crate) async fn shutdown(&self) -> Result<()> {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        self.native
+            .0
+            .lock()
+            .await
             .disconnect(russh::Disconnect::ByApplication, "", "en")
             .await
             .map_err(failure)
@@ -100,14 +129,14 @@ impl SshTransport {
         _endpoint: &SshEndpoint,
         command: &str,
     ) -> Result<SshProcess> {
-        let channel = self
-            .native
-            .0
-            .lock()
-            .await
-            .channel_open_session()
-            .await
-            .map_err(failure)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        let handle = self.native.0.lock().await;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        let channel = handle.channel_open_session().await.map_err(failure)?;
         channel.exec(true, command).await.map_err(failure)?;
         Ok(stream::process(channel))
     }
@@ -117,14 +146,14 @@ impl SshTransport {
         columns: u16,
         rows: u16,
     ) -> Result<russh::Channel<client::Msg>> {
-        let channel = self
-            .native
-            .0
-            .lock()
-            .await
-            .channel_open_session()
-            .await
-            .map_err(failure)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        let handle = self.native.0.lock().await;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        let channel = handle.channel_open_session().await.map_err(failure)?;
         channel
             .request_pty(
                 true,

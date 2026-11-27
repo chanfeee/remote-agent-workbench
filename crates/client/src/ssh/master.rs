@@ -43,9 +43,18 @@ pub(super) async fn start(
     socket: &Path,
     interactive: bool,
 ) -> Result<Master> {
-    let mut command = base_command(options, endpoint);
-    let askpass =
-        super::askpass::Askpass::prepare(options, endpoint, interactive, &mut command).await?;
+    let mut options = options.clone();
+    if !interactive {
+        options.interaction = None;
+    }
+    let mut command = base_command(&options, endpoint);
+    let askpass = super::askpass::Askpass::prepare(
+        &options,
+        endpoint,
+        interactive,
+        &mut command,
+    )
+    .await?;
     if askpass.is_none() && options.batch {
         command.args(["-o", "BatchMode=yes"]);
     }
@@ -155,7 +164,11 @@ fn classify(status: i32, detail: &str) -> ClientError {
         )
         .into()
     } else {
-        ClientError::Ssh(status)
+        ClientError::RemoteFault(
+            "SSH_FAILED".into(),
+            super::diagnostics::failure_message(status, detail),
+            true,
+        )
     }
 }
 
@@ -187,5 +200,28 @@ mod tests {
             map_auth_error(classify(255, "Host key verification failed."), true).code(),
             "SSH_IDENTITY_REQUIRED"
         );
+    }
+
+    #[test]
+    fn non_authentication_failures_keep_retryability_and_sanitized_diagnostics() {
+        for (detail, expected) in [
+            ("kinit: Kerberos ticket expired", "Kerberos credentials expired"),
+            ("ssh: Could not resolve hostname host.invalid", "SSH hostname resolution failed"),
+            ("ProxyJump host jump.invalid failed", "SSH ProxyJump connection failed"),
+            ("connect: Connection refused", "SSH connection refused"),
+            ("ssh: connect: Operation timed out", "SSH connection timed out"),
+        ] {
+            let error = classify(255, detail);
+            assert_eq!(error.code(), "SSH_FAILED");
+            assert!(error.retryable());
+            assert!(error.to_string().contains(expected));
+        }
+        let sanitized = classify(
+            255,
+            "\u{1b}[31mconnection failed\u{1b}[0m password=hunter2",
+        )
+        .to_string();
+        assert!(!sanitized.contains("hunter2"));
+        assert!(!sanitized.contains('\u{1b}'));
     }
 }
