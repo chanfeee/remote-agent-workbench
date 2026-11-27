@@ -66,6 +66,8 @@ async fn configuration_lists_the_supported_public_settings() -> TestResult {
             "reconnect.max_attempts",
             "proxy.mode",
             "execution.mode",
+            "execution.env_preset",
+            "execution.env_passthrough",
             "execution.codex_path",
             "skills.sync",
             "service.data_dir",
