@@ -12,6 +12,7 @@ import styles from './StatusBar.module.css';
 export function StatusBar({
   progress,
   transfers,
+  jobs,
   drafts,
   draftKey,
   busy,
@@ -26,6 +27,7 @@ export function StatusBar({
 }: {
   progress: Record<string, Progress>;
   transfers: React.ReactNode;
+  jobs?: React.ReactNode;
   drafts: DraftStore;
   draftKey: string | null;
   busy: boolean;
@@ -135,6 +137,7 @@ export function StatusBar({
         </Popover.Root>
       )}
       <div className={styles.transfers}>{transfers}</div>
+      {jobs}
       {chat && (
         <button
           className={styles.session}

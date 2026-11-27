@@ -34,6 +34,10 @@ impl Operations {
         self.pending.is_empty()
     }
 
+    pub(super) fn has_process(&self, process: &str, job: &str) -> bool {
+        self.jobs.get(process).is_some_and(|id| id == job)
+    }
+
     pub(super) async fn dispatch(
         &mut self,
         identity: (&str, &str),

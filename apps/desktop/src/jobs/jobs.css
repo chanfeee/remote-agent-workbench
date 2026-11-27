@@ -1,0 +1,118 @@
+.jobs-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.jobs-badge {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.jobs-drawer {
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 24px));
+  max-height: min(520px, var(--radix-popover-content-available-height));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+.jobs-header,
+.jobs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.jobs-heading,
+.jobs-spacer {
+  flex: 1;
+  min-width: 0;
+}
+.jobs-heading h2 {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.jobs-heading span,
+.jobs-output-title,
+.jobs-row-info strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jobs-heading span,
+.jobs-toolbar label,
+.jobs-output-title,
+.jobs-row-info > span {
+  color: var(--muted);
+}
+.jobs-list {
+  min-height: 0;
+  overflow: auto;
+}
+.jobs-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jobs-list li > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+}
+.jobs-list li > button:hover {
+  background: var(--hover);
+}
+.jobs-row-info {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.jobs-state {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--muted);
+}
+.jobs-state[data-active='true'] {
+  color: var(--text);
+}
+.jobs-more,
+.jobs-drawer p,
+.jobs-output-title {
+  margin: 8px 12px;
+}
+.jobs-drawer p[role='alert'] {
+  color: var(--danger);
+}
+.jobs-output {
+  min-height: 0;
+  max-height: 340px;
+  margin: 0 12px 12px;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

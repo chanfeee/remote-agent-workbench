@@ -1,4 +1,4 @@
-use super::{Execution, Input, operations::Operations};
+use super::{Execution, Input, job_not_running, job_unavailable, operations::Operations};
 use crate::{Result, config::Runtime, storage::Store};
 use remote_codex_adapter::executor::Executor;
 use serde_json::{Value, json};
@@ -36,6 +36,16 @@ pub(super) async fn run(
                         (&operation, approval.as_deref(), permissions.as_deref()),
                         message,
                     ).await
+                }
+                Some(Input::TerminateProcess { process_id, job_id, reply }) => {
+                    if operations.has_process(&process_id, &job_id) {
+                        let sent = terminate_process(&mut backend, &process_id, "cancel").await;
+                        let _ = reply.send(sent.as_ref().map(|_| ()).map_err(|_| job_unavailable()));
+                        sent
+                    } else {
+                        let _ = reply.send(Err(job_not_running()));
+                        Ok(())
+                    }
                 }
                 Some(Input::Touch) => {
                     attached = true;
@@ -169,13 +179,17 @@ async fn terminate(
     mcp_only: bool,
 ) -> Result<()> {
     for process in store.running_processes(channel, mcp_only).await? {
-        backend
-            .send(&json!({
-                "id": format!("cleanup-{}", uuid::Uuid::new_v4()),
-                "method": "process/terminate",
-                "params": {"processId": process}
-            }))
-            .await?;
+        terminate_process(backend, &process, "cleanup").await?;
     }
     Ok(())
+}
+
+async fn terminate_process(backend: &mut Executor, process: &str, reason: &str) -> Result<()> {
+    backend
+        .send(&json!({
+            "id": format!("{reason}-{}", uuid::Uuid::new_v4()),
+            "method": "process/terminate",
+            "params": {"processId": process}
+        }))
+        .await
 }

@@ -4,6 +4,34 @@ export interface Failure {
   message: string;
   outcome_unknown?: boolean;
 }
+export interface Job {
+  id: string;
+  process_id: string;
+  kind: string;
+  channel: string;
+  thread: string | null;
+  cwd: string;
+  state: string;
+  exit_code: number | null;
+  created_at: number;
+  updated_at: number;
+  output_truncated: boolean;
+}
+export interface JobsPage {
+  jobs: Job[];
+  next_cursor: string | null;
+}
+export interface JobOutputRecord {
+  processId: string;
+  seq: number;
+  stream: string;
+  chunk: string;
+}
+export interface JobOutputPage {
+  job: Job;
+  chunks: JobOutputRecord[];
+  next_cursor: number;
+}
 export interface Server {
   id: string;
   name: string;

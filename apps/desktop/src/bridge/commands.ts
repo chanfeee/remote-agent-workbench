@@ -22,6 +22,9 @@ import type {
   ExtensionScope,
   ExtensionSelection,
   HistoryPage,
+  Job,
+  JobOutputPage,
+  JobsPage,
   LocalExtensions,
   McpConfig,
   McpStatus,
@@ -172,6 +175,12 @@ export interface Commands {
   >;
   transfer_skipped: Command<Id & { after: number | null }, SkippedTransfers>;
   transfer_reveal: Command<Id>;
+  jobs_list: Command<
+    { server: string; thread?: string; state?: string; limit?: number; cursor?: string; cachedOnly?: boolean },
+    JobsPage
+  >;
+  job_output: Command<Id & { server: string; after: number }, JobOutputPage>;
+  job_cancel: Command<Id & { server: string }, Job>;
   preferences: Command<{ value: Preferences | null }, Preferences>;
   app_preferences: Command<{ patch: AppPreferencesPatch | null }, AppPreferences>;
   authentication_answer: Command<Id & { answer: string | null }>;

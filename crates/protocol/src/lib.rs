@@ -16,6 +16,7 @@ pub use skills::*;
 
 pub const VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
+pub const BACKGROUND_JOBS_CAPABILITY: &str = "background-jobs-v1";
 
 #[derive(Serialize, Deserialize)]
 pub struct Call {
@@ -77,9 +78,18 @@ pub enum Request {
     Jobs {
         thread: Option<String>,
     },
+    JobsPage {
+        thread: Option<String>,
+        state: Option<String>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    },
     JobOutput {
         id: String,
         after: i64,
+    },
+    CancelJob {
+        id: String,
     },
 }
 

@@ -1,0 +1,211 @@
+import { X } from 'lucide-react';
+import { Popover } from 'radix-ui';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { call, failure } from '../bridge/client';
+import type { CachedSession, Job } from '../bridge/types';
+import { IconButton } from '../ui/controls';
+import type { Ask } from '../ui/useDialog';
+import { jobStatus, useJobOutput, useJobs } from './useJobs';
+
+export function JobsDrawer({
+  server,
+  sessions,
+  ask,
+  openSession,
+  refreshCount,
+}: {
+  server: string;
+  sessions: CachedSession[];
+  ask: Ask;
+  openSession: (session: CachedSession) => void;
+  refreshCount: () => void;
+}) {
+  const list = useJobs(server);
+  const [selected, setSelected] = useState<Job>();
+  const [revision, setRevision] = useState(0);
+  const filterId = useId();
+  const sessionFor = (job: Job) => sessions.find((entry) => entry.server === server && entry.session.id === job.thread);
+  const session = selected ? sessionFor(selected) : undefined;
+  return (
+    <>
+      <header className="jobs-header">
+        <div className="jobs-heading">
+          <h2 id="background-jobs-title">Background Jobs</h2>
+          <span title={server}>{server}</span>
+        </div>
+        <button
+          type="button"
+          disabled={!selected && list.loading}
+          onClick={() => {
+            list.refresh();
+            refreshCount();
+            if (selected) setRevision((v) => v + 1);
+          }}
+        >
+          Refresh
+        </button>
+        <Popover.Close asChild>
+          <IconButton label="Close background jobs">
+            <X size={14} />
+          </IconButton>
+        </Popover.Close>
+      </header>
+      {selected ? (
+        <JobOutput
+          key={selected.id}
+          server={server}
+          initialJob={selected}
+          revision={revision}
+          ask={ask}
+          updateJob={list.updateJob}
+          back={() => setSelected(undefined)}
+          openSession={session ? () => openSession(session) : undefined}
+        />
+      ) : (
+        <>
+          <div className="jobs-toolbar">
+            <label htmlFor={filterId}>State</label>
+            <select
+              id={filterId}
+              value={list.filter ?? 'all'}
+              onChange={(event) => list.setFilter(event.target.value === 'running' ? 'running' : undefined)}
+            >
+              <option value="all">All</option>
+              <option value="running">Running</option>
+            </select>
+          </div>
+          <div className="jobs-list" aria-busy={list.loading}>
+            {list.error && <p role="alert">{list.error}</p>}
+            {!list.error && !list.page.jobs.length && (
+              <p role="status">{list.loading ? 'Loading jobs…' : 'No background jobs.'}</p>
+            )}
+            <ul>
+              {list.page.jobs.map((job) => {
+                const title = sessionFor(job)?.session.title || job.cwd || job.process_id;
+                return (
+                  <li key={job.id}>
+                    <button type="button" onClick={() => setSelected(job)} title={job.process_id}>
+                      <span className="jobs-row-info">
+                        <strong>{title}</strong>
+                        <span>{new Date(job.created_at * 1000).toLocaleString()}</span>
+                      </span>
+                      <JobState job={job} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {list.page.next_cursor && (
+              <button className="jobs-more" type="button" disabled={list.loading} onClick={list.loadMore}>
+                {list.loading ? 'Loading…' : 'Load more'}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function JobState({ job }: { job: Job }) {
+  const status = jobStatus(job.state);
+  return (
+    <span
+      className="jobs-state"
+      data-active={status.active}
+      title={job.exit_code == null ? undefined : `Exit code ${job.exit_code}`}
+    >
+      {status.label}
+    </span>
+  );
+}
+
+function JobOutput({
+  server,
+  initialJob,
+  revision,
+  ask,
+  updateJob,
+  back,
+  openSession,
+}: {
+  server: string;
+  initialJob: Job;
+  revision: number;
+  ask: Ask;
+  updateJob: (job: Job) => void;
+  back: () => void;
+  openSession?: () => void;
+}) {
+  const { result, error } = useJobOutput(server, initialJob.id, revision, updateJob);
+  const job = result?.job ?? initialJob;
+  const [cancel, setCancel] = useState<'idle' | 'pending' | 'sent'>('idle');
+  const [cancelError, setCancelError] = useState<string>();
+  const log = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [result?.text]);
+
+  async function cancelJob() {
+    setCancel('pending');
+    setCancelError(undefined);
+    const choice = await ask({
+      title: 'Cancel background job?',
+      message: `Send a termination request to ${job.process_id} on ${server}.`,
+      choices: ['Cancel job'],
+      cancelLabel: 'Keep running',
+    });
+    if (choice !== 'Cancel job') {
+      setCancel('idle');
+      return;
+    }
+    try {
+      await call('job_cancel', { server, id: job.id });
+      setCancel('sent');
+    } catch (error) {
+      setCancelError(failure(error).message);
+      setCancel('idle');
+    }
+  }
+
+  return (
+    <>
+      <div className="jobs-toolbar">
+        <button type="button" onClick={back}>
+          Back to jobs
+        </button>
+        <JobState job={job} />
+        <span className="jobs-spacer" />
+        {openSession && (
+          <button type="button" onClick={openSession}>
+            Open session
+          </button>
+        )}
+        {jobStatus(job.state).active && (
+          <button type="button" disabled={cancel !== 'idle'} onClick={() => void cancelJob()}>
+            {cancel === 'sent' ? 'Cancellation requested' : 'Cancel'}
+          </button>
+        )}
+      </div>
+      <div className="jobs-output-title" title={job.process_id}>
+        {job.cwd || job.process_id}
+      </div>
+      {cancelError && <p role="alert">{cancelError}</p>}
+      {error && <p role="alert">{error}</p>}
+      {job.output_truncated && <p role="status">The server reached its output storage limit for this job.</p>}
+      <pre
+        className="jobs-output"
+        aria-label="Job output"
+        tabIndex={0}
+        ref={log}
+        onScroll={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          follow.current = scrollHeight - scrollTop - clientHeight < 24;
+        }}
+      >
+        {result ? result.text || 'No output yet.' : error ? '' : 'Loading output…'}
+      </pre>
+    </>
+  );
+}

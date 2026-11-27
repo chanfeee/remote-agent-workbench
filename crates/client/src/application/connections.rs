@@ -5,6 +5,7 @@ use crate::{
     remote::Remote,
     store::{ConnectionRecord, LocalStore},
 };
+use remote_codex_protocol::Hello;
 use std::{
     collections::HashMap,
     sync::{
@@ -56,6 +57,18 @@ impl ConnectionPool {
         }
         *cached = Some(remote);
         Ok(())
+    }
+
+    pub(super) fn cached_healthy(&self, server_id: &str) -> Option<Arc<Remote>> {
+        let slot = self.lock_slots().get(server_id).cloned()?;
+        let cached = slot.remote.try_lock().ok()?;
+        if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
+            return None;
+        }
+        cached
+            .as_ref()
+            .filter(|remote| remote.ssh.healthy())
+            .cloned()
     }
 
     pub(crate) async fn synchronize_after_config_change(
@@ -179,6 +192,14 @@ impl State {
     }
 
     pub(super) async fn connect(&self, record: ConnectionRecord) -> Result<Arc<Remote>> {
+        Ok(self.connect_with_hello(record, true).await?.0)
+    }
+
+    pub(super) async fn connect_with_hello(
+        &self,
+        record: ConnectionRecord,
+        synchronize_cached: bool,
+    ) -> Result<(Arc<Remote>, Hello)> {
         self.ensure_open()?;
         let server_id = record.id.clone();
         let slot = self.connections.slot(&server_id)?;
@@ -190,15 +211,17 @@ impl State {
             return Err(ClientError::Argument("application client is closed"));
         }
         if let Some(remote) = cached.as_ref().cloned() {
-            if remote.recover(false).await.is_ok() {
-                remote.synchronize(&self.store).await?;
+            if let Ok(hello) = remote.recover(false).await {
+                if synchronize_cached {
+                    remote.synchronize(&self.store).await?;
+                }
                 self.ensure_open()?;
                 if self.connections.closed.load(Ordering::Acquire)
                     || slot.closing.load(Ordering::Acquire)
                 {
                     return Err(ClientError::Argument("connection was closed"));
                 }
-                return Ok(remote);
+                return Ok((remote, hello));
             }
             cached.take();
             remote.shutdown().await?;
@@ -231,7 +254,8 @@ impl State {
         }
         *cached = Some(remote.clone());
         self.cleanup_credentials().await;
-        Ok(remote)
+        let hello = remote.identity.clone();
+        Ok((remote, hello))
     }
 }
 

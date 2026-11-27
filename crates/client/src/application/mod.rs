@@ -8,6 +8,7 @@ mod e2e;
 mod extensions;
 mod files;
 mod handle;
+mod jobs;
 mod local_extensions;
 mod native;
 mod notice;
@@ -55,6 +56,7 @@ pub use crate::credentials::validate_password as validate_ssh_password;
 pub use crate::servers::status::ServerStatus;
 pub use config::ConfigService;
 pub use handle::{SessionHandle, TerminalAttachment};
+pub use jobs::{Job, JobOutputChunk, JobOutputPage, JobOutputRecord, JobsPage};
 pub use local_extensions::{ExtensionSelection, LocalExtensions};
 pub use notice::{ClientNotice, NoticeHandler};
 pub use remote_codex_core::session::{

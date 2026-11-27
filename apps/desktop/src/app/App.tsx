@@ -11,6 +11,7 @@ import { useChats } from '../chat/useChats';
 import { useFileActions } from '../files/useFileActions';
 import { useFiles } from '../files/useFiles';
 import { WorkspaceTools } from '../files/WorkspaceTools';
+import { JobsButton } from '../jobs/JobsButton';
 import { WorkspaceDialog } from '../navigation/WorkspaceDialog';
 import { WorkspacePicker } from '../navigation/WorkspacePicker';
 import { Authentication } from '../settings/Authentication';
@@ -94,6 +95,7 @@ function WorkspaceApp({
   const selected = nav.selected ? chats.chats[nav.selected] : undefined;
   const prefs = app.preferences;
   const conversationTarget = nav.opening?.target ?? nav.target;
+  const jobsServer = conversationTarget?.server ?? nav.fileContext?.server ?? nav.serverHome?.name;
   const conversationTitle = nav.opening?.title ?? selected?.session.title ?? 'New conversation';
   const headingLabel = prefs.conversation_header_collapsed ? 'Show conversation title' : 'Hide conversation title';
   app.closeHandler.current = () => {
@@ -262,6 +264,15 @@ function WorkspaceApp({
             <TerminalArea app={app} nav={nav} terminals={terminals} />
             <StatusBar
               transfers={<TransferButton actions={transfers} report={app.report} />}
+              jobs={
+                <JobsButton
+                  key={jobsServer}
+                  server={jobsServer}
+                  sessions={app.catalog.sessions}
+                  ask={dialog.ask}
+                  openSession={({ server, session }) => run(nav.openSession(server, session.id, session.cwd))}
+                />
+              }
               drafts={nav.drafts}
               draftKey={nav.draftKey}
               progress={app.progress}

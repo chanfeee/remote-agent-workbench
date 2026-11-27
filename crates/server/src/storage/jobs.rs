@@ -1,6 +1,6 @@
 use super::Store;
 use crate::{Checked, Result};
-use remote_codex_protocol::{Fault, Job};
+use remote_codex_protocol::{Fault, Job, JobsPage};
 use serde_json::{Value, json};
 use sqlx::{SqliteConnection, SqliteExecutor};
 
@@ -101,6 +101,41 @@ impl Store {
         let rows:Vec<JobRow>=sqlx::query_as("SELECT id,process_id,kind,channel,thread,cwd,state,exit_code,created_at,updated_at,output_truncated FROM jobs WHERE profile=? AND kind='command' AND (? IS NULL OR thread=?) ORDER BY created_at DESC,id LIMIT 1000")
             .bind(profile).bind(thread).bind(thread).fetch_all(&self.pool).await.checked("STORAGE_ERROR","cannot list processes")?;
         Ok(rows.into_iter().map(decode).collect())
+    }
+
+    pub async fn jobs_page(
+        &self,
+        profile: &str,
+        thread: Option<&str>,
+        state: Option<&str>,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<JobsPage> {
+        JobsPage::validate_state(state)?;
+        let boundary = cursor.map(JobsPage::decode_cursor).transpose()?;
+        let time = boundary.map(|(time, _)| time);
+        let id = boundary.map(|(_, id)| id);
+        let limit = JobsPage::limit(limit);
+        let rows: Vec<JobRow> = sqlx::query_as(
+            "SELECT id,process_id,kind,channel,thread,cwd,state,exit_code,created_at,updated_at,output_truncated
+             FROM jobs WHERE profile=?1 AND kind='command' AND (?2 IS NULL OR thread=?2)
+             AND (?3 IS NULL OR CASE WHEN ?3='running' THEN state IN ('starting','running') ELSE state=?3 END)
+             AND (?4 IS NULL OR (created_at,id)<(?4,?5))
+             ORDER BY created_at DESC,id DESC LIMIT ?6",
+        )
+        .bind(profile)
+        .bind(thread)
+        .bind(state)
+        .bind(time)
+        .bind(id)
+        .bind((limit + 1) as i64)
+        .fetch_all(&self.pool)
+        .await
+        .checked("STORAGE_ERROR", "cannot list processes")?;
+        Ok(JobsPage::from_rows(
+            rows.into_iter().map(decode).collect(),
+            limit,
+        ))
     }
 
     pub async fn job(&self, profile: &str, id: &str) -> Result<Job> {
@@ -212,4 +247,66 @@ pub(super) async fn append_output(
             .checked("STORAGE_ERROR", "cannot mark truncated output")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use remote_codex_protocol::JobOutputPage;
+
+    #[tokio::test]
+    async fn jobs_page_respects_cursor_and_filters() -> Result<()> {
+        let root = tempfile::tempdir().expect("temporary storage directory");
+        let store = Store::open(&root.path().join("state")).await?;
+        sqlx::query("INSERT INTO jobs(id,process_id,kind,profile,channel,thread,cwd,state,created_at) VALUES
+            ('f','p','command','other','channel','chat','/','running',30),
+            ('e','p','mcp','owner','channel','chat','/','running',30),
+            ('d','p','command','owner','channel','chat','/','completed',20),
+            ('c','p','command','owner','channel','other-chat','/','starting',20),
+            ('b','p','command','owner','channel','chat','/','running',20),
+            ('a','first','command','owner','channel','chat','/','starting',10)")
+            .execute(&store.pool).await.expect("job fixtures");
+        let first = store.jobs_page("owner", None, None, Some(2), None).await?;
+        let second = store
+            .jobs_page("owner", None, None, Some(2), first.next_cursor.as_deref())
+            .await?;
+        let ids = |page: JobsPage| page.jobs.into_iter().map(|job| job.id).collect::<Vec<_>>();
+        assert!(second.next_cursor.is_none());
+        assert_eq!(ids(first), ["d", "c"]);
+        assert_eq!(ids(second), ["b", "a"]);
+        assert_eq!(
+            ids(store
+                .jobs_page("owner", Some("chat"), Some("running"), None, None)
+                .await?),
+            ["b", "a"]
+        );
+        assert_eq!(
+            ids(store
+                .jobs_page("owner", None, Some("completed"), None, None)
+                .await?),
+            ["d"]
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn persisted_output_decodes_as_the_typed_page() -> Result<()> {
+        let root = tempfile::tempdir().expect("temporary storage directory");
+        let store = Store::open(&root.path().join("state")).await?;
+        let id = store
+            .record_job("owner", "channel", &json!({"processId":"p"}), "command")
+            .await?;
+        store
+            .record_output(
+                "channel",
+                &json!({"processId":"p","seq":1,"stream":"stdout","chunk":"YQ=="}),
+            )
+            .await?;
+        let page: JobOutputPage = serde_json::from_value(store.job_output("owner", &id, 0).await?)
+            .expect("typed persisted output");
+        assert_eq!(page.job.id, id);
+        assert_eq!(page.chunks[0].chunk, "YQ==");
+        assert!(page.next_cursor > 0);
+        Ok(())
+    }
 }

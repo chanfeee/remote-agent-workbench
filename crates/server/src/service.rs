@@ -1,3 +1,5 @@
+mod jobs;
+
 use crate::{
     Checked, Result,
     config::canonical_directory,
@@ -100,6 +102,7 @@ impl Service {
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
                     remote_codex_protocol::EXECUTION_RECOVERY_CAPABILITY.into(),
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
+                    remote_codex_protocol::BACKGROUND_JOBS_CAPABILITY.into(),
                 ],
                 build_id: self.build_id.clone(),
                 service_instance: self.store.instance.clone(),
@@ -230,9 +233,26 @@ impl Service {
             Request::Jobs { thread } => {
                 encode(self.store.jobs(&call.profile, thread.as_deref()).await?)
             }
+            Request::JobsPage {
+                thread,
+                state,
+                limit,
+                cursor,
+            } => encode(
+                self.store
+                    .jobs_page(
+                        &call.profile,
+                        thread.as_deref(),
+                        state.as_deref(),
+                        *limit,
+                        cursor.as_deref(),
+                    )
+                    .await?,
+            ),
             Request::JobOutput { id, after } => {
                 self.store.job_output(&call.profile, id, *after).await
             }
+            Request::CancelJob { id } => self.cancel_job(&call.profile, id).await,
             Request::Transfer { .. } | Request::AttachExecution { .. } => Err(Fault::new(
                 "INVALID_REQUEST",
                 "execution attach requires a streaming connection",

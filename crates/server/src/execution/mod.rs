@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub(crate) enum Input {
     Execute {
@@ -22,6 +22,11 @@ pub(crate) enum Input {
         message: Value,
         approval: Option<Box<remote_codex_protocol::CommandApproval>>,
         permissions: Option<Box<remote_codex_protocol::SessionPermissions>>,
+    },
+    TerminateProcess {
+        process_id: String,
+        job_id: String,
+        reply: oneshot::Sender<Result<()>>,
     },
     Touch,
     Detached,
@@ -116,6 +121,17 @@ impl Execution {
         }
         self.sender.send(input).await.map_err(|_| stopped())
     }
+}
+
+pub(crate) fn job_unavailable() -> Fault {
+    Fault::new(
+        "JOB_UNAVAILABLE",
+        "the job's execution backend is unavailable",
+    )
+}
+
+pub(crate) fn job_not_running() -> Fault {
+    Fault::new("JOB_NOT_RUNNING", "only an active job can be cancelled")
 }
 
 fn stopped() -> Fault {
