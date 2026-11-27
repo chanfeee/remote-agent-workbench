@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { openLink } from '../bridge/client';
-import { linkKind } from '../files/links';
+import { conversationLinkHref, linkKind } from '../files/links';
 import { remarkHeadingIds } from './headings';
 import { remarkMathDelimiters } from './math';
 import 'katex/dist/katex.min.css';
@@ -28,7 +28,11 @@ export const MarkdownBody = memo(function MarkdownBody({
       remarkPlugins={[remarkGfm, remarkMath, remarkMathDelimiters, ...(headingIds ? [remarkHeadingIds] : [])]}
       rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 10, errorColor: 'inherit' }]]}
       skipHtml
-      urlTransform={(url) => (url.startsWith('#') && headingIds ? url : linkKind(url) === 'unsupported' ? '' : url)}
+      urlTransform={(url, key) => {
+        if (url.startsWith('#') && headingIds) return url;
+        const href = key === 'href' && onOpenFile && !headingIds ? conversationLinkHref(url) : url;
+        return linkKind(href) === 'unsupported' ? '' : href;
+      }}
       components={{
         a: ({ href, children }) =>
           !href ? (

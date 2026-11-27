@@ -44,7 +44,7 @@ export async function fileLinks() {
           await new Promise<void>((resolve) => {
             state.release = resolve;
           });
-        failed = args.path === 'missing.md';
+        failed = args.path === 'missing.md' || args.path.startsWith('decision.md:');
         result = failed
           ? { code: 'FILE_NOT_FOUND', message: 'Fixture file not found.' }
           : { path: args.path, text: `${args.context}: ${args.path}`, revision: 'fixture' };
@@ -65,6 +65,10 @@ export async function fileLinks() {
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('draft'));
     await $('a=Relative').click();
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('draft'));
+    for (const link of ['With line', 'Relative with line']) {
+      await $(`a=${link}`).click();
+      await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('draft'));
+    }
     expect(await browser.execute(() => window.linkFixture.reads.length)).toBe(1);
     await $('a=Encoded').click();
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/中文\sfile\.md/));

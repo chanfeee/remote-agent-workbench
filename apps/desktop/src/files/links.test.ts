@@ -1,8 +1,25 @@
 import { expect, it } from 'vitest';
-import { linkKind, workspaceFilePath } from './links';
+import { conversationFilePath, conversationLinkHref, linkKind, workspaceFilePath } from './links';
 
 const workspace = '/home/fixture/project';
 
+it('removes source locations from conversation references before reading the file', () => {
+  for (const href of [
+    `${workspace}/decision.md:12`,
+    `tauri://localhost${workspace}/decision.md:12:3`,
+    'decision.md:12-14',
+    './decision.md:12:3-14:6',
+    'decision.md#L12',
+  ]) {
+    expect(linkKind(conversationLinkHref(href))).toBe('file');
+    expect(conversationFilePath(href, workspace)).toBe('decision.md');
+  }
+  expect(conversationFilePath('notes/meeting%3A12.md:8', workspace)).toBe('notes/meeting:12.md');
+  expect(conversationFilePath('notes/meeting%3A12', workspace)).toBe('notes/meeting:12');
+  expect(workspaceFilePath('notes/meeting:12', workspace)).toBe('notes/meeting:12');
+  expect(() => conversationFilePath('../private.md:42', workspace)).toThrow();
+  expect(() => conversationFilePath('javascript:42', workspace)).toThrow();
+});
 it('resolves conversation file links against the remote workspace', () => {
   for (const href of [
     '/home/fixture/project/decision.md',

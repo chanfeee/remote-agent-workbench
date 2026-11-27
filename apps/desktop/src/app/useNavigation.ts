@@ -6,7 +6,7 @@ import { DraftStore } from '../chat/drafts/store';
 import { submitDraft, type DraftSubmission } from '../chat/drafts/submit';
 import type { useChats } from '../chat/useChats';
 import type { useFiles } from '../files/useFiles';
-import { workspaceFilePath } from '../files/links';
+import { conversationFilePath } from '../files/links';
 import { useDirectoryFiles } from '../files/useDirectoryFiles';
 import { workspaceAncestorKeys } from '../navigation/workspaceTree';
 import type { useDialog } from '../ui/useDialog';
@@ -215,7 +215,7 @@ export function useNavigation(
     openSessionFile: async (id: string, href: string) => {
       if (location.kind !== 'session' || location.id !== id) return;
       const context = location.workspace;
-      const relative = workspaceFilePath(href, context.path);
+      const relative = conversationFilePath(href, context.path);
       app.changePreferences({ editor_visible: true });
       await files.open(context.id, relative, context.server, context.path);
     },

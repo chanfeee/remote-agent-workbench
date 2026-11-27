@@ -1,5 +1,13 @@
 import { relativePath } from './context';
 
+const lineReference = /:[1-9]\d*(?::[1-9]\d*)?(?:-[1-9]\d*(?::[1-9]\d*)?)?$/;
+
+export function conversationLinkHref(href: string): string {
+  // `main.rs:12` resembles a URI scheme to the browser. Spell it as a relative path.
+  const path = href.split(/[?#]/, 1)[0];
+  return /^[a-z][a-z\d+.-]*\.[a-z\d+.-]+:/i.test(path) && lineReference.test(path) ? `./${href}` : href;
+}
+
 export function linkKind(href: string): 'web' | 'file' | 'unsupported' {
   if (!href || /[\x00-\x20\\]/.test(href) || href.startsWith('#') || href.startsWith('//')) return 'unsupported';
   if (/^https?:\/\//i.test(href)) return 'web';
@@ -17,11 +25,20 @@ export function linkKind(href: string): 'web' | 'file' | 'unsupported' {
 // Resolve only within the conversation's remote workspace, never the WebView's
 // origin or this computer's filesystem. Decode once before checking traversal.
 export function workspaceFilePath(href: string, workspace: string, base = workspace): string {
+  return resolveFilePath(href, workspace, base, false);
+}
+
+export function conversationFilePath(href: string, workspace: string): string {
+  return resolveFilePath(conversationLinkHref(href), workspace, workspace, true);
+}
+
+function resolveFilePath(href: string, workspace: string, base: string, hasLineReference: boolean): string {
   if (linkKind(href) !== 'file') throw new Error('This is not a supported remote file link.');
   const encoded = /^tauri:/i.test(href) ? new URL(href).pathname : href.split(/[?#]/, 1)[0];
   let path: string;
   try {
-    path = decodeURIComponent(encoded);
+    // Encoded colons belong to the file name. Strip the source location before decoding it.
+    path = decodeURIComponent(hasLineReference ? encoded.replace(lineReference, '') : encoded);
   } catch {
     throw new Error('The file link contains invalid URL encoding.');
   }

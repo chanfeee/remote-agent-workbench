@@ -13,6 +13,8 @@ const cwd = '/home/fixture/project';
 const markdown = [
   '[Absolute](/home/fixture/project/decision.md)',
   '[Relative](./decision.md)',
+  '[With line](tauri://localhost/home/fixture/project/decision.md:12:3)',
+  '[Relative with line](decision.md:12)',
   '[Summary](tauri://localhost/home/fixture/project/program/5/result_A4/summary.md)',
   '[Encoded](tauri://localhost/home/fixture/project/%E4%B8%AD%E6%96%87%20file.md)',
   '[Outside](../private.md)',
