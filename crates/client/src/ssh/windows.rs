@@ -26,16 +26,12 @@ pub(super) fn failure(error: impl std::fmt::Display) -> ClientError {
     .into()
 }
 
-async fn connect(
-    options: &ConnectOptions,
-    endpoint: &SshEndpoint,
-    interactive: bool,
-) -> Result<Handle> {
-    let resolved = config::Config::load(options, endpoint)?;
-    let mut options = options.clone();
-    if !interactive {
-        options.interaction = None;
-    }
+async fn connect(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Handle> {
+    let options = ConnectOptions {
+        batch: options.batch && options.interaction.is_none(),
+        ..options.clone()
+    };
+    let resolved = config::Config::load(&options, endpoint)?;
     let verifier = host_key::Verifier::new(&resolved, options.interaction.clone());
     let config = Arc::new(client::Config {
         keepalive_interval: Some(Duration::from_secs(5)),
@@ -70,7 +66,7 @@ impl SshTransport {
         if options.interaction.is_none() {
             options.interaction = super::interaction::current();
         }
-        let handle = connect(&options, endpoint, !options.batch).await?;
+        let handle = connect(&options, endpoint).await?;
         Ok(Self {
             options,
             closed: std::sync::atomic::AtomicBool::new(false),
@@ -82,6 +78,19 @@ impl SshTransport {
         endpoint: &SshEndpoint,
         interactive: bool,
     ) -> Result<()> {
+        self.reconnect(endpoint, interactive, false).await
+    }
+
+    pub(crate) async fn ensure_connected_silent(&self, endpoint: &SshEndpoint) -> Result<()> {
+        self.reconnect(endpoint, false, true).await
+    }
+
+    async fn reconnect(
+        &self,
+        endpoint: &SshEndpoint,
+        interactive: bool,
+        silent: bool,
+    ) -> Result<()> {
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
@@ -90,12 +99,15 @@ impl SshTransport {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
         if handle.is_closed() {
-            *handle = connect(&self.options, endpoint, interactive).await?;
+            let mut options = self.options.clone();
+            options.batch = !interactive;
+            if silent {
+                options.interaction = None;
+                options.credentials = None;
+            }
+            *handle = connect(&options, endpoint).await?;
         }
         Ok(())
-    }
-    pub(crate) async fn ensure_connected_silent(&self, endpoint: &SshEndpoint) -> Result<()> {
-        self.ensure_connected(endpoint, false).await
     }
     pub(crate) fn healthy(&self) -> bool {
         !self.closed.load(Ordering::Acquire)

@@ -1,4 +1,5 @@
 use super::*;
+use super::askpass::Askpass;
 use remote_codex_protocol::Fault;
 use std::process::Stdio;
 use std::sync::{
@@ -37,27 +38,33 @@ impl Drop for Master {
     }
 }
 
+async fn prepare_command(
+    options: &ConnectOptions,
+    endpoint: &SshEndpoint,
+    interactive: bool,
+) -> Result<(tokio::process::Command, Option<Askpass>)> {
+    // OpenSSH uses the first BatchMode setting, so let askpass set it first.
+    let mut command = base_command(
+        &ConnectOptions {
+            batch: false,
+            ..options.clone()
+        },
+        endpoint,
+    );
+    let askpass = Askpass::prepare(options, endpoint, interactive, &mut command).await?;
+    if askpass.is_none() && options.batch {
+        command.args(["-o", "BatchMode=yes"]);
+    }
+    Ok((command, askpass))
+}
+
 pub(super) async fn start(
     options: &ConnectOptions,
     endpoint: &SshEndpoint,
     socket: &Path,
     interactive: bool,
 ) -> Result<Master> {
-    let mut options = options.clone();
-    if !interactive {
-        options.interaction = None;
-    }
-    let mut command = base_command(&options, endpoint);
-    let askpass = super::askpass::Askpass::prepare(
-        &options,
-        endpoint,
-        interactive,
-        &mut command,
-    )
-    .await?;
-    if askpass.is_none() && options.batch {
-        command.args(["-o", "BatchMode=yes"]);
-    }
+    let (mut command, askpass) = prepare_command(options, endpoint, interactive).await?;
     command
         .env("LC_ALL", "C")
         .args([
@@ -114,16 +121,11 @@ pub(super) async fn start(
                 Some(task) => task.await.unwrap_or_default(),
                 None => String::new(),
             };
-            if askpass
-                .as_ref()
-                .is_some_and(super::askpass::Askpass::failed)
-            {
+            if askpass.as_ref().is_some_and(Askpass::failed) {
                 return Err(ClientError::Credentials);
             }
             let error = classify(status.code().unwrap_or(255), &detail);
-            let saved_password_used = askpass
-                .as_ref()
-                .is_some_and(super::askpass::Askpass::saved_password_used);
+            let saved_password_used = askpass.as_ref().is_some_and(Askpass::saved_password_used);
             return Err(map_auth_error(error, saved_password_used));
         }
         if socket.try_exists()? {
@@ -175,6 +177,35 @@ fn classify(status: i32, detail: &str) -> ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn non_tty_master_enables_graphical_askpass_unless_silent() -> Result<()> {
+        let endpoint = SshEndpoint::parse("fixture@example.invalid", None)?;
+        let handler: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
+
+        for (interaction, expected_batch_mode) in
+            [(Some(handler), "batchmode no"), (None, "batchmode yes")]
+        {
+            let options = ConnectOptions {
+                interaction,
+                config: Some("/dev/null".into()),
+                batch: true,
+                ..Default::default()
+            };
+            let (mut command, askpass) = prepare_command(&options, &endpoint, false).await?;
+            assert_eq!(askpass.is_some(), options.interaction.is_some());
+
+            let output = command.args(["-G", "--", endpoint.host()]).output().await?;
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line == expected_batch_mode)
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn authentication_and_identity_are_not_network_retries() {
         assert_eq!(
