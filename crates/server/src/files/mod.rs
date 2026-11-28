@@ -21,6 +21,11 @@ pub(crate) struct Files {
 }
 
 impl Files {
+    pub(crate) fn has_active_stages(&mut self) -> bool {
+        self.prune_expired_stages();
+        !self.stages.is_empty()
+    }
+
     pub(crate) fn dispatch(
         &mut self,
         owner: &str,
@@ -28,8 +33,12 @@ impl Files {
         expected_root: Option<&RootIdentity>,
         operation: &FileRequest,
     ) -> Result<Value> {
-        self.stages
-            .retain(|_, stage| stage.expires > Instant::now());
+        self.prune_expired_stages();
+        if let FileRequest::CancelWrite { token } = operation {
+            self.stage(owner, workspace, token)?;
+            self.stages.remove(token);
+            return Ok(json!({}));
+        }
         if !std::path::Path::new(workspace).is_absolute() {
             return Err(Fault::new(
                 "FILE_PATH",
@@ -147,11 +156,7 @@ impl Files {
                 let stage = self.stages.remove(token).ok_or_else(missing)?;
                 Ok(json!({"revision":stage.commit(&dir, &mut self.revisions)?}))
             }
-            FileRequest::CancelWrite { token } => {
-                self.stage(owner, workspace, token)?;
-                self.stages.remove(token);
-                Ok(json!({}))
-            }
+            FileRequest::CancelWrite { .. } => unreachable!(),
             FileRequest::CreateDirectory { path } => {
                 dir.create_dir(io::relative(path, false)?)
                     .checked("FILE_CREATE", "Cannot create the directory.")?;
@@ -211,6 +216,11 @@ impl Files {
             }
         }
     }
+    fn prune_expired_stages(&mut self) {
+        let now = Instant::now();
+        self.stages.retain(|_, stage| stage.expires > now);
+    }
+
     fn stage(&mut self, owner: &str, workspace: &str, token: &str) -> Result<&mut staging::Staged> {
         self.stages
             .get_mut(token)

@@ -34,9 +34,13 @@ struct Upload {
 }
 
 impl SessionSync {
+    pub(crate) fn has_active_uploads(&mut self) -> bool {
+        self.prune_expired_uploads();
+        !self.uploads.is_empty()
+    }
+
     pub(crate) fn dispatch(&mut self, owner: &str, request: &Request) -> Result<Value> {
-        self.uploads
-            .retain(|_, upload| upload.expires > Instant::now());
+        self.prune_expired_uploads();
         match request {
             Request::ListSyncedSessions {
                 sync_dir,
@@ -81,6 +85,11 @@ impl SessionSync {
                 "expected a session sync request",
             )),
         }
+    }
+
+    fn prune_expired_uploads(&mut self) {
+        let now = Instant::now();
+        self.uploads.retain(|_, upload| upload.expires > now);
     }
 
     fn begin(

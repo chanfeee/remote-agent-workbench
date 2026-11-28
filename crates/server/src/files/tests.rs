@@ -16,14 +16,52 @@ async fn file_requests_reject_a_replaced_workspace_root() -> TestResult {
     let mut files = Files::default();
     let list = F::List { path: ".".into() };
     files.dispatch("owner", &workspace, Some(&identity), &list)?;
+    let staged = files.dispatch(
+        "owner",
+        &workspace,
+        Some(&identity),
+        &F::BeginWrite {
+            path: "note.txt".into(),
+            revision: None,
+            length: 5,
+        },
+    )?;
+    let token = staged["token"].as_str().ok_or("missing token")?.to_owned();
+    files.dispatch(
+        "owner",
+        &workspace,
+        Some(&identity),
+        &F::WriteChunk {
+            token: token.clone(),
+            offset: 0,
+            bytes: b"draft".into(),
+        },
+    )?;
 
     std::fs::rename(&original, &moved)?;
     std::os::unix::fs::symlink(&replacement, &original)?;
+    for operation in [
+        F::CommitWrite {
+            token: token.clone(),
+        },
+        F::GitStatus,
+    ] {
+        assert!(
+            files
+                .dispatch("owner", &workspace, Some(&identity), &operation)
+                .is_err_and(|error| error.code == "FILE_ROOT_CHANGED")
+        );
+    }
+    assert_eq!(std::fs::read_dir(&moved)?.count(), 1);
+    let cancel = F::CancelWrite { token };
     assert!(
         files
-            .dispatch("owner", &workspace, Some(&identity), &F::GitStatus)
-            .is_err_and(|error| error.code == "FILE_ROOT_CHANGED")
+            .dispatch("other", &workspace, Some(&identity), &cancel)
+            .is_err_and(|error| error.code == "FILE_UPLOAD_EXPIRED")
     );
+    files.dispatch("owner", &workspace, Some(&identity), &cancel)?;
+    assert_eq!(std::fs::read_dir(&moved)?.count(), 0);
+    assert_eq!(std::fs::read_dir(&replacement)?.count(), 0);
     std::fs::remove_file(&original)?;
     std::fs::create_dir(&original)?;
     let create = F::CreateDirectory {

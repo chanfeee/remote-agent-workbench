@@ -1,10 +1,12 @@
 """Exercise the packaged execution service over real SSH."""
 
 import hashlib
+import json
 import shlex
+import time
 import uuid
 
-from linux_service_vm import CLIENT_SOURCE, DEFAULT_ARTIFACT, DEPLOY_SCRIPT, Service, command, require
+from linux_service_vm import CLIENT_SOURCE, DEFAULT_ARTIFACT, DEPLOY_SCRIPT, PROTOCOL, Service, command, require
 
 from . import fixture
 from .cluster import BALANCER, Cluster, DATABASE, IDENTITY_QUERY, NODES, STATE_ROOT
@@ -77,6 +79,89 @@ def exercise_dotfile_storage(cluster, login_one, login_two):
     print("PASS both login nodes save and read shared configuration with unix-dotfile and DELETE", flush=True)
 
 
+def wait_for_state(read, expected, description):
+    deadline = time.monotonic() + 10
+    while True:
+        result = read()
+        if result.get("state") == expected:
+            return result
+        if time.monotonic() >= deadline:
+            require(result.get("state"), expected, description)
+        time.sleep(0.1)
+
+
+def exercise_shared_boot_execution(login_one, login_two, boot_id):
+    program = f"{fixture.WORKSPACE}/fixture-executor"
+    command([*login_one.guest, "sh -se"], f"cat > {shlex.quote(program)} <<'EOF'\n" + r'''#!/bin/sh
+while IFS= read -r line; do
+    case "$line" in
+        *'"method":"process/start"'*)
+            id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+            printf '{"id":"%s","result":{"started":true}}\n' "$id"
+            ;;
+        *'"method":"process/terminate"'*)
+            printf '%s\n' '{"method":"process/exited","params":{"processId":"fixture-job","seq":1,"exitCode":143}}'
+            ;;
+    esac
+done
+EOF
+''' + f"chmod 700 {shlex.quote(program)}\n")
+    login_one.call("configure", {
+        "revision": 0, "values": {"execution.codex_path": program, "background": "true"},
+    })
+    channel = str(uuid.uuid4())
+    inspect = {"channel": channel}
+    login_one.call("open_execution", {
+        **inspect, "runtime": {"path": program}, "revision": 0, "mcp": [],
+    })
+    frames = [
+        {
+            "protocol": PROTOCOL, "id": str(uuid.uuid4()), "profile": "vm-fixture",
+            "expected_identity": login_one.identity,
+            "request": {"method": "attach_execution", "params": {**inspect, "after": 0}},
+        },
+        {
+            "type": "execute", "data": {
+                "operation": str(uuid.uuid4()),
+                "message": {"id": 1, "method": "process/start", "params": {
+                    "processId": "fixture-job",
+                    "cwd": f"file://{fixture.WORKSPACE}",
+                    "env": {"CODEX_THREAD_ID": channel},
+                    "sandbox": {"permissions": {"type": "managed", "file_system": {"type": "restricted"}}},
+                }},
+            },
+        },
+        {"type": "detach"},
+    ]
+    replies = command(
+        [*login_one.guest, login_one.binary, "--state", login_one.state, "relay"],
+        "".join(json.dumps(frame) + "\n" for frame in frames),
+    ).splitlines()
+    require(json.loads(replies[0]), {"type": "result", "data": {**inspect, "cursor": 0}}, "execution attach")
+
+    def job_on(service):
+        return next(iter(service.call("jobs", {"thread": channel})), {})
+
+    running = wait_for_state(lambda: job_on(login_one), "running", "fixture job startup")
+    login_two.start()
+    other = login_two.call("hello")
+    login_two.identity = login_one.identity
+    require(bool(boot_id), True, "nonempty Linux boot ID")
+    require(other["boot_id"], boot_id, "shared kernel boot ID")
+    remote = login_two.call("inspect_execution", inspect)
+    require((remote["state"], remote["reason"]), ("other_node", "other_node"), "peer execution")
+    require(login_one.call("inspect_execution", inspect)["state"], "running", "owner execution")
+    require(job_on(login_two), running, "live job survives peer startup")
+
+    require(login_one.call("cancel_job", {"id": running["id"]})["cancelled"], True, "fixture job cancellation")
+    wait_for_state(lambda: job_on(login_one), "failed", "fixture job exit")
+    login_one.call("prepare_update")
+    retired = wait_for_state(lambda: login_one.call("inspect_execution", inspect), "lost", "fixture retirement")
+    require(retired["reason"], "executor_stopped", "fixture executor cleanup")
+    print("PASS shared-boot login nodes preserve live peer execution and jobs", flush=True)
+    return other
+
+
 def exercise(cluster, artifact):
     for node in NODES:
         require(
@@ -131,8 +216,7 @@ def exercise(cluster, artifact):
     require(resumed["identity"], identity, "identity after logind runtime wipe")
     print("PASS runtime wipe on login-1 preserves service identity", flush=True)
 
-    login_two.start()
-    other = login_two.call("hello")
+    other = exercise_shared_boot_execution(login_one, login_two, resumed["boot_id"])
     require(other["hostname"], NODES[1], "service on second login node")
     require(other["identity"], identity, "identity on second login node")
     require(dotfile_query(cluster, NODES[1], IDENTITY_QUERY), identity, "shared persisted identity on login-2")
@@ -142,7 +226,6 @@ def exercise(cluster, artifact):
         "login-1 supervisor survived login-2 startup",
     )
     print("PASS both login nodes run concurrently with the same persisted identity", flush=True)
-    login_two.identity = identity
     exercise_dotfile_storage(cluster, login_one, login_two)
 
     cluster.fault("reset-identity")

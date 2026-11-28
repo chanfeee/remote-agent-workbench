@@ -6,7 +6,7 @@ use crate::{
     execution::{Execution, Input},
     storage::Store,
 };
-use remote_codex_protocol::{Call, Fault, Hello, Request, VERSION};
+use remote_codex_protocol::{Call, Fault, FileRequest, Hello, Request, VERSION};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -26,15 +26,15 @@ pub struct Service {
     shutdown_signal: Notify,
     build_id: String,
     profiles: crate::profiles::Profiles,
-    files: Arc<std::sync::Mutex<crate::files::Files>>,
-    session_sync: Arc<std::sync::Mutex<crate::session_sync::SessionSync>>,
+    files: std::sync::Mutex<crate::files::Files>,
+    session_sync: std::sync::Mutex<crate::session_sync::SessionSync>,
 }
 impl Service {
     pub async fn open(root: &Path) -> Result<Arc<Self>> {
         let store = Store::open(root).await?;
         Ok(Arc::new(Self {
-            files: Arc::new(std::sync::Mutex::new(crate::files::Files::default())),
-            session_sync: Arc::default(),
+            files: Default::default(),
+            session_sync: Default::default(),
             profiles: crate::profiles::Profiles::new(store.clone()),
             store,
             root: root.into(),
@@ -77,16 +77,20 @@ impl Service {
                 expected_root,
                 operation,
             } => {
-                let files = self.files.clone();
+                let service = self.clone();
                 let owner = call.profile.clone();
                 let workspace = workspace.clone();
                 let expected_root = expected_root.clone();
                 let operation = operation.clone();
                 tokio::task::spawn_blocking(move || {
-                    files
+                    let mut files = service
+                        .files
                         .lock()
-                        .map_err(|_| Fault::new("FILE_SERVICE", "File service is unavailable."))?
-                        .dispatch(&owner, &workspace, expected_root.as_ref(), &operation)
+                        .checked("FILE_SERVICE", "File service is unavailable.")?;
+                    if matches!(operation, FileRequest::BeginWrite { .. }) {
+                        service.check_accepting_work()?;
+                    }
+                    files.dispatch(&owner, &workspace, expected_root.as_ref(), &operation)
                 })
                 .await
                 .map_err(|_| Fault::new("FILE_SERVICE", "File service stopped."))?
@@ -141,6 +145,22 @@ impl Service {
                         "Execution is active. Retry after active sessions finish.",
                     ));
                 }
+                let mut files = self
+                    .files
+                    .lock()
+                    .checked("FILE_SERVICE", "File service is unavailable.")?;
+                let mut sync = self
+                    .session_sync
+                    .lock()
+                    .checked("SESSION_SYNC", "session sync is unavailable")?;
+                let active_stages = files.has_active_stages();
+                let active_uploads = sync.has_active_uploads();
+                if active_stages || active_uploads {
+                    return Err(Fault::new(
+                        "SERVICE_UPDATE_BUSY",
+                        "An upload or session sync is in progress. Retry shortly.",
+                    ));
+                }
                 self.begin_shutdown();
                 Ok(json!({}))
             }
@@ -164,13 +184,18 @@ impl Service {
             | Request::CommitSyncPush { .. }
             | Request::CancelSyncPush { .. }
             | Request::ReadSyncChunk { .. } => {
-                let sync = self.session_sync.clone();
+                let service = self.clone();
                 let owner = call.profile.clone();
                 let request = call.request.clone();
                 tokio::task::spawn_blocking(move || {
-                    sync.lock()
-                        .checked("SESSION_SYNC", "session sync is unavailable")?
-                        .dispatch(&owner, &request)
+                    let mut sync = service
+                        .session_sync
+                        .lock()
+                        .checked("SESSION_SYNC", "session sync is unavailable")?;
+                    if matches!(request, Request::BeginSyncPush { .. }) {
+                        service.check_accepting_work()?;
+                    }
+                    sync.dispatch(&owner, &request)
                 })
                 .await
                 .checked("SESSION_SYNC", "session sync worker stopped")?

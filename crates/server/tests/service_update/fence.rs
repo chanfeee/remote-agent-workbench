@@ -147,3 +147,98 @@ async fn update_fence_waits_for_retirement_and_rejects_new_work() -> TestResult 
     assert!(!root.path().join("execution.sqlite3.lock").exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn update_fence_waits_for_file_and_session_uploads() -> TestResult {
+    use remote_codex_protocol::{Call, FileRequest, Request, SyncedSessionManifest};
+    use remote_codex_server::service::Service;
+
+    let root = private_directory()?;
+    let workspace = root.path().canonicalize()?;
+    let workspace = workspace.to_str().ok_or("invalid test workspace")?;
+    let service = Service::open(&root.path().join("state")).await?;
+    let dispatch = |request| {
+        let service = &service;
+        async move {
+            service
+                .dispatch(&Call {
+                    protocol: VERSION,
+                    id: uuid::Uuid::new_v4().to_string(),
+                    profile: "test".into(),
+                    expected_identity: Some(service.store.identity.clone()),
+                    request,
+                })
+                .await
+        }
+    };
+    let file = |operation| Request::WorkspaceFiles {
+        workspace: workspace.into(),
+        expected_root: None,
+        operation,
+    };
+    let begin_file = |path: &str| {
+        file(FileRequest::BeginWrite {
+            path: path.into(),
+            revision: None,
+            length: 5,
+        })
+    };
+    let begin_sync = Request::BeginSyncPush {
+        sync_dir: Some(format!("{workspace}/sync")),
+        manifest: SyncedSessionManifest {
+            session_id: "thread-1".into(),
+            title: "Fixture session".into(),
+            cwd: workspace.into(),
+            created_at: 1,
+            updated_at: 2,
+            archived: false,
+            execution_mode: "sandboxed".into(),
+            codex_version: "1.0".into(),
+            revision: 0,
+            rollout_sha256: "a".repeat(64),
+            rollout_bytes: 1,
+            source_installation: "fixture".into(),
+            synced_at: 0,
+        },
+        expected_revision: None,
+    };
+
+    let staged = dispatch(begin_file("note.txt")).await?;
+    let token = staged["token"].as_str().ok_or("missing file token")?;
+    assert!(
+        dispatch(Request::StopForUpdate)
+            .await
+            .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
+    );
+    let sync = serde_json::from_value(dispatch(begin_sync.clone()).await?)?;
+    dispatch(file(FileRequest::WriteChunk {
+        token: token.into(),
+        offset: 0,
+        bytes: b"draft".into(),
+    }))
+    .await?;
+    dispatch(file(FileRequest::CommitWrite {
+        token: token.into(),
+    }))
+    .await?;
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("note.txt"))?,
+        "draft"
+    );
+    assert!(
+        dispatch(Request::StopForUpdate)
+            .await
+            .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
+    );
+    dispatch(Request::CancelSyncPush { token: sync }).await?;
+    dispatch(Request::StopForUpdate).await?;
+    for request in [begin_file("after-fence.txt"), begin_sync] {
+        assert!(
+            dispatch(request)
+                .await
+                .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
+        );
+    }
+    service.shutdown().await;
+    Ok(())
+}

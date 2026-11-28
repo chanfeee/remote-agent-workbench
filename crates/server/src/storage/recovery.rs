@@ -70,7 +70,12 @@ pub(super) async fn reconcile(
         "UPDATE execution_channels SET state='lost',
          lost_reason=CASE WHEN boot_id<>'' AND ?1<>'' AND boot_id<>?1
                           THEN 'host_restarted' ELSE 'service_restarted' END
-         WHERE state='running' AND (boot_id='' OR boot_id=?1 OR (?2<>'' AND host_id=?2))",
+         WHERE state='running'
+           AND (
+               (boot_id='' AND host_id='')
+               OR (?2<>'' AND host_id=?2)
+               OR (boot_id=?1 AND (host_id='' OR ?2='' OR host_id=?2))
+           )",
     )
     .bind(boot_id)
     .bind(host_id)
@@ -142,8 +147,22 @@ mod tests {
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
+    async fn start_job(store: &Store, channel: &str) -> Result<String> {
+        store.create_channel(channel, "owner", 1).await?;
+        let job = store
+            .record_job(
+                "owner",
+                channel,
+                &json!({"processId":"process","cwd":"file:///workspace"}),
+                "command",
+            )
+            .await?;
+        store.set_job_state(&job, "running", None).await?;
+        Ok(job)
+    }
+
     #[tokio::test]
-    async fn another_node_preserves_live_work_and_a_reboot_reconciles_it() -> TestResult {
+    async fn shared_boot_preserves_peer_work_and_reconciles_local_restarts() -> TestResult {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
         let options = sqlite_options_for_fs(false);
@@ -155,46 +174,63 @@ mod tests {
             "node-one".into(),
         )
         .await?;
-        first.create_channel("channel", "owner", 1).await?;
-        let job = first
-            .record_job(
-                "owner",
-                "channel",
-                &json!({"processId":"process","cwd":"file:///workspace"}),
-                "command",
-            )
-            .await?;
-        first.set_job_state(&job, "running", None).await?;
-
+        let first_job = start_job(&first, "first-channel").await?;
         let second = Store::open_with_options(
             root,
             options.clone(),
             false,
-            "boot-two".into(),
+            "boot-one".into(),
             "node-two".into(),
         )
         .await?;
         assert_eq!(first.identity, second.identity);
         assert_ne!(first.instance, second.instance);
-        let remote = second.inspect_execution("owner", "channel").await?;
+        let remote = second.inspect_execution("owner", "first-channel").await?;
         assert_eq!(remote.state, "other_node");
         assert_eq!(remote.reason.as_deref(), Some("other_node"));
-        let active = first.inspect_execution("owner", "channel").await?;
+        let active = first.inspect_execution("owner", "first-channel").await?;
         assert_eq!(active.state, "running");
         assert_eq!(active.reason, None);
-        assert_eq!(second.job("owner", &job).await?.state, "running");
+        assert_eq!(second.job("owner", &first_job).await?.state, "running");
+        let peer_job = start_job(&second, "peer-channel").await?;
 
-        first.pool.close().await;
-        let rebooted =
-            Store::open_with_options(root, options, false, "boot-three".into(), "node-one".into())
-                .await?;
-        let lost = rebooted.inspect_execution("owner", "channel").await?;
-        assert_eq!(lost.state, "lost");
-        assert_eq!(lost.reason.as_deref(), Some("host_restarted"));
-        assert_eq!(rebooted.job("owner", &job).await?.state, "unknown");
-        let persisted = second.inspect_execution("owner", "channel").await?;
-        assert_eq!(persisted.state, lost.state);
-        assert_eq!(persisted.reason, lost.reason);
+        let mut local = first;
+        let mut channel = "first-channel";
+        let mut job = first_job;
+        for (boot, reason) in [
+            ("boot-one", "service_restarted"),
+            ("boot-two", "host_restarted"),
+        ] {
+            local.pool.close().await;
+            local = Store::open_with_options(
+                root,
+                options.clone(),
+                false,
+                boot.into(),
+                "node-one".into(),
+            )
+            .await?;
+            let lost = second.inspect_execution("owner", channel).await?;
+            assert_eq!(lost.state, "lost");
+            assert_eq!(lost.reason.as_deref(), Some(reason));
+            assert_eq!(local.job("owner", &job).await?.state, "unknown");
+            let peer = local.inspect_execution("owner", "peer-channel").await?;
+            assert_eq!(peer.state, "other_node");
+            assert_eq!(peer.reason.as_deref(), Some("other_node"));
+            assert_eq!(
+                second
+                    .inspect_execution("owner", "peer-channel")
+                    .await?
+                    .state,
+                "running"
+            );
+            assert_eq!(local.job("owner", &peer_job).await?.state, "running");
+
+            if boot == "boot-one" {
+                channel = "after-restart";
+                job = start_job(&local, channel).await?;
+            }
+        }
         Ok(())
     }
 

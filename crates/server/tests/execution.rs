@@ -2,11 +2,17 @@ mod support;
 use remote_codex_protocol::{Call, Frame, RemoteConfig, Request, VERSION, codec};
 use remote_codex_server::{paths, service::Service};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use support::{Peer, TestResult};
 
-async fn call(service: &Arc<Service>, request: Request) -> TestResult<Value> {
-    Ok(service
+async fn call(service: &Arc<Service>, request: Request) -> remote_codex_server::Result<Value> {
+    service
         .dispatch(&Call {
             protocol: VERSION,
             id: uuid::Uuid::new_v4().to_string(),
@@ -14,7 +20,7 @@ async fn call(service: &Arc<Service>, request: Request) -> TestResult<Value> {
             expected_identity: Some(service.store.identity.clone()),
             request,
         })
-        .await?)
+        .await
 }
 
 #[tokio::test]
@@ -68,16 +74,23 @@ async fn native_execution_survives_detach_deduplicates_and_cancels() -> TestResu
     test
 }
 
-#[tokio::test]
-async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> TestResult {
-    let root = tempfile::tempdir()?;
-    let program = root.path().join("fixture");
+fn fixture_executor(root: &Path) -> TestResult<PathBuf> {
+    let program = root.join("fixture");
     std::fs::write(
         &program,
         r#"#!/bin/sh
 while IFS= read -r line; do
     id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
     case "$line" in
+        *'"method":"process/start"'*'"processId":"cancel"'*)
+            printf '{"id":"%s","result":{"started":true}}\n' "$id"
+            ;;
+        *'"method":"process/terminate"'*'"processId":"cancel"'*)
+            printf '%s\n' \
+                '{"method":"process/output","params":{"processId":"cancel","seq":1,"stream":"stdout","chunk":"YQ=="}}' \
+                '{"method":"process/output","params":{"processId":"cancel","seq":2,"stream":"stderr","chunk":"Yg=="}}' \
+                '{"method":"process/exited","params":{"processId":"cancel","seq":3,"exitCode":143}}'
+            ;;
         *'"method":"process/start"'*)
             printf '%s\n' \
                 '{"method":"process/output","params":{"processId":"proc","seq":1,"stream":"stdout","chunk":"YQ=="}}' \
@@ -93,6 +106,97 @@ done
 "#,
     )?;
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700))?;
+    Ok(program)
+}
+
+#[tokio::test]
+async fn cancel_job_terminates_a_live_process_and_retains_its_output() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let program = fixture_executor(root.path())?;
+    let service = Service::open(&root.path().join("state")).await?;
+    let socket = root.path().join("peer.sock");
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let task = tokio::spawn(service.clone().serve(listener));
+    let test = tokio::time::timeout(Duration::from_secs(10), async {
+        call(
+            &service,
+            Request::Configure(RemoteConfig {
+                revision: 1,
+                values: BTreeMap::from([("execution.mode".into(), "sandboxed".into())]),
+            }),
+        )
+        .await?;
+        let channel = uuid::Uuid::new_v4().to_string();
+        call(
+            &service,
+            Request::OpenExecution {
+                runtime: support::runtime(root.path(), &program)?,
+                channel: channel.clone(),
+                revision: 1,
+                mcp: vec![],
+            },
+        )
+        .await?;
+        let mut peer = Peer::attach(&socket, &service.store.identity, &channel, 0).await?;
+        let started = peer.call("process/start", json!({
+            "processId": "cancel",
+            "sandbox": {"permissions": {"type": "managed", "file_system": {"type": "restricted"}}}
+        })).await?;
+        assert_eq!(started, json!({"started":true}));
+        let jobs = call(&service, Request::Jobs { thread: None }).await?;
+        assert_eq!(jobs[0]["state"], "running");
+        let id = jobs[0]["id"].as_str().ok_or("missing job ID")?.to_owned();
+        let cancel = Request::CancelJob { id: id.clone() };
+        assert_eq!(call(&service, cancel.clone()).await?["cancelled"], true);
+
+        loop {
+            match peer.reader.next::<Frame>().await? {
+                Some(Frame::Event { message, .. }) if message["method"] == "process/exited" => {
+                    break;
+                }
+                Some(Frame::Event { .. }) => {}
+                Some(Frame::Error(error)) => return Err(error.into()),
+                _ => return Err("executor closed before process exit".into()),
+            }
+        }
+        let output = |after| Request::JobOutput {
+            id: id.clone(),
+            after,
+        };
+        let page = call(&service, output(0)).await?;
+        assert_eq!(page["job"]["state"], "failed");
+        assert_eq!(page["job"]["exit_code"], 143);
+        assert!(
+            call(&service, cancel)
+                .await
+                .is_err_and(|error| error.code == "JOB_NOT_RUNNING")
+        );
+        assert_eq!(
+            page["chunks"],
+            json!([
+                {"processId":"cancel","seq":1,"stream":"stdout","chunk":"YQ=="},
+                {"processId":"cancel","seq":2,"stream":"stderr","chunk":"Yg=="}
+            ])
+        );
+        let next = page["next_cursor"]
+            .as_i64()
+            .ok_or("missing output cursor")?;
+        assert!(next > 0);
+        let resumed = call(&service, output(next)).await?;
+        assert_eq!(resumed["chunks"], json!([]));
+        assert_eq!(resumed["next_cursor"], next);
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await;
+    service.shutdown().await;
+    task.abort();
+    test?
+}
+
+#[tokio::test]
+async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let program = fixture_executor(root.path())?;
     let service = Service::open(&root.path().join("state")).await?;
     let socket = root.path().join("peer.sock");
     let listener = tokio::net::UnixListener::bind(&socket)?;
