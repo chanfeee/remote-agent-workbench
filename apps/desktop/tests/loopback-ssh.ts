@@ -42,13 +42,15 @@ export async function loopbackSsh(run: string) {
   mkdirSync(path.join(workspace, 'incoming'), { recursive: true, mode: 0o700 });
   mkdirSync(serviceState, { mode: 0o700 });
   writeFileSync(path.join(workspace, 'first.txt'), 'first fixture\n');
-  for (const key of ['host', 'client']) {
+  const lockedKey = path.join(root, 'client-locked');
+  const passphrase = 'fixture-passphrase';
+  for (const key of ['host', 'client', 'client-locked']) {
     execFileSync('/usr/bin/ssh-keygen', [
       '-q',
       '-t',
       'ed25519',
       '-N',
-      '',
+      key === 'client-locked' ? passphrase : '',
       '-C',
       'raw-desktop-e2e',
       '-f',
@@ -59,7 +61,10 @@ export async function loopbackSsh(run: string) {
   const serverPort = await listen(reserved);
   await close(reserved);
   const authorized = path.join(root, 'authorized_keys');
-  writeFileSync(authorized, 'restrict ' + readFileSync(path.join(root, 'client.pub'), 'utf8'), { mode: 0o600 });
+  const keys = ['client', 'client-locked'].map(
+    (key) => 'restrict ' + readFileSync(path.join(root, `${key}.pub`), 'utf8'),
+  );
+  writeFileSync(authorized, keys.join(''), { mode: 0o600 });
   const config = path.join(root, 'sshd_config');
   writeFileSync(
     config,
@@ -83,7 +88,7 @@ export async function loopbackSsh(run: string) {
   const sockets = new Set<Socket>();
   let online = true;
   let connections = 0;
-  const proxy = createServer((client) => {
+  const forward = (client: Socket) => {
     client.on('error', () => {});
     if (!online) return client.destroy();
     connections++;
@@ -96,17 +101,20 @@ export async function loopbackSsh(run: string) {
     server.on('error', () => client.destroy());
     server.on('close', () => client.destroy());
     client.pipe(server).pipe(client);
-  });
+  };
+  const proxy = createServer(forward);
+  const promptProxy = createServer(forward);
   let daemon: ChildProcess | undefined;
   let service: ChildProcess | undefined;
   const cleanup = async () => {
     for (const socket of sockets) socket.destroy();
-    await close(proxy);
+    await Promise.all([close(proxy), close(promptProxy)]);
     await stop(daemon);
     await stop(service);
   };
   try {
     const port = await listen(proxy);
+    const promptPort = await listen(promptProxy);
     const knownHosts = path.join(process.env.REMOTE_CODEX_SSH_HOME!, '.ssh', 'known_hosts');
     const hostKey = readFileSync(path.join(root, 'host.pub'), 'utf8');
     writeFileSync(knownHosts, `[127.0.0.1]:${port} ${hostKey}`, { flag: 'a', mode: 0o600 });
@@ -132,6 +140,9 @@ export async function loopbackSsh(run: string) {
     return {
       workspace,
       port,
+      promptPort,
+      lockedKey,
+      passphrase,
       connections: () => connections,
       disconnect: () => {
         online = false;

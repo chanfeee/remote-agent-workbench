@@ -45,6 +45,52 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
     }
   });
 
+  it('confirms the SSH host and unlocks the SSH key on connect and unlocks it again on reconnect', async () => {
+    const name = 'Fixture SSH Prompt';
+    const target = { server: name, path: ssh.workspace };
+    await browser.switchToWindow(main);
+    try {
+      await invokeWindow(main, 'plugin:desktop-fixtures|register_ssh', {
+        port: ssh.promptPort,
+        name,
+        identity: ssh.lockedKey,
+      });
+      const dialog = () => $('[role="dialog"]');
+      const unlockKey = async () => {
+        await $('h2=Unlock SSH key').waitForDisplayed();
+        await dialog().$('input[type="password"]').setValue(ssh.passphrase);
+        await dialog().$('button=Connect').click();
+      };
+      const [opened] = await Promise.all([
+        invokeWindow(main, 'workspace_open', { operationId: crypto.randomUUID(), ...target }),
+        (async () => {
+          await $('h2=Verify SSH host').waitForDisplayed();
+          await dialog().$('button=Trust and connect').click();
+          await unlockKey();
+        })(),
+      ]);
+      expect(opened).toMatchObject(target);
+      const files = await invokeWindow<FileContext>(main, 'file_context_open', {
+        operationId: crypto.randomUUID(),
+        ...target,
+      });
+      const file = { context: files.id, path: 'first.txt' };
+      const read = () => invokeWindow<TextFile>(main, 'file_read', file);
+      expect((await read()).text).toBe('first fixture\n');
+      ssh.disconnect();
+      try {
+        await expect(read()).rejects.toMatchObject({ code: 'SSH_FAILED' });
+      } finally {
+        ssh.reconnect();
+      }
+      const [recovered] = await Promise.all([read(), unlockKey()]);
+      expect(recovered.text).toBe('first fixture\n');
+      await expect($('h2=Verify SSH host')).not.toBeDisplayed();
+    } finally {
+      await browser.switchToWindow(windowLabel);
+    }
+  });
+
   it('reports a real SSH outage and reconnects the existing native file context without losing it', async () => {
     const file = { context: context.id, path: 'first.txt' };
     expect((await invokeWindow<TextFile>(windowLabel, 'file_read', file)).text).toBe('first fixture\n');
