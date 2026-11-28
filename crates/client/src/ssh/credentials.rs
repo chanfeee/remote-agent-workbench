@@ -30,7 +30,6 @@ impl Credentials {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
     }

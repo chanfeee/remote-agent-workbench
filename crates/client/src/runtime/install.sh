@@ -51,10 +51,10 @@ rm -rf -- "$RC_CHECK"
 (cd "$RC_STAGE" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RC_ROOT/.hashes-$RC_OPERATION"
 mv "$RC_ROOT/.hashes-$RC_OPERATION" "$RC_STAGE/.files-sha256"
 printf '%s\n' "$RC_SHA256" > "$RC_STAGE/.archive-sha256"
-sync -f "$RC_STAGE" 2>/dev/null || true
+sync_path "$RC_STAGE"
 if mv -T "$RC_STAGE" "$RC_TARGET" 2>/dev/null; then
     RC_STAGE=
-    sync -f "$RC_ROOT/runtimes/codex" 2>/dev/null || true
+    sync_path "$RC_ROOT/runtimes/codex"
     printf 'REMOTE_CODEX_RUNTIME_READY_V1\n'
 else
     reuse_target

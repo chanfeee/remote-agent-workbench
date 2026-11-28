@@ -13,7 +13,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-lock_installation "$HOME/.ssh/.remote-codex-key.lock" "$HOME/.ssh/.remote-codex-key.d"
+lock_installation "$HOME/.ssh/.remote-codex-key.d"
 RC_KEYS="$HOME/.ssh/authorized_keys"
 if test ! -e "$RC_KEYS"; then touch "$RC_KEYS"; fi
 test -f "$RC_KEYS"

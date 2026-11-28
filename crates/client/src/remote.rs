@@ -5,20 +5,29 @@ pub(crate) mod recovery;
 
 use crate::{
     ClientError, Result,
+    servers::start,
     ssh::{ConnectOptions, SshTransport},
     store::{ConnectionRecord, LocalStore, ServerAccess},
 };
 pub(crate) use channel::Channel;
 use remote_codex_protocol::{Hello, Request};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 pub(crate) struct Remote {
-    pub(crate) ssh: SshTransport,
+    pub(crate) ssh: Arc<SshTransport>,
     pub(crate) server: ConnectionRecord,
     pub(crate) access: ServerAccess,
     pub(crate) identity: Hello,
     pub(crate) profile: String,
     reconnect: tokio::sync::Mutex<()>,
+    deferred_upgrade: AtomicBool,
 }
 
 impl Remote {
@@ -37,6 +46,7 @@ impl Remote {
                 config: config.or_else(|| access.ssh_config.clone()),
                 identity_file: access.identity_file.clone(),
                 batch,
+                verify_identity_only: false,
                 credentials: Some(crate::ssh::credentials::Credentials::saved(
                     store, &server.id,
                 )),
@@ -63,6 +73,16 @@ impl Remote {
         ssh: SshTransport,
         verify_identity: bool,
     ) -> Result<Self> {
+        Self::attach_shared(store, server, access, Arc::new(ssh), verify_identity).await
+    }
+
+    pub(crate) async fn attach_shared(
+        store: &LocalStore,
+        server: ConnectionRecord,
+        access: ServerAccess,
+        ssh: Arc<SshTransport>,
+        verify_identity: bool,
+    ) -> Result<Self> {
         let profile = format!("{}/{}", store.installation_id().await?, server.id);
         let identity: Hello = {
             let mut channel = Channel::open(&ssh, &server, &access).await?;
@@ -83,14 +103,65 @@ impl Remote {
         {
             return Err(ClientError::RemoteFault("REMOTE_IDENTITY_CHANGED".into(), "remote installation identity changed; verify the server before using saved sessions".into(), false));
         }
-        Ok(Self {
+        Ok(Self::new(ssh, server, access, identity, profile))
+    }
+
+    pub(super) fn new(
+        ssh: Arc<SshTransport>,
+        server: ConnectionRecord,
+        access: ServerAccess,
+        identity: Hello,
+        profile: String,
+    ) -> Self {
+        Self {
             ssh,
             server,
             access,
             identity,
             profile,
             reconnect: tokio::sync::Mutex::new(()),
-        })
+            deferred_upgrade: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn mark_deferred_upgrade(&self) {
+        self.deferred_upgrade.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn deferred_upgrade(&self) -> bool {
+        self.deferred_upgrade.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn retry_deferred_upgrade(
+        &self,
+        store: &LocalStore,
+    ) -> std::result::Result<Option<Self>, start::Error> {
+        let _guard = self.reconnect.lock().await;
+        if !self.deferred_upgrade() || self.ensure_service().await? {
+            return Ok(None);
+        }
+        let mut access = self.access.clone();
+        access.remote_identity = Some(self.identity.identity.clone());
+        let upgraded =
+            Self::attach_shared(store, self.server.clone(), access, self.ssh.clone(), true).await?;
+        self.deferred_upgrade.store(false, Ordering::Release);
+        Ok(Some(upgraded))
+    }
+
+    async fn ensure_service(&self) -> std::result::Result<bool, start::Error> {
+        start::ensure(
+            &self.ssh,
+            &self.server.endpoint,
+            self.access
+                .service_executable
+                .as_deref()
+                .ok_or(ClientError::RemoteResponse)?,
+            self.access
+                .service_root
+                .as_deref()
+                .ok_or(ClientError::RemoteResponse)?,
+        )
+        .await
     }
 
     pub(crate) async fn channel(&self) -> Result<Channel> {
@@ -122,19 +193,7 @@ impl Remote {
         let response = match self.call(Request::Hello).await {
             Ok(value) => value,
             Err(error) if recovery::transient(&error) => {
-                crate::servers::start::ensure(
-                    &self.ssh,
-                    &self.server.endpoint,
-                    self.access
-                        .service_executable
-                        .as_deref()
-                        .ok_or(ClientError::RemoteResponse)?,
-                    self.access
-                        .service_root
-                        .as_deref()
-                        .ok_or(ClientError::RemoteResponse)?,
-                )
-                .await?;
+                self.ensure_service().await?;
                 self.call(Request::Hello).await?
             }
             Err(error) => return Err(error),
@@ -185,7 +244,10 @@ impl Remote {
     }
 
     pub(crate) async fn close(self) -> Result<()> {
-        self.ssh.close().await
+        match Arc::try_unwrap(self.ssh) {
+            Ok(ssh) => ssh.close().await,
+            Err(ssh) => ssh.shutdown().await,
+        }
     }
 
     pub(crate) async fn shutdown(&self) -> Result<()> {

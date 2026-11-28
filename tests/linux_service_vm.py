@@ -12,7 +12,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT_SOURCE = ROOT / "crates/client/src"
-DEPLOY_SCRIPT = (CLIENT_SOURCE / "servers/deploy.sh").read_text()
+DEPLOY_SCRIPT = ((CLIENT_SOURCE / "ssh/sync_path.sh").read_text()
+                 + (CLIENT_SOURCE / "servers/deploy.sh").read_text())
 DEFAULT_ARTIFACT = ROOT / "target/x86_64-unknown-linux-musl/release/remote-codex-server"
 DEFAULT_IMAGES = ("ubuntu:24.04", "almalinux:9")
 MOUNT = "/fixture-service"

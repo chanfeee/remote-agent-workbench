@@ -5,6 +5,7 @@ use crate::{
     ssh::{
         ConnectOptions,
         authentication_flow::{self, AttemptState, ChallengePrompt},
+        credentials::Credentials,
         interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
     },
 };
@@ -43,7 +44,15 @@ pub(super) async fn authenticate(
 ) -> Result<()> {
     let target = &config.target;
     let mut state = AttemptState::default();
-    let saved = match &options.credentials {
+    let password_only = options
+        .credentials
+        .as_ref()
+        .is_some_and(Credentials::is_pending);
+    let saved = match options
+        .credentials
+        .as_ref()
+        .filter(|_| !options.verify_identity_only)
+    {
         Some(credentials) => credentials
             .resolve(options, endpoint)
             .await?
@@ -61,6 +70,9 @@ pub(super) async fn authenticate(
                 partial_success, ..
             } => state.record_saved_password_failure(partial_success),
         }
+    }
+    if password_only {
+        return Err(authentication_failure(&state));
     }
     for path in &config.identities {
         if !path.is_file() {
@@ -115,6 +127,9 @@ pub(super) async fn authenticate(
         }
     }
 
+    if options.verify_identity_only {
+        return Err(authentication_failure(&state));
+    }
     if keyboard_interactive(handle, target, options).await.map_err(|error| {
         map_prompt_error(error, &state)
     })? {

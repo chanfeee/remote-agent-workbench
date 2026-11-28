@@ -1,5 +1,6 @@
 use super::*;
 use super::askpass::Askpass;
+use super::credentials::Credentials;
 use remote_codex_protocol::Fault;
 use std::process::Stdio;
 use std::sync::{
@@ -14,6 +15,17 @@ pub(super) struct Master {
 }
 
 impl Master {
+    #[cfg(test)]
+    pub(super) fn test_stub() -> Result<Self> {
+        Ok(Self {
+            child: tokio::process::Command::new("/bin/sh")
+                .args(["-c", ":"])
+                .kill_on_drop(true)
+                .spawn()?,
+            diagnostic: None,
+        })
+    }
+
     pub(super) fn alive(&mut self) -> Result<bool> {
         Ok(self.child.try_wait()?.is_none())
     }
@@ -65,6 +77,22 @@ pub(super) async fn start(
     interactive: bool,
 ) -> Result<Master> {
     let (mut command, askpass) = prepare_command(options, endpoint, interactive).await?;
+    let identity = options
+        .identity_file
+        .as_deref()
+        .filter(|_| options.verify_identity_only);
+    // OpenSSH can still try IdentityFile entries from config. Keep its local
+    // authentication trace separate from proxy and remote stderr.
+    let identity_log = identity
+        .map(|_| tempfile::NamedTempFile::new())
+        .transpose()?;
+    if let Some(log) = &identity_log {
+        command.args(["-vv", "-E"]).arg(log.path());
+    }
+    let password_only = options
+        .credentials
+        .as_ref()
+        .is_some_and(Credentials::is_pending);
     command
         .env("LC_ALL", "C")
         .args([
@@ -117,18 +145,38 @@ pub(super) async fn start(
         });
     loop {
         if let Some(status) = master.child.try_wait()? {
-            let detail = match master.diagnostic.take() {
+            let mut detail = match master.diagnostic.take() {
                 Some(task) => task.await.unwrap_or_default(),
                 None => String::new(),
             };
             if askpass.as_ref().is_some_and(Askpass::failed) {
                 return Err(ClientError::Credentials);
             }
+            if let Some(log) = &identity_log {
+                detail.push_str(&String::from_utf8_lossy(&std::fs::read(log.path())?));
+            }
             let error = classify(status.code().unwrap_or(255), &detail);
             let saved_password_used = askpass.as_ref().is_some_and(Askpass::saved_password_used);
             return Err(map_auth_error(error, saved_password_used));
         }
         if socket.try_exists()? {
+            let verified_key = if let Some((identity, log)) = identity.zip(identity_log.as_ref()) {
+                let detail = std::fs::read(log.path())?;
+                Some(candidate_key_used(
+                    &String::from_utf8_lossy(&detail),
+                    identity,
+                ))
+            } else {
+                None
+            };
+            if let Err(error) = verify_candidate_auth(
+                password_only,
+                askpass.as_ref().is_some_and(Askpass::saved_password_used),
+                verified_key,
+            ) {
+                master.stop().await?;
+                return Err(error);
+            }
             visible.store(false, Ordering::Release);
             return Ok(master);
         }
@@ -137,6 +185,49 @@ pub(super) async fn start(
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+fn verify_candidate_auth(
+    password_only: bool,
+    saved_password_used: bool,
+    verified_key: Option<bool>,
+) -> Result<()> {
+    let message = if password_only && !saved_password_used {
+        "SSH server did not authenticate the candidate password"
+    } else if verified_key == Some(false) {
+        "SSH server did not authenticate the candidate private key"
+    } else {
+        return Ok(());
+    };
+    Err(Fault::new("SSH_AUTH_REQUIRED", message).into())
+}
+
+fn candidate_key_used(detail: &str, identity: &Path) -> bool {
+    let identity = identity.to_string_lossy();
+    let mut candidate = false;
+    for line in detail.lines() {
+        if let Some(path) = line.strip_prefix("debug1: Trying private key: ") {
+            candidate = path == identity;
+        } else if line.starts_with("debug1: Offering public key: ") {
+            candidate = false;
+        } else if let Some(accepted) = line.strip_prefix("debug1: Server accepts key: ") {
+            // The key type and fingerprint follow the path, which may contain spaces.
+            candidate = accepted
+                .rsplit_once(" SHA256:")
+                .and_then(|(path_and_type, _)| path_and_type.rsplit_once(' '))
+                .is_some_and(|(path, _)| path == identity);
+        } else if let Some(signer) = line
+            .strip_prefix("debug2: sign_and_send_pubkey: using private key \"")
+            .and_then(|signer| signer.strip_suffix("\" for certificate"))
+        {
+            candidate = signer == identity;
+        } else if line.starts_with("Authenticated to ") && line.ends_with(" using \"publickey\".")
+            || line == "debug1: Authentication succeeded (publickey)."
+        {
+            return candidate;
+        }
+    }
+    false
 }
 
 fn map_auth_error(error: ClientError, saved_password_used: bool) -> ClientError {
@@ -177,6 +268,44 @@ fn classify(status: i32, detail: &str) -> ClientError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_verification_requires_candidate_delivery() {
+        assert!(matches!(
+            verify_candidate_auth(true, false, None),
+            Err(error) if error.code() == "SSH_AUTH_REQUIRED"
+        ));
+        assert!(verify_candidate_auth(true, true, None).is_ok());
+        assert!(verify_candidate_auth(false, false, None).is_ok());
+    }
+
+    #[test]
+    fn key_verification_requires_success_with_the_selected_file() {
+        let selected = Path::new("/keys/selected key");
+        let candidate =
+            "debug1: Server accepts key: /keys/selected key ED25519 SHA256:fixture explicit\n";
+        let other =
+            "debug1: Offering public key: /keys/selected key other ED25519 SHA256:other explicit\n";
+        let signed_certificate = "debug2: sign_and_send_pubkey: using private key \"/keys/selected key\" for certificate\n";
+        let accepted = "Authenticated to fixture.invalid using \"publickey\".";
+        assert!(candidate_key_used(
+            &format!("{candidate}{accepted}"),
+            selected
+        ));
+        assert!(!candidate_key_used(
+            &format!("{candidate}{other}{accepted}"),
+            selected
+        ));
+        assert!(!candidate_key_used(candidate, selected));
+        assert!(candidate_key_used(
+            &format!("{other}{signed_certificate}{accepted}"),
+            selected
+        ));
+        assert!(!candidate_key_used(
+            "Authenticated to fixture.invalid using \"none\".",
+            selected
+        ));
+    }
 
     #[tokio::test]
     async fn non_tty_master_enables_graphical_askpass_unless_silent() -> Result<()> {

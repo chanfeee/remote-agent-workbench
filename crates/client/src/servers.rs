@@ -52,6 +52,7 @@ pub(crate) async fn ensure(
             config: ssh_config.or(access.ssh_config),
             identity_file: access.identity_file,
             batch: !interactive,
+            verify_identity_only: false,
             credentials: Some(crate::ssh::credentials::Credentials::saved(
                 store, &record.id,
             )),
@@ -111,6 +112,7 @@ pub(crate) async fn add(
             config: access.ssh_config.clone(),
             identity_file: access.identity_file.clone(),
             batch: !request.interactive,
+            verify_identity_only: false,
             credentials: Some(crate::ssh::credentials::Credentials::saved(
                 store, &record.id,
             )),

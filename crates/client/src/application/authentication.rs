@@ -33,13 +33,16 @@ impl ServerService {
                 "Choose a regular SSH private key file.",
             ));
         }
+        let verify_identity_only = identity.is_some();
         let ssh = crate::ssh::SshTransport::connect_with(
             ConnectOptions {
                 interaction: state.options.authentication.clone(),
                 config: state.options.ssh_config.clone().or(access.ssh_config),
                 identity_file: identity.clone(),
                 batch: !state.options.interactive,
-                credentials: Some(Credentials::saved(&state.store, &record.id)),
+                credentials: (!verify_identity_only)
+                    .then(|| Credentials::saved(&state.store, &record.id)),
+                verify_identity_only,
             },
             &record.endpoint,
         )
@@ -72,6 +75,7 @@ impl ServerService {
                 identity_file: access.identity_file,
                 batch: !state.options.interactive,
                 credentials: Some(Credentials::saved(&state.store, &record.id)),
+                verify_identity_only: false,
             },
             Some(password),
         )

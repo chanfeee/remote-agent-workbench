@@ -291,6 +291,7 @@ impl ServerService {
                 config: state.options.ssh_config.clone().or(access.ssh_config),
                 identity_file: access.identity_file,
                 batch: false,
+                verify_identity_only: false,
                 credentials: Some(crate::ssh::credentials::Credentials::saved(
                     &state.store,
                     &record.id,

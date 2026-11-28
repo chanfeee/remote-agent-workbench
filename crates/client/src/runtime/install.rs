@@ -5,7 +5,7 @@ use crate::{
     ClientError, Result,
     connection::SshEndpoint,
     progress::{PrepareEvent, PrepareStage, TransferKind, TransferProgress},
-    ssh::{SshTransport, quote},
+    ssh::{SYNC_PATH, SshTransport, quote},
 };
 
 pub(crate) async fn prepare(
@@ -57,7 +57,7 @@ pub(crate) async fn prepare(
         let installed = ssh
             .script(
                 endpoint,
-                &format!("{bindings}{}", include_str!("install.sh")),
+                &format!("{bindings}{SYNC_PATH}{}", include_str!("install.sh")),
             )
             .await?;
         if !matches!(

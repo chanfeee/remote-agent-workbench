@@ -47,10 +47,9 @@ mv() {
 }
 
 flock() {
-    if test "$*" != "-w 15 9"; then exit 2; fi
     : > "$HOME/flock-called"
     if test "$RC_TEST_FLOCK_ERROR" = hang; then
-        sleep 15
+        command sleep 15
     elif test -n "$RC_TEST_FLOCK_ERROR"; then
         printf 'flock: %s\n' "$RC_TEST_FLOCK_ERROR" >&2
     fi
@@ -63,8 +62,16 @@ sync() {
         return 2
     fi
     printf '%s\n' "$2" >> "$HOME/sync-calls"
-    printf 'sync: invalid option\n' >&2
-    return 1
+    if test "$2" = "$HOME/$RC_TEST_TARGET_PARENT"; then
+        RC_TEST_SYNC_PHASE=after
+    else
+        RC_TEST_SYNC_PHASE=before
+    fi
+    case "$RC_TEST_SYNC_FAIL_AT" in
+        all|"$RC_TEST_SYNC_PHASE")
+            printf 'sync: %s\n' "$RC_TEST_SYNC_ERROR" >&2
+            return 1 ;;
+    esac
 }
 
 touch() {
@@ -96,6 +103,7 @@ case "$RC_TEST_FIXTURE" in
         RC_SHA256=${RC_SHA256%% *}
         ;;
     key)
+        sleep() { :; }
         RC_PUBLIC='ssh-ed25519 fixture'
         RC_REVOKE=0
         ;;

@@ -7,6 +7,16 @@ use std::{
 use tokio::process::Command;
 
 impl SshTransport {
+    #[cfg(test)]
+    pub(crate) fn test_stub() -> Result<Self> {
+        Ok(Self {
+            options: ConnectOptions::default(),
+            closed: std::sync::atomic::AtomicBool::new(false),
+            socket_dir: tempfile::tempdir()?,
+            master: tokio::sync::Mutex::new(master::Master::test_stub()?),
+        })
+    }
+
     pub(crate) async fn execute(
         &self,
         endpoint: &SshEndpoint,

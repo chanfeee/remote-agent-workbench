@@ -3,7 +3,7 @@ use crate::{
     ClientError, Result,
     connection::SshEndpoint,
     progress::{PrepareEvent, PrepareStage, TransferKind, TransferProgress},
-    ssh::{SshTransport, quote},
+    ssh::{SYNC_PATH, SshTransport, quote},
 };
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -70,7 +70,7 @@ pub(super) async fn install(
     let output = ssh
         .script(
             endpoint,
-            &format!("{bindings}{}", include_str!("deploy.sh")),
+            &format!("{bindings}{SYNC_PATH}{}", include_str!("deploy.sh")),
         )
         .await?;
     if output.lines().last() != Some("REMOTE_CODEX_SERVICE_INSTALLED_V1") {

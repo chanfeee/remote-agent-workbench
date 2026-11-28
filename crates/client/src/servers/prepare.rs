@@ -99,6 +99,7 @@ pub(super) async fn environment(
         _ => Remote::attach(store, record, access, ssh).await?,
     };
     if deferred {
+        remote.mark_deferred_upgrade();
         progress(PrepareEvent::Stage(PrepareStage::UseRunningService));
     }
     Ok(remote)

@@ -2,7 +2,8 @@ use super::State;
 use crate::{
     ClientError, Result,
     progress::PrepareEvent,
-    remote::Remote,
+    remote::{Remote, recovery},
+    servers::start,
     store::{ConnectionRecord, LocalStore},
 };
 use remote_codex_protocol::Hello;
@@ -206,27 +207,27 @@ impl State {
         {
             return Err(ClientError::Argument("application client is closed"));
         }
-        if let Some(remote) = cached.as_ref() {
-            let recovered = crate::ssh::interaction::scope(
-                self.options.authentication.clone(),
-                remote.recover(false),
-            )
-            .await;
-            if let Ok(hello) = recovered {
-                if synchronize_cached {
-                    remote.synchronize(&self.store).await?;
-                }
-                self.ensure_open()?;
-                if self.connections.closed.load(Ordering::Acquire)
-                    || slot.closing.load(Ordering::Acquire)
-                {
-                    return Err(ClientError::Argument("connection was closed"));
-                }
-                return Ok((remote.clone(), hello));
+        let recovered = crate::ssh::interaction::scope(
+            self.options.authentication.clone(),
+            recover_cached(&self.store, &mut cached),
+        )
+        .await?;
+        if let Some((remote, hello)) = recovered {
+            if synchronize_cached {
+                remote.synchronize(&self.store).await?;
             }
-            if let Some(remote) = take_exclusive(&mut cached) {
-                remote.shutdown().await?;
+            self.ensure_open()?;
+            if self.connections.closed.load(Ordering::Acquire)
+                || slot.closing.load(Ordering::Acquire)
+            {
+                return Err(ClientError::Argument("connection was closed"));
             }
+            return Ok((remote, hello));
+        }
+        if let Some(remote) = take_exclusive(&mut cached)
+            && Arc::strong_count(&remote.ssh) == 1
+        {
+            remote.shutdown().await?;
         }
         let remote = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
@@ -254,16 +255,103 @@ impl State {
             remote.shutdown().await?;
             return Err(ClientError::Argument("application client is closed"));
         }
-        *cached = Some(remote.clone());
+        let connection = replace_cached(&mut cached, remote);
         self.cleanup_credentials().await;
-        let hello = remote.identity.clone();
-        Ok((remote, hello))
+        Ok(connection)
     }
+}
+
+async fn recover_cached(
+    store: &LocalStore,
+    cached: &mut Option<Arc<Remote>>,
+) -> Result<Option<(Arc<Remote>, Hello)>> {
+    let Some(remote) = cached.as_ref() else {
+        return Ok(None);
+    };
+    let Ok(hello) = remote.recover(false).await else {
+        return Ok(None);
+    };
+    if !remote.deferred_upgrade() {
+        return Ok(Some((remote.clone(), hello)));
+    }
+    match remote.retry_deferred_upgrade(store).await {
+        Ok(None) => Ok(Some((remote.clone(), hello))),
+        Ok(Some(upgraded)) => Ok(Some(replace_cached(cached, Arc::new(upgraded)))),
+        Err(start::Error::MissingExecutable(_)) => Ok(None),
+        Err(start::Error::Other(error)) if recovery::transient(&error) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn replace_cached(cached: &mut Option<Arc<Remote>>, remote: Arc<Remote>) -> (Arc<Remote>, Hello) {
+    let hello = remote.identity.clone();
+    *cached = Some(remote.clone());
+    (remote, hello)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn replacing_a_deferred_connection_keeps_ssh_and_refreshes_hello() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = LocalStore::open(&directory.path().join("state")).await?;
+        let record = store
+            .save_connection(
+                &crate::connection::SshEndpoint::parse("fixture.invalid", None)?,
+                None,
+            )
+            .await?;
+        let ssh = Arc::new(crate::ssh::SshTransport::test_stub()?);
+        let hello = |build: &str| -> Result<Hello> {
+            Ok(serde_json::from_value(serde_json::json!({
+                "protocol": remote_codex_protocol::VERSION,
+                "identity": "fixture-installation",
+                "home": "/fixture",
+                "user": "fixture",
+                "version": "fixture",
+                "build_id": build,
+                "capabilities": [build],
+            }))?)
+        };
+        let remote = |build| -> Result<Remote> {
+            Ok(Remote::new(
+                ssh.clone(),
+                record.clone(),
+                Default::default(),
+                hello(build)?,
+                "fixture".into(),
+            ))
+        };
+        let old = Arc::new(remote("old")?);
+        assert!(!old.deferred_upgrade());
+        assert!(
+            old.retry_deferred_upgrade(&store)
+                .await
+                .map_err(ClientError::from)?
+                .is_none()
+        );
+        old.mark_deferred_upgrade();
+        assert!(old.deferred_upgrade());
+        let mut cached = Some(old.clone());
+
+        let (upgraded, hello) = replace_cached(&mut cached, Arc::new(remote("new")?));
+
+        assert!(
+            cached
+                .as_ref()
+                .is_some_and(|remote| Arc::ptr_eq(&upgraded, remote))
+        );
+        assert!(Arc::ptr_eq(&old.ssh, &upgraded.ssh));
+        assert_eq!(hello.build_id, "new");
+        assert_eq!(hello.capabilities, ["new"]);
+        assert!(!upgraded.deferred_upgrade());
+        assert_eq!(old.identity.build_id, "old");
+        store.close().await;
+        Ok(())
+    }
 
     #[test]
     fn discarding_a_failed_cache_entry_only_returns_exclusive_connections() {

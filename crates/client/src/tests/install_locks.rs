@@ -1,26 +1,30 @@
-use crate::ssh::INSTALL_LOCK;
+use crate::ssh::{INSTALL_LOCK, SYNC_PATH};
 use std::{fs, path::Path, process::Command};
 
 const FIXTURE: &str = include_str!("install_locks.sh");
 
 #[test]
-fn key_install_falls_back_when_flock_reports_no_locks_available() -> std::io::Result<()> {
-    exercise_key_install("No locks available", 0)
+fn key_install_uses_a_directory_lock_even_when_flock_hangs_or_fails() -> std::io::Result<()> {
+    for flock_error in ["hang", "No locks available"] {
+        exercise_key_install(flock_error, false)?;
+    }
+    Ok(())
 }
 
 #[test]
-fn key_install_falls_back_when_flock_is_unsupported() -> std::io::Result<()> {
-    exercise_key_install("Operation not supported", 0)
+fn key_install_returns_75_on_directory_lock_contention() -> std::io::Result<()> {
+    exercise_key_install("hang", true)
 }
 
-#[test]
-fn key_install_returns_75_on_silent_flock_contention() -> std::io::Result<()> {
-    exercise_key_install("", 75)
-}
-
-fn exercise_key_install(error: &str, expected_status: i32) -> std::io::Result<()> {
+fn exercise_key_install(error: &str, contention: bool) -> std::io::Result<()> {
     let home = tempfile::tempdir()?;
     let lock_dir = home.path().join(".ssh/.remote-codex-key.d");
+    let keys = home.path().join(".ssh/authorized_keys");
+    let original = "ssh-ed25519 original-fixture\n";
+    if contention {
+        fs::create_dir_all(&lock_dir)?;
+        fs::write(&keys, original)?;
+    }
     let script = include_str!("../servers/key.sh");
     let output = fixture_command(home.path(), "key")
         .args(["-c", &format!("{FIXTURE}{INSTALL_LOCK}{script}")])
@@ -29,31 +33,48 @@ fn exercise_key_install(error: &str, expected_status: i32) -> std::io::Result<()
         .output()?;
     assert_eq!(
         output.status.code(),
-        Some(expected_status),
+        Some(if contention { 75 } else { 0 }),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(home.path().join("flock-called").is_file());
-    assert!(!lock_dir.exists());
+    assert!(!home.path().join("flock-called").exists());
+    assert_eq!(lock_dir.is_dir(), contention);
     assert_eq!(
-        home.path().join(".ssh/authorized_keys").exists(),
-        expected_status == 0
+        fs::read_to_string(keys)?,
+        if contention {
+            original
+        } else {
+            "\nssh-ed25519 fixture\n"
+        }
     );
     Ok(())
 }
 
 #[test]
 fn package_installers_never_call_flock_or_global_sync() -> std::io::Result<()> {
-    exercise_package_installers("hang", false)
+    exercise_package_installers(false, "invalid option", "all")
 }
 
 #[test]
 fn package_installers_reuse_the_winner_when_publish_loses_a_race() -> std::io::Result<()> {
-    exercise_package_installers("", true)
+    exercise_package_installers(true, "", "")
 }
 
-fn exercise_package_installers(flock_error: &str, race: bool) -> std::io::Result<()> {
-    for (fixture, script, target_parent, stage_prefix, expected_output) in [
+#[test]
+fn package_installers_allow_filesystems_without_scoped_sync() -> std::io::Result<()> {
+    exercise_package_installers(false, "Operation not supported", "all")
+}
+
+#[test]
+fn package_installers_fail_on_writeback_errors_before_and_after_publish() -> std::io::Result<()> {
+    for phase in ["before", "after"] {
+        exercise_package_installers(false, "Input/output error", phase)?;
+    }
+    Ok(())
+}
+
+fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std::io::Result<()> {
+    for (fixture, script, target_parent, stage_prefix, success_marker) in [
         (
             "service",
             include_str!("../servers/deploy.sh"),
@@ -75,41 +96,59 @@ fn exercise_package_installers(flock_error: &str, race: bool) -> std::io::Result
     ] {
         let home = tempfile::tempdir()?;
         let output = fixture_command(home.path(), fixture)
-            .args(["-c", &format!("{FIXTURE}{script}")])
-            .env("RC_TEST_FLOCK_ERROR", flock_error)
+            .args(["-c", &format!("{FIXTURE}{SYNC_PATH}{script}")])
+            .env("RC_TEST_FLOCK_ERROR", "hang")
             .env("RC_TEST_RACE", if race { "1" } else { "0" })
             .env("RC_TEST_STAGE_PREFIX", stage_prefix)
             .env("RC_TEST_TARGET_PARENT", target_parent)
+            .env("RC_TEST_SYNC_ERROR", sync_error)
+            .env("RC_TEST_SYNC_FAIL_AT", phase)
             .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if matches!(phase, "before" | "after") {
+            assert_eq!(output.status.code(), Some(1), "{fixture}: {stderr}");
+            assert!(stdout.trim().is_empty(), "{fixture}: {stdout}");
+            assert!(stderr.contains(sync_error), "{fixture}: {stderr}");
+        } else {
+            assert!(output.status.success(), "{fixture}: {stderr}");
+            assert_eq!(stdout.trim(), success_marker, "{fixture}");
+        }
+        assert!(!home.path().join("flock-called").exists(), "{fixture}");
         assert!(
-            output.status.success(),
-            "{fixture}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            expected_output,
+            !home.path().join("global-sync-called").exists(),
             "{fixture}"
         );
-        assert!(!home.path().join("flock-called").exists(), "{fixture}");
-        assert!(!home.path().join("global-sync-called").exists(), "{fixture}");
         assert!(!home.path().join("root/locks").exists(), "{fixture}");
         assert!(!home.path().join("root/incoming").exists(), "{fixture}");
-        assert_eq!(home.path().join("race-published").exists(), race, "{fixture}");
-        let target_parent = home.path().join(target_parent);
         assert!(
-            target_parent.join(format!("{stage_prefix}-active")).is_dir(),
+            !home.path().join("root/.hashes-fixture").exists(),
             "{fixture}"
         );
-        assert!(
-            !target_parent.join(format!("{stage_prefix}-abandoned")).exists(),
+        assert_eq!(
+            home.path().join("race-published").exists(),
+            race,
             "{fixture}"
         );
-        assert_eq!(fs::read_dir(target_parent)?.count(), 2, "{fixture}");
+        let parent = home.path().join(target_parent);
+        let active_stage = format!("{stage_prefix}-active");
+        assert!(parent.join(&active_stage).is_dir(), "{fixture}");
+        let mut published = 0;
+        for entry in fs::read_dir(&parent)? {
+            let name = entry?.file_name();
+            if name != active_stage.as_str() {
+                assert!(
+                    !name.to_string_lossy().starts_with(stage_prefix),
+                    "{fixture}: {name:?}"
+                );
+                published += 1;
+            }
+        }
+        assert_eq!(published, usize::from(phase != "before"), "{fixture}");
         let sync_calls = fs::read_to_string(home.path().join("sync-calls"))?;
         assert_eq!(
             sync_calls.lines().count(),
-            if race { 1 } else { 2 },
+            if race || phase == "before" { 1 } else { 2 },
             "{fixture}"
         );
     }
