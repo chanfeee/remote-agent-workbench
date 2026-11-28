@@ -1,6 +1,6 @@
 mod execution;
 mod jobs;
-mod preflight;
+pub(crate) mod preflight;
 mod recovery;
 mod retention;
 
@@ -84,106 +84,118 @@ impl Store {
         paths::file(&path)?;
         preflight::check(&path, &options).await?;
         let options = options
-            .filename(path)
+            .filename(&path)
             .synchronous(SqliteSynchronous::Full)
             .foreign_keys(true);
         let (pool, mut tx) = if is_cluster_fs {
-            begin_delete(options, 1).await?
+            begin_delete(options, &path).await?
         } else {
             match begin_database(options.clone(), SqliteJournalMode::Wal, 4).await {
                 Ok(Some(database)) => database,
-                Ok(None) => begin_delete(options, 1).await?,
+                Ok(None) => begin_delete(options, &path).await?,
                 Err(error) if wal_unavailable(&error) => {
-                    begin_delete(options.vfs(DOTFILE_VFS), 1).await?
+                    begin_delete(options.vfs(DOTFILE_VFS), &path).await?
                 }
-                Err(error) => return Err(database_start_error(error)),
+                Err(error) => return Err(preflight::database_start_error(&path, error)),
             }
         };
-        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        let initialized = async {
+            let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+                .fetch_one(&mut *tx)
+                .await
+                .checked("STORAGE_ERROR", "cannot read schema version")?;
+            let application: i64 = sqlx::query_scalar("PRAGMA application_id")
+                .fetch_one(&mut *tx)
+                .await
+                .checked("STORAGE_ERROR", "cannot read database identity")?;
+            let tables: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            )
             .fetch_one(&mut *tx)
             .await
-            .checked("STORAGE_ERROR", "cannot read schema version")?;
-        let application: i64 = sqlx::query_scalar("PRAGMA application_id")
-            .fetch_one(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot read database identity")?;
-        let tables: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-        )
-        .fetch_one(&mut *tx)
-        .await
-        .checked("STORAGE_ERROR", "cannot inspect database")?;
-        if application == 0 && version == 0 && tables == 0 {
-            sqlx::raw_sql(include_str!("storage/schema.sql"))
-                .execute(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot initialize remote schema")?;
-            sqlx::query("INSERT INTO identity(singleton,id) VALUES(1,?)")
-                .bind(uuid::Uuid::new_v4().to_string())
-                .execute(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot save remote identity")?;
-            sqlx::raw_sql("PRAGMA application_id=1380143958; PRAGMA user_version=3;")
-                .execute(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot save schema version")?;
-        } else if application == 0x52435356 && version == 2 {
-            let profiles: Vec<(String, String)> = sqlx::query_as("SELECT id,config FROM profiles")
-                .fetch_all(&mut *tx)
-                .await
-                .checked("STORAGE_ERROR", "cannot read legacy configurations")?;
-            for (id, encoded) in profiles {
-                let mut value: serde_json::Value = serde_json::from_str(&encoded)
-                    .checked("INVALID_CONFIG", "invalid legacy configuration")?;
-                if let Some(object) = value.as_object_mut() {
-                    object.remove("codex");
-                }
-                let config: RemoteConfig = serde_json::from_value(value)
-                    .checked("INVALID_CONFIG", "invalid migrated configuration")?;
-                // Preserve canonical serialization so an equal revision can be acknowledged.
-                let encoded = serde_json::to_string(&config)
-                    .checked("INVALID_CONFIG", "cannot encode configuration")?;
-                sqlx::query("UPDATE profiles SET config=? WHERE id=?")
-                    .bind(encoded)
-                    .bind(id)
+            .checked("STORAGE_ERROR", "cannot inspect database")?;
+            if application == 0 && version == 0 && tables == 0 {
+                sqlx::raw_sql(include_str!("storage/schema.sql"))
                     .execute(&mut *tx)
                     .await
-                    .checked("STORAGE_ERROR", "cannot migrate configuration")?;
+                    .checked("STORAGE_ERROR", "cannot initialize remote schema")?;
+                sqlx::query("INSERT INTO identity(singleton,id) VALUES(1,?)")
+                    .bind(uuid::Uuid::new_v4().to_string())
+                    .execute(&mut *tx)
+                    .await
+                    .checked("STORAGE_ERROR", "cannot save remote identity")?;
+                sqlx::raw_sql("PRAGMA application_id=1380143958; PRAGMA user_version=3;")
+                    .execute(&mut *tx)
+                    .await
+                    .checked("STORAGE_ERROR", "cannot save schema version")?;
+            } else if application == 0x52435356 && version == 2 {
+                let profiles: Vec<(String, String)> = sqlx::query_as("SELECT id,config FROM profiles")
+                    .fetch_all(&mut *tx)
+                    .await
+                    .checked("STORAGE_ERROR", "cannot read legacy configurations")?;
+                for (id, encoded) in profiles {
+                    let mut value: serde_json::Value = serde_json::from_str(&encoded)
+                        .checked("INVALID_CONFIG", "invalid legacy configuration")?;
+                    if let Some(object) = value.as_object_mut() {
+                        object.remove("codex");
+                    }
+                    let config: RemoteConfig = serde_json::from_value(value)
+                        .checked("INVALID_CONFIG", "invalid migrated configuration")?;
+                    // Preserve canonical serialization so an equal revision can be acknowledged.
+                    let encoded = serde_json::to_string(&config)
+                        .checked("INVALID_CONFIG", "cannot encode configuration")?;
+                    sqlx::query("UPDATE profiles SET config=? WHERE id=?")
+                        .bind(encoded)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await
+                        .checked("STORAGE_ERROR", "cannot migrate configuration")?;
+                }
+                sqlx::raw_sql("PRAGMA user_version=3;")
+                    .execute(&mut *tx)
+                    .await
+                    .checked("STORAGE_ERROR", "cannot save migrated schema version")?;
+            } else if application != 0x52435356 || version != 3 {
+                return Err(Fault::new(
+                    "UNSUPPORTED_SCHEMA",
+                    "this release requires remote schema 3",
+                ));
             }
-            sqlx::raw_sql("PRAGMA user_version=3;")
-                .execute(&mut *tx)
+            let identity = sqlx::query_scalar("SELECT id FROM identity WHERE singleton=1")
+                .fetch_one(&mut *tx)
                 .await
-                .checked("STORAGE_ERROR", "cannot save migrated schema version")?;
-        } else if application != 0x52435356 || version != 3 {
-            return Err(Fault::new(
-                "UNSUPPORTED_SCHEMA",
-                "this release requires remote schema 3",
-            ));
-        }
-        let identity = sqlx::query_scalar("SELECT id FROM identity WHERE singleton=1")
-            .fetch_one(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot read remote identity")?;
-        // A shared database can contain live channels owned by other nodes.
-        sqlx::query(
-            "UPDATE execution_channels SET state='lost',lost_reason='service_restarted'
+                .checked("STORAGE_ERROR", "cannot read remote identity")?;
+            // A shared database can contain live channels owned by other nodes.
+            sqlx::query(
+                "UPDATE execution_channels SET state='lost',lost_reason='service_restarted'
              WHERE state='running' AND (boot_id='' OR boot_id=?)",
-        )
-        .bind(&boot_id)
-        .execute(&mut *tx)
-        .await
-        .checked("STORAGE_ERROR", "cannot reconcile executors")?;
-        sqlx::query(
-            "UPDATE jobs SET state='unknown' WHERE state IN ('starting','running')
-             AND NOT EXISTS (SELECT 1 FROM execution_channels WHERE id=jobs.channel AND state='running')",
-        )
-        .execute(&mut *tx)
-        .await
-        .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
-        retention::retire_old_jobs(&mut tx).await?;
-        tx.commit()
+            )
+            .bind(&boot_id)
+            .execute(&mut *tx)
             .await
-            .checked("STORAGE_ERROR", "cannot commit remote initialization")?;
+            .checked("STORAGE_ERROR", "cannot reconcile executors")?;
+            sqlx::query(
+                "UPDATE jobs SET state='unknown' WHERE state IN ('starting','running')
+             AND NOT EXISTS (SELECT 1 FROM execution_channels WHERE id=jobs.channel AND state='running')",
+            )
+            .execute(&mut *tx)
+            .await
+            .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
+            retention::retire_old_jobs(&mut tx).await?;
+            tx.commit()
+                .await
+                .checked("STORAGE_ERROR", "cannot commit remote initialization")?;
+            Ok(identity)
+        }
+        .await;
+        let identity = match initialized {
+            Ok(identity) => identity,
+            Err(error) => {
+                // Wait for the SQLite worker to roll back and release the lock before exit.
+                pool.close().await;
+                return Err(error);
+            }
+        };
         Ok(Self {
             pool,
             identity,
@@ -292,7 +304,8 @@ async fn begin_database(
     opened.map(|_| None)
 }
 
-async fn begin_delete(options: SqliteConnectOptions, max_connections: u32) -> Result<OpenDatabase> {
+async fn begin_delete(options: SqliteConnectOptions, path: &Path) -> Result<OpenDatabase> {
+    let start_error = |error| preflight::database_start_error(path, error);
     // WAL may already be recorded in the database header. Switch modes with
     // one exclusive connection so SQLite can read WAL without a shared mapping.
     SqliteConnection::connect_with(
@@ -302,13 +315,13 @@ async fn begin_delete(options: SqliteConnectOptions, max_connections: u32) -> Re
             .journal_mode(SqliteJournalMode::Delete),
     )
     .await
-    .map_err(database_start_error)?
+    .map_err(start_error)?
     .close()
     .await
-    .map_err(database_start_error)?;
-    begin_database(options, SqliteJournalMode::Delete, max_connections)
+    .map_err(start_error)?;
+    begin_database(options, SqliteJournalMode::Delete, 1)
         .await
-        .map_err(database_start_error)?
+        .map_err(start_error)?
         .ok_or_else(|| Fault::new("STORAGE_ERROR", "SQLite did not enter DELETE journal mode"))
 }
 
@@ -329,17 +342,17 @@ fn wal_unavailable(error: &sqlx::Error) -> bool {
         })
 }
 
-fn database_start_error(error: sqlx::Error) -> Fault {
-    storage_error("cannot initialize remote database", error)
-}
-
 fn storage_error(message: &str, error: sqlx::Error) -> Fault {
-    Fault::new("STORAGE_ERROR", &format!("{message} ({error})"))
+    preflight::sqlite_fault("STORAGE_ERROR", message, error, None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn database_start_error(error: sqlx::Error) -> Fault {
+        storage_error("cannot initialize remote database", error)
+    }
 
     #[tokio::test]
     async fn delete_fallback_preserves_identity_and_schema() -> Result<()> {
@@ -366,6 +379,33 @@ mod tests {
         assert_eq!(version, 3);
         assert_eq!(reopened.identity, identity);
         reopened.pool.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_initialization_releases_dotfile_lock() -> Result<()> {
+        let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
+        let root = directory.path();
+        let database = root.join("execution.sqlite3");
+        paths::file(&database)?;
+        let options = sqlite_options_for_fs(true);
+        let mut connection = SqliteConnection::connect_with(&options.clone().filename(database))
+            .await
+            .map_err(database_start_error)?;
+        // Preflight accepts schema 3, but initialization fails inside BEGIN IMMEDIATE.
+        sqlx::raw_sql("PRAGMA application_id=1380143958; PRAGMA user_version=3;")
+            .execute(&mut connection)
+            .await
+            .map_err(database_start_error)?;
+        connection.close().await.map_err(database_start_error)?;
+
+        let opened = Store::open_with_options(root, options, true, "fixture-boot".into()).await;
+        let error = opened
+            .err()
+            .ok_or_else(|| Fault::new("TEST_ERROR", "missing identity table should fail open"))?;
+        assert_eq!(error.code, "STORAGE_ERROR");
+        assert_eq!(error.message, "cannot read remote identity");
+        assert!(!root.join("execution.sqlite3.lock").exists());
         Ok(())
     }
 

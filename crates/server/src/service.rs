@@ -312,6 +312,7 @@ impl Service {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+        self.store.pool.close().await;
     }
     pub async fn serve(self: Arc<Self>, listener: tokio::net::UnixListener) -> Result<()> {
         let permits = Arc::new(tokio::sync::Semaphore::new(64));

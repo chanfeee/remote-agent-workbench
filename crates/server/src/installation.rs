@@ -1,7 +1,10 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
 use crate::{
     Checked, Result, paths,
-    storage::{sqlite_options, sqlite_options_for_fs},
+    storage::{
+        preflight::{dotlock_hint, sqlite_fault},
+        sqlite_options, sqlite_options_for_fs,
+    },
 };
 use nix::{
     errno::Errno,
@@ -99,15 +102,13 @@ async fn replace_idle(
     let mut options = options.locking_mode(SqliteLockingMode::Normal);
     let mut fallback = is_cluster_fs.then(|| sqlite_options_for_fs(false));
     loop {
-        let fault = match SqliteConnection::connect_with(&options.filename(&database)).await {
+        let connected = SqliteConnection::connect_with(&options.filename(&database)).await;
+        let (code, message, error) = match connected {
             Ok(mut connection) => {
                 // Hold the write lock from the activity check through supervisor shutdown.
                 let replacement = match connection.begin_with("BEGIN IMMEDIATE").await {
                     Ok(tx) => Ok(replace_locked(root, socket, hello, pid, is_cluster_fs, tx).await),
-                    Err(error) => Err(Fault::new(
-                        "SERVICE_UPDATE_BUSY",
-                        &format!("service is busy; retry after active sessions finish ({error})"),
-                    )),
+                    Err(error) => Err(error),
                 };
                 let closed = connection.close().await;
                 match replacement {
@@ -116,14 +117,23 @@ async fn replace_idle(
                         closed.checked("SERVICE_UPDATE", "cannot close service inspection")?;
                         return Ok(preparation);
                     }
-                    Err(error) => error,
+                    Err(error) => (
+                        "SERVICE_UPDATE_BUSY",
+                        "service is busy; retry after active sessions finish",
+                        error,
+                    ),
                 }
             }
-            Err(error) => Fault::new(
-                "SERVICE_UPDATE",
-                &format!("cannot inspect service activity ({error})"),
-            ),
+            Err(error) => ("SERVICE_UPDATE", "cannot inspect service activity", error),
         };
+        let hint = is_cluster_fs
+            .then(|| dotlock_hint(&database, &error))
+            .flatten();
+        let fault = sqlite_fault(code, message, error, hint.as_deref());
+        if hint.is_some() {
+            // The default VFS cannot honor the dotlock held by another connection.
+            return Err(fault);
+        }
         // A running legacy WAL supervisor requires the default VFS for shared memory.
         options = fallback.take().ok_or(fault)?;
     }
