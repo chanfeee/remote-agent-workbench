@@ -40,11 +40,8 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
     store.save_session(&binding).await?;
     store.remember_workspace(&server.id, "/workspace").await?;
     let revision = Revision { saved: 0 };
-    let key = Path::new("/fixture/id");
     let config = Path::new("/fixture/ssh-config");
-    store
-        .set_ssh_options(&server.id, Some(key), Some(config))
-        .await?;
+    store.set_ssh_options(&server.id, Some(config)).await?;
     store
         .set_service_installation(&server, "/fixture/service", "/fixture/state", revision)
         .await?;
@@ -111,7 +108,6 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
         access.remote_identity.as_deref(),
         Some(binding.remote_identity.as_str())
     );
-    assert_eq!(access.identity_file.as_deref(), Some(key));
     assert_eq!(access.ssh_config.as_deref(), Some(config));
     let saved = store.session_binding(&binding.session.id).await?;
     assert_eq!(saved.server_id, updated.id);

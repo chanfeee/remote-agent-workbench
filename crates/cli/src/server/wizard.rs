@@ -78,12 +78,7 @@ pub(crate) async fn collect(cli: &Cli, client: &Client, args: &AddArgs) -> Resul
         changes.push((format!("env.{key}"), value.into()));
     }
     let mut save_password = args.save_password || args.password_stdin;
-    if interactive
-        && existing.is_none()
-        && args.identity.is_none()
-        && !args.install_key
-        && !save_password
-    {
+    if interactive && existing.is_none() && !save_password {
         save_password = ui::choose(
             "SSH authentication",
             &[
@@ -104,8 +99,6 @@ pub(crate) async fn collect(cli: &Cli, client: &Client, args: &AddArgs) -> Resul
         name,
         address,
         settings: changes,
-        identity: args.identity.clone(),
-        install_key: args.install_key,
         port,
         password,
     })

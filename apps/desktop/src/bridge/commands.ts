@@ -53,9 +53,8 @@ type Command<Args, Result = void> = { args: Args; result: Result };
 type Operation = { operationId: string };
 type Id = { id: string };
 type FilePath = { context: string; path: string };
-export type AuthenticationChange = { action: 'forget_password' } | { action: 'identity'; path: string | null };
+export type AuthenticationChange = { action: 'forget_password' };
 export interface ServerAuthentication {
-  identity: string | null;
   password_saved: boolean;
 }
 type FileChange =
@@ -82,7 +81,6 @@ export interface Commands {
         name: string;
         address: string;
         port: number | null;
-        identity: string | null;
         settings: [string, string][];
       };
     },

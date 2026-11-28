@@ -6,9 +6,6 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct ServerAccess {
-    pub(crate) identity_file: Option<PathBuf>,
-    #[serde(skip_serializing)]
-    pub(crate) managed_public_key: Option<String>,
     pub(crate) ssh_config: Option<PathBuf>,
     pub(crate) remote_identity: Option<String>,
     pub(crate) service_executable: Option<String>,
@@ -32,10 +29,6 @@ impl LocalStore {
             });
         };
         Ok(ServerAccess {
-            identity_file: row
-                .try_get::<Option<String>, _>("identity_file")?
-                .map(PathBuf::from),
-            managed_public_key: row.try_get("managed_public_key")?,
             ssh_config: row
                 .try_get::<Option<String>, _>("ssh_config")?
                 .map(PathBuf::from),

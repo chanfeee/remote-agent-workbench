@@ -23,11 +23,10 @@ export function ServerDialog({
 }) {
   const [server, setServer] = useState(initialServer);
   const savedAddress = server ? sshAddress(server) : '';
-  const savedPort = server?.endpoint.port ?? 22;
+  const savedPort = server?.endpoint.port ?? null;
   const [name, setName] = useState(server?.name ?? '');
   const [address, setAddress] = useState(savedAddress);
-  const [port, setPort] = useState(String(savedPort));
-  const [identity, setIdentity] = useState('');
+  const [port, setPort] = useState(String(savedPort ?? ''));
   const [proxy, setProxy] = useState('');
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
@@ -84,24 +83,24 @@ export function ServerDialog({
       },
       config,
     );
+    const nextPort = port === '' ? null : Number(port);
     try {
       if (server) {
         const nextName = name.trim();
         const nextAddress = address.trim();
-        const nextPort = Number(port);
         let updated = server;
         if (nextName !== server.name || nextAddress !== savedAddress || nextPort !== savedPort) {
           updated = await call('server_update', {
             name: server.name,
             nextName,
             address: nextAddress,
-            port: nextPort === savedPort ? server.endpoint.port : nextPort,
+            port: nextPort,
           });
           onServerChanged?.(server.name, updated.name);
           setServer(updated);
           setName(updated.name);
           setAddress(sshAddress(updated));
-          setPort(String(updated.endpoint.port ?? 22));
+          setPort(String(updated.endpoint.port ?? ''));
         }
         if (settings.length > 0)
           await call('server_config', {
@@ -115,8 +114,7 @@ export function ServerDialog({
           input: {
             name,
             address,
-            port: Number(port),
-            identity: identity || null,
+            port: nextPort,
             settings,
           },
         });
@@ -180,29 +178,19 @@ export function ServerDialog({
             />
           </label>
           <label className="field port">
-            <span>Port</span>
+            <span>
+              Port <small>Optional</small>
+            </span>
             <input
               type="number"
               min={1}
               max={65535}
-              required
+              placeholder="22"
               value={port}
               onChange={(event) => setPort(event.target.value)}
             />
           </label>
         </div>
-        {!server && (
-          <label className="field">
-            <span>
-              SSH key <small>Optional · leave blank to use SSH agent or enter password when connecting</small>
-            </span>
-            <input
-              value={identity}
-              placeholder="/Users/you/.ssh/id_ed25519"
-              onChange={(event) => setIdentity(event.target.value)}
-            />
-          </label>
-        )}
         <label className="field">
           <span>Default execution mode</span>
           <select

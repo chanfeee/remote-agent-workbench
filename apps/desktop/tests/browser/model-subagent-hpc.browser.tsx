@@ -159,8 +159,7 @@ it('saves the selected execution mode and omits the HPC environment controls whe
     input: {
       name: 'Fixture HPC',
       address: 'tester@fixture.invalid',
-      port: 22,
-      identity: null,
+      port: null,
       settings: [
         ['proxy.mode', 'direct'],
         ['background', 'true'],
@@ -183,7 +182,7 @@ it('leaves saved HPC settings intact when switching to Sandboxed mode', async ()
   };
   invoke.mockImplementation(async (command) => {
     if (command === 'server_config') return config;
-    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_authentication') return { password_saved: false };
     throw new Error(`Unexpected command: ${command}`);
   });
   const saved = vi.fn();

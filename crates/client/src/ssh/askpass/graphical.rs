@@ -135,13 +135,13 @@ pub(super) fn install(
         .mode(0o700)
         .open(&path)?
         .write_all(script.as_bytes())?;
-    target.pin(command);
     command
         .env("SSH_ASKPASS", path)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env_remove("SSH_ASKPASS_PROMPT")
         .args(["-o", "BatchMode=no"]);
     if has_saved_password {
+        target.pin(command);
         command.args(["-o", "NumberOfPasswordPrompts=1"]);
     }
     if password_only {

@@ -82,11 +82,8 @@ impl Config {
                 .ok_or(ClientError::Argument("SSH user is required"))?,
             port: endpoint.port().or(found.port).unwrap_or(22),
         };
-        let identities = options
+        let identities = found
             .identity_file
-            .clone()
-            .map(|p| vec![p])
-            .or(found.identity_file)
             .unwrap_or_else(|| vec![home.join(".ssh/id_ed25519"), home.join(".ssh/id_rsa")]);
         Ok(Self {
             target,

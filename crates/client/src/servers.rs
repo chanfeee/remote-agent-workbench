@@ -1,12 +1,11 @@
 pub(crate) mod authentication;
 mod deploy;
-pub(crate) mod keys;
 mod prepare;
 pub(crate) mod start;
 pub(crate) mod status;
 
 use crate::{
-    ClientError, Result,
+    Result,
     config::{ConfigInput, ConfigLayer},
     connection::SshEndpoint,
     progress::{PrepareEvent, PrepareStage},
@@ -27,9 +26,7 @@ pub(crate) struct AddServer<'a> {
     pub(crate) address: &'a str,
     pub(crate) port: Option<u16>,
     pub(crate) settings: &'a [(String, String)],
-    pub(crate) identity: Option<PathBuf>,
     pub(crate) ssh_config: Option<PathBuf>,
-    pub(crate) install_key: bool,
     pub(crate) interactive: bool,
     pub(crate) use_saved_passwords: bool,
     pub(crate) password: Option<zeroize::Zeroizing<String>>,
@@ -56,9 +53,7 @@ pub(crate) async fn ensure(
         ConnectOptions {
             interaction: crate::ssh::interaction::current(),
             config: ssh_config.or(access.ssh_config),
-            identity_file: access.identity_file,
             batch: !interactive,
-            verify_identity_only: false,
             credentials: use_saved_passwords
                 .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
         },
@@ -96,17 +91,11 @@ pub(crate) async fn add(
     store
         .set_many_config(&record.id, request.settings, revision)
         .await?;
-    let identity = request
-        .identity
-        .map(|path| path.canonicalize())
-        .transpose()?;
     let config = request
         .ssh_config
         .map(|path| path.canonicalize())
         .transpose()?;
-    store
-        .set_ssh_options(&record.id, identity.as_deref(), config.as_deref())
-        .await?;
+    store.set_ssh_options(&record.id, config.as_deref()).await?;
     let access = store.server_access(&record.id).await?;
     progress(PrepareEvent::Stage(PrepareStage::ConnectSsh));
     let ssh = authentication::connect(
@@ -114,10 +103,8 @@ pub(crate) async fn add(
         &record,
         ConnectOptions {
             interaction: crate::ssh::interaction::current(),
-            config: access.ssh_config.clone(),
-            identity_file: access.identity_file.clone(),
+            config: access.ssh_config,
             batch: !request.interactive,
-            verify_identity_only: false,
             credentials: request
                 .use_saved_passwords
                 .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
@@ -125,14 +112,6 @@ pub(crate) async fn add(
         request.password,
     )
     .await?;
-    if request.install_key {
-        if !request.interactive {
-            return Err(ClientError::Argument(
-                "install-key requires an interactive terminal; scripts should supply an existing identity",
-            ));
-        }
-        keys::install(&ssh, &endpoint, directory, &record.id, store).await?;
-    }
     let record = store.connection_by_id(&record.id).await?;
     prepare::environment(
         store,

@@ -45,9 +45,7 @@ impl Remote {
             ConnectOptions {
                 interaction: crate::ssh::interaction::current(),
                 config: config.or_else(|| access.ssh_config.clone()),
-                identity_file: access.identity_file.clone(),
                 batch,
-                verify_identity_only: false,
                 credentials: use_saved_passwords
                     .then(|| crate::ssh::credentials::Credentials::saved(store, &server.id)),
             },

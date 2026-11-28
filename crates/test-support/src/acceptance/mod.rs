@@ -37,8 +37,6 @@ pub(super) struct Arguments {
     target: String,
     #[arg(long, env = "REMOTE_CODEX_SSH_PORT")]
     port: u16,
-    #[arg(long, env = "REMOTE_CODEX_SSH_IDENTITY")]
-    identity: Option<PathBuf>,
     /// Reuse an authenticated SSH master; does not install remote credentials.
     #[arg(long)]
     control: Option<PathBuf>,
@@ -241,7 +239,7 @@ pub(super) async fn run() -> ProbeResult<()> {
     std::fs::write(
         context.environment.args.output.join("report.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "passed":result.is_ok() && cleanup.is_ok(),"transport":if context.environment.args.control.is_some() {"OpenSSH with reused authentication; local readiness socket fixture"} else {"OpenSSH with identity file"},"native_version":remote_codex_adapter::program::inspect(&remote_codex_adapter::program::discover().await?).await?.version,
+            "passed":result.is_ok() && cleanup.is_ok(),"transport":if context.environment.args.control.is_some() {"OpenSSH with reused authentication; local readiness socket fixture"} else {"OpenSSH with configured authentication"},"native_version":remote_codex_adapter::program::inspect(&remote_codex_adapter::program::discover().await?).await?.version,
         "headless_and_tui":!context.environment.args.credentials_only && !context.environment.args.recovery_only && !context.environment.args.editing_only && !context.environment.args.goals_only && !context.environment.args.agents_only,
         "agents_only":context.environment.args.agents_only,
         "recovery_only":context.environment.args.recovery_only,

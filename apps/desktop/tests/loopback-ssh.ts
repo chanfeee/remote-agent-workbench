@@ -45,7 +45,6 @@ export async function loopbackSsh(run: string) {
   mkdirSync(serviceState, { mode: 0o700 });
   mkdirSync(remoteHome, { mode: 0o700 });
   writeFileSync(path.join(workspace, 'first.txt'), 'first fixture\n');
-  const lockedKey = path.join(root, 'client-locked');
   const passphrase = 'fixture-passphrase';
   for (const key of ['host', 'client', 'client-locked']) {
     execFileSync('/usr/bin/ssh-keygen', [
@@ -120,7 +119,25 @@ export async function loopbackSsh(run: string) {
   try {
     const port = await listen(proxy);
     const promptPort = await listen(promptProxy);
-    const knownHosts = path.join(process.env.REMOTE_CODEX_SSH_HOME!, '.ssh', 'known_hosts');
+    const address = 'fixture.invalid';
+    const promptAddress = 'locked.fixture.invalid';
+    const sshProfile = path.join(process.env.REMOTE_CODEX_SSH_HOME!, '.ssh');
+    writeFileSync(
+      path.join(sshProfile, 'config'),
+      [
+        'Host ' + address,
+        '  HostName 127.0.0.1',
+        '  Port ' + port,
+        '  IdentityFile "' + path.join(root, 'client') + '"',
+        'Host ' + promptAddress,
+        '  HostName 127.0.0.1',
+        '  Port ' + promptPort,
+        '  IdentityFile "' + path.join(root, 'client-locked') + '"',
+        '',
+      ].join('\n'),
+      { mode: 0o600 },
+    );
+    const knownHosts = path.join(sshProfile, 'known_hosts');
     const hostKey = readFileSync(path.join(root, 'host.pub'), 'utf8');
     writeFileSync(knownHosts, `[127.0.0.1]:${port} ${hostKey}`, { flag: 'a', mode: 0o600 });
     daemon = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', config], { stdio: ['ignore', 'ignore', 'pipe'] });
@@ -145,9 +162,8 @@ export async function loopbackSsh(run: string) {
     }
     return {
       workspace,
-      port,
-      promptPort,
-      lockedKey,
+      address,
+      promptAddress,
       passphrase,
       connections: () => connections,
       disconnect: () => {

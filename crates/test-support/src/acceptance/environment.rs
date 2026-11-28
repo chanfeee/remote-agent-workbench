@@ -102,8 +102,6 @@ impl Environment {
                 address: self.args.target.clone(),
                 port: Some(self.args.port),
                 settings,
-                identity: self.args.identity.clone(),
-                install_key: false,
             })
             .await?;
         let program: String =
@@ -152,9 +150,6 @@ impl Environment {
         }
         if let Some(control) = &self.args.control {
             command.arg("-S").arg(control);
-        }
-        if let Some(identity) = &self.args.identity {
-            command.arg("-i").arg(identity);
         }
         command
             .args([

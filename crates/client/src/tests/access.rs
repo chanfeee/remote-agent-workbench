@@ -16,11 +16,7 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
         .await?;
     let id = &server.id;
     first
-        .set_ssh_options(
-            id,
-            Some(Path::new("/old-key")),
-            Some(Path::new("/ssh/config")),
-        )
+        .set_ssh_options(id, Some(Path::new("/old-config")))
         .await?;
     first
         .set_service_installation(
@@ -33,7 +29,7 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
     let second = LocalStore::open(&state).await?;
     // The first process remains alive while another changes connection and install data.
     second
-        .set_managed_key(id, Path::new("/new-key"), "new-public-key")
+        .set_ssh_options(id, Some(Path::new("/ssh/config")))
         .await?;
     second
         .set_service_installation(
@@ -51,9 +47,7 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
         .await?;
     first.mark_health(id, "unavailable", 1).await?;
     let access = first.server_access(id).await?;
-    assert_eq!(access.identity_file.as_deref(), Some(Path::new("/new-key")));
     assert_eq!(access.ssh_config.as_deref(), Some(Path::new("/ssh/config")));
-    assert_eq!(access.managed_public_key.as_deref(), Some("new-public-key"));
     assert_eq!(access.service_executable.as_deref(), Some("/new-service"));
     assert_eq!(access.service_root.as_deref(), Some("/custom-root"));
     assert_eq!(access.applied_revision, Some(2));

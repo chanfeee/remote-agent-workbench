@@ -34,6 +34,7 @@ CREATE TABLE credentials (
 
 CREATE TABLE server_access (
     server TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+    -- Unused legacy columns retained for databases created with app-managed keys.
     identity_file TEXT,
     managed_public_key TEXT,
     ssh_config TEXT,

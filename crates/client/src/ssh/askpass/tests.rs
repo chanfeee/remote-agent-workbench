@@ -49,12 +49,21 @@ async fn invoke(askpass: &Askpass, message: impl AsRef<OsStr>, hint: &str) -> Re
 
 #[tokio::test]
 async fn password_is_only_released_for_owned_master_and_exact_target_prompt() -> Result<()> {
+    let mut command = Command::new("ssh");
     let askpass = Askpass::password_only(
         &target(),
         Zeroizing::new(SAVED_PASSWORD.into()),
         false,
-        &mut Command::new("ssh"),
+        &mut command,
     )?;
+    assert!(command.as_std().get_args().take(6).eq([
+        "-o",
+        "Hostname=host",
+        "-l",
+        "user",
+        "-p",
+        "22",
+    ]));
     askpass.bind(0)?;
     assert!(
         !invoke(&askpass, PASSWORD_PROMPT, "")
@@ -137,6 +146,12 @@ async fn graphical_limits_password_attempts_only_with_credentials() -> Result<()
             args.iter().any(|arg| arg == "NumberOfPasswordPrompts=1"),
             credentials.is_some()
         );
+        for pair in [["-o", "Hostname=host"], ["-l", "user"], ["-p", "22"]] {
+            assert_eq!(
+                args.windows(2).any(|window| window == pair),
+                credentials.is_some()
+            );
+        }
         let preferred = args
             .iter()
             .find(|arg| arg.starts_with("PreferredAuthentications="));

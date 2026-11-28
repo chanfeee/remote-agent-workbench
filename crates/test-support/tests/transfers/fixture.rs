@@ -63,8 +63,6 @@ impl Fixture {
                 address: target,
                 port: Some(port),
                 settings: vec![],
-                identity: None,
-                install_key: false,
                 password: None,
             })
             .await?;

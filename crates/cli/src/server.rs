@@ -26,11 +26,7 @@ pub(crate) async fn run(cli: &Cli, context: &Context, command: &ServerCommand) -
                 output::server_list(&list.servers, &list.refresh)
             }
         }
-        ServerCommand::Remove {
-            name,
-            revoke_key,
-            yes,
-        } => {
+        ServerCommand::Remove { name, yes } => {
             context.client.servers().find(name).await?;
             if !yes
                 && !ui::confirm(
@@ -40,7 +36,7 @@ pub(crate) async fn run(cli: &Cli, context: &Context, command: &ServerCommand) -
             {
                 return Ok(());
             }
-            context.client.servers().remove(name, *revoke_key).await?;
+            context.client.servers().remove(name).await?;
             if cli.json {
                 output::json(&serde_json::json!({"removed":name,"remote_data_preserved":true}))
             } else {

@@ -1,54 +1,7 @@
-use crate::ssh::{INSTALL_LOCK, SYNC_PATH};
+use crate::ssh::SYNC_PATH;
 use std::{fs, path::Path, process::Command};
 
 const FIXTURE: &str = include_str!("install_locks.sh");
-
-#[test]
-fn key_install_uses_a_directory_lock_even_when_flock_hangs_or_fails() -> std::io::Result<()> {
-    for flock_error in ["hang", "No locks available"] {
-        exercise_key_install(flock_error, false)?;
-    }
-    Ok(())
-}
-
-#[test]
-fn key_install_returns_75_on_directory_lock_contention() -> std::io::Result<()> {
-    exercise_key_install("hang", true)
-}
-
-fn exercise_key_install(error: &str, contention: bool) -> std::io::Result<()> {
-    let home = tempfile::tempdir()?;
-    let lock_dir = home.path().join(".ssh/.remote-codex-key.d");
-    let keys = home.path().join(".ssh/authorized_keys");
-    let original = "ssh-ed25519 original-fixture\n";
-    if contention {
-        fs::create_dir_all(&lock_dir)?;
-        fs::write(&keys, original)?;
-    }
-    let script = include_str!("../servers/key.sh");
-    let output = fixture_command(home.path(), "key")
-        .args(["-c", &format!("{FIXTURE}{INSTALL_LOCK}{script}")])
-        .env("RC_TEST_LOCK", &lock_dir)
-        .env("RC_TEST_FLOCK_ERROR", error)
-        .output()?;
-    assert_eq!(
-        output.status.code(),
-        Some(if contention { 75 } else { 0 }),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(!home.path().join("flock-called").exists());
-    assert_eq!(lock_dir.is_dir(), contention);
-    assert_eq!(
-        fs::read_to_string(keys)?,
-        if contention {
-            original
-        } else {
-            "\nssh-ed25519 fixture\n"
-        }
-    );
-    Ok(())
-}
 
 #[test]
 fn package_installers_never_call_flock_or_global_sync() -> std::io::Result<()> {

@@ -16,55 +16,11 @@ impl LocalStore {
         Ok(tx)
     }
 
-    /// Omitted options preserve the saved values; callers never write a read snapshot back.
-    pub(crate) async fn set_ssh_options(
-        &self,
-        id: &str,
-        identity: Option<&Path>,
-        config: Option<&Path>,
-    ) -> Result<()> {
+    /// An omitted config preserves the saved path.
+    pub(crate) async fn set_ssh_options(&self, id: &str, config: Option<&Path>) -> Result<()> {
         let mut tx = self.access_write(id).await?;
-        sqlx::query(
-            "UPDATE server_access SET identity_file=coalesce(?,identity_file),
-             ssh_config=coalesce(?,ssh_config) WHERE server=?",
-        )
-        .bind(identity.map(|p| p.to_string_lossy().into_owned()))
-        .bind(config.map(|p| p.to_string_lossy().into_owned()))
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub(crate) async fn replace_identity(
-        &self,
-        id: &str,
-        expected: Option<&Path>,
-        next: Option<&Path>,
-    ) -> Result<()> {
-        let mut tx = self.access_write(id).await?;
-        let count = sqlx::query(
-            "UPDATE server_access SET identity_file=? WHERE server=? AND identity_file IS ?",
-        )
-        .bind(next.map(|p| p.to_string_lossy().into_owned()))
-        .bind(id)
-        .bind(expected.map(|p| p.to_string_lossy().into_owned()))
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if count != 1 {
-            return Err(ClientError::RevisionConflict);
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub(crate) async fn set_managed_key(&self, id: &str, path: &Path, public: &str) -> Result<()> {
-        let mut tx = self.access_write(id).await?;
-        sqlx::query("UPDATE server_access SET identity_file=?,managed_public_key=? WHERE server=?")
-            .bind(path.to_string_lossy().into_owned())
-            .bind(public)
+        sqlx::query("UPDATE server_access SET ssh_config=coalesce(?,ssh_config) WHERE server=?")
+            .bind(config.map(|p| p.to_string_lossy().into_owned()))
             .bind(id)
             .execute(&mut *tx)
             .await?;

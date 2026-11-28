@@ -72,31 +72,23 @@ fn drop_file(window: WebviewWindow, name: String, x: f64, y: f64, phase: DragPha
 async fn register_ssh(
     window: WebviewWindow,
     state: State<'_, AppState>,
-    port: u16,
+    address: String,
     name: Option<String>,
-    identity: Option<String>,
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let codex = std::env::var_os("REMOTE_CODEX_E2E_CODEX").map(PathBuf::from);
-        let identity = identity.map(PathBuf::from);
         state
             .window(&window)?
             .client
-            .register_desktop_fixture(
-                &run_dir()?,
-                port,
-                codex.as_deref(),
-                name.as_deref(),
-                identity.as_deref(),
-            )
+            .register_desktop_fixture(&run_dir()?, &address, codex.as_deref(), name.as_deref())
             .await?;
         state.changed();
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (window, state, port, name, identity);
+        let _ = (window, state, address, name);
         Err(Error::new(
             "E2E_SSH",
             "The loopback SSH fixture requires macOS.",

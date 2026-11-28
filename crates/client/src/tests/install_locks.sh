@@ -78,11 +78,6 @@ sync() {
     esac
 }
 
-touch() {
-    test -d "$RC_TEST_LOCK" || return 2
-    command touch "$@"
-}
-
 RC_ROOT="$HOME/root"
 mkdir -p "$RC_ROOT"
 case "$RC_TEST_FIXTURE" in
@@ -109,15 +104,8 @@ case "$RC_TEST_FIXTURE" in
         RC_SHA256=$(sha256sum "$RC_ARCHIVE")
         RC_SHA256=${RC_SHA256%% *}
         ;;
-    key)
-        sleep() { :; }
-        RC_PUBLIC='ssh-ed25519 fixture'
-        RC_REVOKE=0
-        ;;
 esac
 
-if test "$RC_TEST_FIXTURE" != key; then
-    RC_FIXTURE_PARENT="$HOME/$RC_TEST_TARGET_PARENT"
-    mkdir -p "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-active" "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
-    command touch -t 200001010000 "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
-fi
+RC_FIXTURE_PARENT="$HOME/$RC_TEST_TARGET_PARENT"
+mkdir -p "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-active" "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+touch -t 200001010000 "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"

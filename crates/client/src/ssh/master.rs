@@ -66,18 +66,6 @@ pub(super) async fn start(
     interactive: bool,
 ) -> Result<Master> {
     let (mut command, askpass) = prepare_command(options, endpoint, interactive).await?;
-    let identity = options
-        .identity_file
-        .as_deref()
-        .filter(|_| options.verify_identity_only);
-    // OpenSSH can still try IdentityFile entries from config. Keep its local
-    // authentication trace separate from proxy and remote stderr.
-    let identity_log = identity
-        .map(|_| tempfile::NamedTempFile::new())
-        .transpose()?;
-    if let Some(log) = &identity_log {
-        command.args(["-vv", "-E"]).arg(log.path());
-    }
     let password_only = options
         .credentials
         .as_ref()
@@ -134,37 +122,20 @@ pub(super) async fn start(
         });
     loop {
         if let Some(status) = master.child.try_wait()? {
-            let mut detail = match master.diagnostic.take() {
+            let detail = match master.diagnostic.take() {
                 Some(task) => task.await.unwrap_or_default(),
                 None => String::new(),
             };
             if askpass.as_ref().is_some_and(Askpass::failed) {
                 return Err(ClientError::Credentials);
             }
-            if let Some(log) = &identity_log
-                && let Ok(bytes) = std::fs::read(log.path())
-            {
-                detail.push_str(&String::from_utf8_lossy(&bytes));
-            }
             let error = classify(status.code().unwrap_or(255), &detail);
             let saved_password_used = askpass.as_ref().is_some_and(Askpass::saved_password_used);
             return Err(map_auth_error(error, saved_password_used));
         }
         if socket.try_exists()? {
-            let verified_key = if let Some((identity, log)) = identity.zip(identity_log.as_ref()) {
-                let detail = std::fs::read(log.path())?;
-                Some(candidate_key_used(
-                    &String::from_utf8_lossy(&detail),
-                    identity,
-                ))
-            } else {
-                None
-            };
-            if let Err(error) = verify_candidate_auth(
-                password_only,
-                askpass.as_ref().is_some_and(Askpass::saved_password_used),
-                verified_key,
-            ) {
+            let saved_password_used = askpass.as_ref().is_some_and(Askpass::saved_password_used);
+            if let Err(error) = verify_candidate_password(password_only, saved_password_used) {
                 master.stop().await?;
                 return Err(error);
             }
@@ -178,61 +149,15 @@ pub(super) async fn start(
     }
 }
 
-fn verify_candidate_auth(
-    password_only: bool,
-    saved_password_used: bool,
-    verified_key: Option<bool>,
-) -> Result<()> {
-    let message = if password_only && !saved_password_used {
-        "SSH server did not authenticate the candidate password"
-    } else if verified_key == Some(false) {
-        "SSH server did not authenticate the candidate private key"
-    } else {
-        return Ok(());
-    };
-    Err(Fault::new("SSH_AUTH_REQUIRED", message).into())
-}
-
-fn candidate_key_used(detail: &str, identity: &Path) -> bool {
-    let identity = identity.to_string_lossy();
-    let mut candidate = false;
-    let mut candidate_partial = false;
-    for line in detail.lines() {
-        if let Some(path) = line.strip_prefix("debug1: Trying private key: ") {
-            candidate = path == identity;
-        } else if line.starts_with("debug1: Offering public key: ")
-            || line.starts_with("debug1: Next authentication method: ")
-        {
-            candidate = false;
-        } else if let Some(accepted) = line.strip_prefix("debug1: Server accepts key: ") {
-            // The key type and fingerprint follow the path, which may contain spaces.
-            candidate = accepted
-                .rsplit_once(" SHA256:")
-                .and_then(|(path_and_type, _)| path_and_type.rsplit_once(' '))
-                .is_some_and(|(path, _)| path == identity);
-        } else if let Some(signer) = line
-            .strip_prefix("debug2: sign_and_send_pubkey: using private key \"")
-            .and_then(|signer| signer.strip_suffix("\" for certificate"))
-        {
-            candidate = signer == identity;
-        } else if matches!(
-            line.strip_prefix("debug1: ").unwrap_or(line),
-            "Authenticated with partial success."
-                | "Authenticated using \"publickey\" with partial success."
-        ) {
-            candidate_partial |= candidate;
-        } else if line.starts_with("Authenticated to ") && line.ends_with(" using \"publickey\".")
-            || line == "debug1: Authentication succeeded (publickey)."
-        {
-            return candidate || candidate_partial;
-        } else if line.starts_with("Authenticated to ")
-            && line.ends_with(" using \"keyboard-interactive\".")
-            || line == "debug1: Authentication succeeded (keyboard-interactive)."
-        {
-            return candidate_partial;
-        }
+fn verify_candidate_password(password_only: bool, saved_password_used: bool) -> Result<()> {
+    if password_only && !saved_password_used {
+        return Err(Fault::new(
+            "SSH_AUTH_REQUIRED",
+            "SSH server did not authenticate the candidate password",
+        )
+        .into());
     }
-    false
+    Ok(())
 }
 
 fn map_auth_error(error: ClientError, saved_password_used: bool) -> ClientError {

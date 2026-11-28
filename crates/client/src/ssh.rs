@@ -27,7 +27,6 @@ mod windows;
 
 pub(crate) use process::{Reader, SshProcess, Writer};
 
-pub(crate) const INSTALL_LOCK: &str = include_str!("ssh/install_lock.sh");
 pub(crate) const SYNC_PATH: &str = include_str!("ssh/sync_path.sh");
 
 #[cfg(all(test, unix))]
@@ -58,10 +57,8 @@ pub(crate) struct SshTransport {
 pub(crate) struct ConnectOptions {
     pub(crate) interaction: Option<interaction::AuthenticationHandler>,
     pub(crate) config: Option<PathBuf>,
-    pub(crate) identity_file: Option<PathBuf>,
     pub(crate) batch: bool,
     pub(crate) credentials: Option<credentials::Credentials>,
-    pub(crate) verify_identity_only: bool,
 }
 
 impl ConnectOptions {
@@ -204,26 +201,6 @@ fn ssh_command(
     if options.batch && options.credentials.is_none() {
         command.args(["-o", "BatchMode=yes"]);
     }
-    if let Some(identity) = &options.identity_file {
-        if options.verify_identity_only {
-            command.args([
-                "-o",
-                "PreferredAuthentications=publickey,keyboard-interactive",
-                "-o",
-                "PubkeyAuthentication=yes",
-                "-o",
-                "PasswordAuthentication=no",
-                "-o",
-                "IdentityAgent=none",
-                "-o",
-                "FingerprintHash=sha256",
-            ]);
-        }
-        command
-            .arg("-i")
-            .arg(identity)
-            .args(["-o", "IdentitiesOnly=yes"]);
-    }
     if let Some(port) = endpoint.port() {
         command.arg("-p").arg(port.to_string());
     }
@@ -244,34 +221,6 @@ pub(crate) fn quote(value: &str) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn candidate_identity_verification_selects_public_key_authentication() -> Result<()> {
-        let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
-        for verify_identity_only in [false, true] {
-            let options = ConnectOptions {
-                identity_file: Some(PathBuf::from("candidate")),
-                verify_identity_only,
-                ..Default::default()
-            };
-            let command = ssh_command(&options, &endpoint, None);
-            let args: Vec<_> = command.as_std().get_args().collect();
-            for option in [
-                "PreferredAuthentications=publickey,keyboard-interactive",
-                "PubkeyAuthentication=yes",
-                "PasswordAuthentication=no",
-                "IdentityAgent=none",
-                "FingerprintHash=sha256",
-            ] {
-                assert_eq!(
-                    args.contains(&std::ffi::OsStr::new(option)),
-                    verify_identity_only
-                );
-            }
-            assert!(!args.contains(&std::ffi::OsStr::new("KbdInteractiveAuthentication=no")));
-        }
-        Ok(())
-    }
 
     #[tokio::test]
     async fn development_ssh_resolves_its_own_alias_host_keys_and_identity() -> Result<()> {

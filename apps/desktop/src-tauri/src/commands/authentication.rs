@@ -10,7 +10,6 @@ use tauri::{State, WebviewWindow};
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(crate) enum Change {
     ForgetPassword,
-    Identity { path: Option<String> },
 }
 #[tauri::command]
 pub(crate) async fn server_authentication(
@@ -23,12 +22,8 @@ pub(crate) async fn server_authentication(
     let context = state.window(&window)?;
     operation(&context, operation_id, async {
         let servers = context.client.servers();
-        match change {
-            Some(Change::ForgetPassword) => servers.forget_password(&name).await?,
-            Some(Change::Identity { path }) => {
-                servers.save_identity(&name, path.map(Into::into)).await?
-            }
-            None => {}
+        if let Some(Change::ForgetPassword) = change {
+            servers.forget_password(&name).await?;
         }
         Ok(servers.authentication(&name).await?)
     })

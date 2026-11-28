@@ -21,7 +21,7 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
     await $('button=Settings').waitForDisplayed();
     main = await browser.getWindowHandle();
     ssh = await loopbackSsh(run);
-    await invokeWindow(main, 'plugin:desktop-fixtures|register_ssh', { port: ssh.port });
+    await invokeWindow(main, 'plugin:desktop-fixtures|register_ssh', { address: ssh.address });
     await invokeWindow(main, 'workspace_open', { operationId: crypto.randomUUID(), server, path: ssh.workspace });
     windowLabel = await invokeWindow<string>(main, 'new_window', {
       target: { kind: 'workspace', server, path: ssh.workspace },
@@ -51,9 +51,8 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
     await browser.switchToWindow(main);
     try {
       await invokeWindow(main, 'plugin:desktop-fixtures|register_ssh', {
-        port: ssh.promptPort,
+        address: ssh.promptAddress,
         name,
-        identity: ssh.lockedKey,
       });
       const dialog = () => $('[role="dialog"]');
       const unlockKey = async () => {

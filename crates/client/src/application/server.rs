@@ -1,9 +1,8 @@
 use super::{Client, ServerStatus};
 #[cfg(unix)]
 use crate::ssh::{ConnectOptions, SshTransport};
-use crate::{ClientError, Result, connection::SshEndpoint, remote::Remote, servers};
+use crate::{ClientError, Result, connection::SshEndpoint, servers};
 use serde::Serialize;
-use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Stdio;
 
@@ -32,8 +31,6 @@ pub struct AddServer {
     pub address: String,
     pub port: Option<u16>,
     pub settings: Vec<(String, String)>,
-    pub identity: Option<PathBuf>,
-    pub install_key: bool,
     /// Save this password in the local OS vault after verifying it with SSH.
     pub password: Option<zeroize::Zeroizing<String>>,
 }
@@ -108,11 +105,6 @@ impl ServerService {
             state.options.check_ssh_password_saving()?;
         }
         SshEndpoint::parse(&request.address, request.port)?;
-        if request.install_key && !state.options.interactive {
-            return Err(ClientError::Argument(
-                "install-key requires an interactive terminal; supply an existing identity for unattended initialization",
-            ));
-        }
         if state.options.service.bytes.is_empty() {
             return Err(ClientError::Argument(
                 "service bundle missing; follow Build from source in CONTRIBUTING.md",
@@ -131,9 +123,7 @@ impl ServerService {
                     address: &request.address,
                     port: request.port,
                     settings: &request.settings,
-                    identity: request.identity,
                     ssh_config: state.options.ssh_config.clone(),
-                    install_key: request.install_key,
                     interactive: state.options.interactive,
                     use_saved_passwords: !state.options.disable_saved_ssh_passwords,
                     password: request.password,
@@ -246,7 +236,7 @@ impl ServerService {
         Ok(trusted)
     }
 
-    pub async fn remove(&self, name: &str, revoke_key: bool) -> Result<()> {
+    pub async fn remove(&self, name: &str) -> Result<()> {
         let state = &self.client.0;
         let record = state.store.find_connection(name).await?;
         let _lock = crate::workspace_lock::WorkspaceLock::acquire(
@@ -255,19 +245,6 @@ impl ServerService {
             None,
             true,
         )?;
-        if revoke_key {
-            let remote = Remote::connect_running(
-                &state.store,
-                record.clone(),
-                state.options.ssh_config.clone(),
-                !state.options.interactive,
-                !state.options.disable_saved_ssh_passwords,
-            )
-            .await?;
-            let result = servers::keys::revoke(&remote.ssh, &record.endpoint, &remote.access).await;
-            remote.close().await?;
-            result?;
-        }
         state.store.remove_server(&record.id).await?;
         let eviction = state.connections.evict_connection(&record.id).await;
         state.cleanup_credentials().await;
@@ -308,9 +285,7 @@ impl ServerService {
             ConnectOptions {
                 interaction: crate::ssh::interaction::current(),
                 config: state.options.ssh_config.clone().or(access.ssh_config),
-                identity_file: access.identity_file,
                 batch: false,
-                verify_identity_only: false,
                 credentials: (!state.options.disable_saved_ssh_passwords)
                     .then(|| crate::ssh::credentials::Credentials::saved(&state.store, &record.id)),
             },

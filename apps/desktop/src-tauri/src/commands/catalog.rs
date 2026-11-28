@@ -108,7 +108,6 @@ pub(crate) struct ServerInput {
     name: String,
     address: String,
     port: Option<u16>,
-    identity: Option<String>,
     settings: Vec<(String, String)>,
 }
 #[tauri::command]
@@ -127,9 +126,7 @@ pub(crate) async fn server_save(
                 name: input.name,
                 address: input.address,
                 port: input.port,
-                identity: input.identity.filter(|s| !s.is_empty()).map(Into::into),
                 password: None,
-                install_key: false,
                 settings: input.settings,
             })
             .await?)
@@ -204,7 +201,7 @@ pub(crate) async fn server_remove(
     let server = servers.find(&name).await?;
     let windows = state.window_snapshot()?;
     close_server_files(&windows, &name).await?;
-    servers.remove(&name, false).await?;
+    servers.remove(&name).await?;
     synchronize_server_caches(&windows, Some(&context), &server.id, None).await?;
     state.broadcast(Event::ServerInvalidated {
         server: name,

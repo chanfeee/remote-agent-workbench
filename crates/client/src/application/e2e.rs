@@ -7,23 +7,14 @@ impl Client {
     pub async fn register_desktop_fixture(
         &self,
         run: &Path,
-        port: u16,
+        address: &str,
         codex: Option<&Path>,
         name: Option<&str>,
-        identity: Option<&Path>,
     ) -> Result<()> {
         let store = &self.0.store;
-        let endpoint = SshEndpoint::parse("127.0.0.1", Some(port))?;
+        let endpoint = SshEndpoint::parse(address, None)?;
         let record = store
             .save_connection(&endpoint, Some(name.unwrap_or("Fixture SSH")))
-            .await?;
-        let default_identity = run.join("fixture-ssh/client");
-        store
-            .set_ssh_options(
-                &record.id,
-                Some(identity.unwrap_or(&default_identity)),
-                None,
-            )
             .await?;
         // Keep the versioned path expected for an already-provisioned server.
         // The fixture uses the host build of the same service over real OpenSSH.

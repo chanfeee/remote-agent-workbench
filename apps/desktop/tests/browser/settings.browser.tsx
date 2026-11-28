@@ -70,8 +70,9 @@ it('validates required server fields and saves a direct connection without a pro
   expect(invoke).not.toHaveBeenCalled();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
   await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
-  await expect.element(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue(22);
+  await expect.element(page.getByRole('spinbutton', { name: /^Port/ })).toHaveValue(null);
   await expect.element(page.getByLabelText(/Password/)).not.toBeInTheDocument();
+  await expect.element(page.getByRole('textbox', { name: /^SSH key/ })).not.toBeInTheDocument();
   await expect.element(page.getByRole('textbox', { name: 'Remote proxy URL' })).not.toBeInTheDocument();
   await add.click();
   await expect.poll(() => saved.mock.calls.length).toBe(1);
@@ -80,8 +81,7 @@ it('validates required server fields and saves a direct connection without a pro
     input: {
       name: 'Fixture server',
       address: 'tester@fixture.invalid',
-      port: 22,
-      identity: null,
+      port: null,
       settings: expect.arrayContaining([['proxy.mode', 'direct']]),
     },
   });
@@ -135,7 +135,7 @@ it('updates the server name, address and port and retries a failed settings patc
       }
       return { saved_revision: 7, applied_revision: 7, items: [] };
     }
-    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_authentication') return { password_saved: false };
     if (command === 'server_update') return updated;
     throw new Error('Unexpected mock bridge command: ' + command);
   });
@@ -146,7 +146,7 @@ it('updates the server name, address and port and retries a failed settings patc
   await expect.element(save).toBeEnabled();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(' Renamed fixture ');
   await page.getByRole('textbox', { name: 'SSH address' }).fill(' next-tester@next-fixture.invalid ');
-  await page.getByRole('spinbutton', { name: 'Port' }).fill('2222');
+  await page.getByRole('spinbutton', { name: /^Port/ }).fill('2222');
   await page.getByRole('spinbutton', { name: /^Retry attempts/ }).fill('5');
   await save.click();
   await expect.element(page.getByRole('alert')).toHaveTextContent('Fixture settings save failed');
@@ -165,12 +165,12 @@ it('updates the server name, address and port and retries a failed settings patc
   ]);
 });
 
-it('renames a server with an implicit SSH port without saving an empty settings patch', async () => {
-  const original = { ...server, endpoint: { ...server.endpoint, port: null } };
-  const updated = { ...original, name: 'Renamed fixture' };
+it.each([null, 2222])('renames a server with port %s and saves a blank port as null', async (port) => {
+  const original = { ...server, endpoint: { ...server.endpoint, port } };
+  const updated = { ...server, name: 'Renamed fixture', endpoint: { ...server.endpoint, port: null } };
   invoke.mockImplementation(async (command) => {
     if (command === 'server_config') return { saved_revision: 7, applied_revision: 7, items: [] };
-    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_authentication') return { password_saved: false };
     if (command === 'server_update') return updated;
     throw new Error('Unexpected mock bridge command: ' + command);
   });
@@ -178,7 +178,9 @@ it('renames a server with an implicit SSH port without saving an empty settings 
   render(<ServerDialog server={original} onClose={vi.fn()} onSaved={saved} />);
   const save = page.getByRole('button', { name: 'Save settings' });
   await expect.element(save).toBeEnabled();
-  await expect.element(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue(22);
+  const portInput = page.getByRole('spinbutton', { name: /^Port/ });
+  await expect.element(portInput).toHaveValue(port);
+  if (port !== null) await portInput.fill('');
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(updated.name);
   await save.click();
   await expect.poll(() => saved.mock.calls.length).toBe(1);
@@ -191,7 +193,7 @@ it('renames a server with an implicit SSH port without saving an empty settings 
 it('trusts the saved server and shows the session count beside the updated service data guidance', async () => {
   invoke.mockImplementation(async (command) => {
     if (command === 'server_config') return { saved_revision: 7, applied_revision: 7, items: [] };
-    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_authentication') return { password_saved: false };
     if (command === 'server_trust_identity')
       return { server: server.name, identity: 'new-identity', rebound_sessions: 2 };
     throw new Error('Unexpected mock bridge command: ' + command);
@@ -235,7 +237,7 @@ it('keeps the workspace handle on a rejected edit and opens a fresh handle after
       case 'server_config':
         return { saved_revision: 7, applied_revision: 7, items: [] };
       case 'server_authentication':
-        return { identity: null, password_saved: false };
+        return { password_saved: false };
       case 'server_update':
         if (args && 'address' in args && args.address === 'invalid address') throw new Error('Invalid SSH address');
         edited = true;
@@ -298,7 +300,7 @@ for (const rename of ['settings', 'broadcast'] as const) {
         case 'transfer_list':
           return [];
         case 'server_authentication':
-          return { identity: null, password_saved: false };
+          return { password_saved: false };
         case 'server_config':
           return { saved_revision: 7, applied_revision: 7, items: [] };
         case 'server_update':

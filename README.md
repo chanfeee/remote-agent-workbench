@@ -186,8 +186,11 @@ Run `remote-codex --help` for additional options.
 remote-codex config list -n dev
 ```
 
-SSH keys, agents, and saved passwords are supported. Server proxy settings apply
-to remote commands; local Codex uses the local network configuration.
+Configure SSH hosts and identity files in your SSH config. Leave **Port** blank
+in Desktop or omit CLI `--port` to use the configured port. The CLI can save
+an SSH password with `remote-codex server auth -n dev`. Desktop asks for a
+password when SSH requires one. Server proxy settings apply to remote commands.
+Local Codex uses the local network configuration.
 
 **Remote Codex executable.** Reuse an existing installation by setting an absolute
 path on the remote server. In the desktop app, use **Remote Codex executable**

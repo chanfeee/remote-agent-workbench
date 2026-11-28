@@ -3,137 +3,11 @@ use super::*;
 #[test]
 fn password_verification_requires_candidate_delivery() {
     assert!(matches!(
-        verify_candidate_auth(true, false, None),
+        verify_candidate_password(true, false),
         Err(error) if error.code() == "SSH_AUTH_REQUIRED"
     ));
-    assert!(verify_candidate_auth(true, true, None).is_ok());
-    assert!(verify_candidate_auth(false, false, None).is_ok());
-}
-
-#[test]
-fn key_verification_requires_success_with_the_selected_file() {
-    let selected = Path::new("/keys/selected key");
-    let candidate =
-        "debug1: Server accepts key: /keys/selected key ED25519 SHA256:fixture explicit\n";
-    let other =
-        "debug1: Offering public key: /keys/selected key other ED25519 SHA256:other explicit\n";
-    let signed_certificate =
-        "debug2: sign_and_send_pubkey: using private key \"/keys/selected key\" for certificate\n";
-    let accepted = "Authenticated to fixture.invalid using \"publickey\".";
-    assert!(candidate_key_used(
-        &format!("{candidate}{accepted}"),
-        selected
-    ));
-    assert!(!candidate_key_used(
-        &format!("{candidate}{other}{accepted}"),
-        selected
-    ));
-    assert!(!candidate_key_used(candidate, selected));
-    assert!(candidate_key_used(
-        &format!("{other}{signed_certificate}{accepted}"),
-        selected
-    ));
-    assert!(!candidate_key_used(
-        "Authenticated to fixture.invalid using \"none\".",
-        selected
-    ));
-}
-
-#[test]
-fn key_verification_requires_candidate_proof_before_mfa_finishes() {
-    let selected = Path::new("/keys/selected key");
-    let candidate = "debug1: Trying private key: /keys/selected key";
-    let other = "debug1: Server accepts key: /keys/fallback ED25519 SHA256:other explicit";
-    let offered = "debug1: Offering public key: /keys/fallback ED25519 SHA256:other explicit";
-    let keyboard = "Authenticated to fixture.invalid using \"keyboard-interactive\".";
-    let partial = "Authenticated using \"publickey\" with partial success.";
-    let legacy = "Authenticated with partial success.";
-    let next = "debug1: Next authentication method: keyboard-interactive";
-    for (trace, verified) in [
-        (
-            format!("{candidate}\n{partial}\n{offered}\n{keyboard}"),
-            true,
-        ),
-        (
-            format!(
-                "{candidate}\n{legacy}\ndebug1: Authentication succeeded (keyboard-interactive)."
-            ),
-            true,
-        ),
-        (
-            format!("{candidate}\n{offered}\n{other}\n{partial}\n{keyboard}"),
-            false,
-        ),
-        (format!("{candidate}\n{next}\n{legacy}\n{keyboard}"), false),
-        (keyboard.into(), false),
-        (
-            format!(
-                "{candidate}\n{offered}\n{other}\ndebug1: Authentication succeeded (publickey)."
-            ),
-            false,
-        ),
-    ] {
-        assert_eq!(candidate_key_used(&trace, selected), verified, "{trace}");
-    }
-}
-
-#[tokio::test]
-async fn save_identity_verifies_private_only_key_with_mfa() -> Result<()> {
-    use crate::application::{Client, ClientOptions};
-    let root = tempfile::tempdir()?;
-    let program = root.path().join("fake-ssh");
-    let key = root.path().join("candidate key");
-    assert!(
-        tokio::process::Command::new("ssh-keygen")
-            .args(["-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f"])
-            .arg(&key)
-            .status()
-            .await?
-            .success()
-    );
-    std::fs::remove_file(key.with_extension("pub"))?;
-    let client = Client::open(ClientOptions {
-        data_dir: Some(root.path().join("store")),
-        ssh_config: Some("/dev/null".into()),
-        ..Default::default()
-    })
-    .await?;
-    let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
-    let store = crate::store::LocalStore::open(&root.path().join("store")).await?;
-    store.save_connection(&endpoint, Some("fixture")).await?;
-    store.close().await;
-    test_executable(
-        &program,
-        r#"#!/bin/sh
-set -eu
-while test "$1" != --; do
-case "$1" in
-    -i) candidate=$2; shift ;;
-    -E) log=$2; shift ;;
-    -S) socket=$2; shift ;;
-    PreferredAuthentications=publickey,keyboard-interactive) mfa=1 ;;
-    KbdInteractiveAuthentication=no) exit 1 ;;
-esac
-shift
-done
-test "$mfa" = 1
-test -f "$candidate"
-test ! -e "$candidate.pub"
-printf 'debug1: Trying private key: %s\n' "$candidate" > "$log"
-printf '%s\n' 'Authenticated using "publickey" with partial success.' \
-'Authenticated to fixture.invalid using "keyboard-interactive".' >> "$log"
-: > "$socket"
-exec /bin/sleep 60
-"#,
-    )?;
-    let key = key.canonicalize()?;
-    let servers = client.servers();
-    TEST_SSH
-        .scope(program, servers.save_identity("fixture", Some(key.clone())))
-        .await?;
-    assert_eq!(servers.authentication("fixture").await?.identity, Some(key));
-    client.close().await;
-    Ok(())
+    assert!(verify_candidate_password(true, true).is_ok());
+    assert!(verify_candidate_password(false, false).is_ok());
 }
 
 #[tokio::test]
@@ -154,12 +28,15 @@ async fn disabled_saved_passwords_use_interactive_authentication() -> Result<()>
 set -eu
 while test "$1" != --; do
     case "$1" in
-        -G) printf '%s\n' 'hostname fixture.invalid' 'user fixture' 'port 22'; exit 0 ;;
+        -G) printf '%s\n' 'hostname target.fixture.invalid' 'user fixture' 'port 2222'; exit 0 ;;
         -S) socket=$2; shift ;;
+        Hostname=*|-l|-i|-p) exit 1 ;;
     esac
     shift
 done
-"$SSH_ASKPASS" "fixture@fixture.invalid's password: " > "$0.answer"
+test "$2" = fixture.invalid
+test "$SSH_ASKPASS_REQUIRE" = force
+"$SSH_ASKPASS" "fixture@target.fixture.invalid's password: " > "$0.answer"
 IFS= read -r answer < "$0.answer"
 test "$answer" = fixture-answer
 : > "$socket"
@@ -167,22 +44,17 @@ exec /bin/sleep 60
 "#,
     )?;
     let directory = root.path().join("store");
-    let endpoint = SshEndpoint::parse("fixture@fixture.invalid", None)?;
+    let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
     let ssh_config = Some("/dev/null".into());
-    let options = ConnectOptions {
-        config: ssh_config.clone(),
-        ..Default::default()
-    };
-    let target = TEST_SSH
-        .scope(
-            program.clone(),
-            crate::ssh::target::Target::resolve(&options, &endpoint),
-        )
-        .await?
-        .binding()?;
     let store = LocalStore::open(&directory).await?;
     let record = store.save_connection(&endpoint, Some("fixture")).await?;
-    // There is no matching vault item, so trying to resolve this row fails before SSH.
+    // Use an old port so the CLI proves it still checks the row's binding before vault access.
+    let target = crate::ssh::target::Target {
+        hostname: "target.fixture.invalid".into(),
+        user: "fixture".into(),
+        port: 2223,
+    }
+    .binding()?;
     let reference = SecretRef::new("missing-legacy-password")?;
     store
         .reserve_ssh_credential(&record.id, &reference, &target)
@@ -193,8 +65,8 @@ exec /bin/sleep 60
     store.close().await;
 
     let client = Client::open(ClientOptions {
-        data_dir: Some(directory),
-        ssh_config,
+        data_dir: Some(directory.clone()),
+        ssh_config: ssh_config.clone(),
         authentication: Some(Arc::new(|prompt| {
             assert!(matches!(prompt.kind, AuthenticationKind::Password));
             Box::pin(async { Ok(Some(Zeroizing::new("fixture-answer".into()))) })
@@ -205,9 +77,18 @@ exec /bin/sleep 60
     .await?;
     let servers = client.servers();
     assert!(servers.authentication("fixture").await?.password_saved);
-    TEST_SSH
-        .scope(program, servers.save_identity("fixture", None))
-        .await?;
+    let opened = TEST_SSH
+        .scope(
+            program.clone(),
+            client.workspaces().open("fixture", "/fixture"),
+        )
+        .await;
+    assert!(matches!(
+        opened,
+        Err(ClientError::Argument(
+            "service bundle missing; use a packaged remote-codex distribution"
+        ))
+    ));
     assert!(matches!(
         servers
             .save_password("fixture", Zeroizing::new("fixture-answer".into()))
@@ -218,6 +99,18 @@ exec /bin/sleep 60
     ));
     assert!(servers.authentication("fixture").await?.password_saved);
     client.close().await;
+
+    let cli = Client::open(ClientOptions {
+        data_dir: Some(directory),
+        ssh_config,
+        ..Default::default()
+    })
+    .await?;
+    let opened = TEST_SSH
+        .scope(program, cli.workspaces().open("fixture", "/fixture"))
+        .await;
+    assert!(matches!(opened, Err(error) if error.code() == "SSH_CREDENTIAL_TARGET_CHANGED"));
+    cli.close().await;
     Ok(())
 }
 
