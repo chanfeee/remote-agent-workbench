@@ -11,6 +11,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "crates/client/src/servers/deploy.sh"
+DEFAULT_ARTIFACT = ROOT / "target/x86_64-unknown-linux-musl/release/remote-codex-server"
+DEFAULT_IMAGES = ("ubuntu:24.04", "almalinux:9")
 MOUNT = "/fixture-service"
 PROTOCOL = 4
 
@@ -166,9 +168,9 @@ def exercise(guest, digest, replacement_digest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--docker-context", required=True, help="local Unix-socket Docker context")
-    parser.add_argument("--image", required=True, help="already available Linux image with GNU coreutils and flock")
-    parser.add_argument("artifact", type=Path, help="packaged remote-codex-server binary")
+    parser.add_argument("--docker-context", default="default", help="local Unix-socket Docker context (default: default)")
+    parser.add_argument("--image", help="test a single cached Linux image (default: ubuntu:24.04 and almalinux:9)")
+    parser.add_argument("artifact", type=Path, nargs="?", default=DEFAULT_ARTIFACT, help="packaged remote-codex-server binary")
     args = parser.parse_args()
     artifact = args.artifact.resolve(strict=True)
     contents = artifact.read_bytes()
@@ -177,8 +179,10 @@ def main():
     digest = hashlib.sha256(contents).hexdigest()
     # An ELF trailer changes the build digest while keeping the executable behavior deterministic.
     replacement = hashlib.sha256(contents + b"\0").hexdigest()
-    with disposable_guest(["docker", "--context", args.docker_context], args.image, artifact) as guest:
-        exercise(guest, digest, replacement)
+    docker = ["docker", "--context", args.docker_context]
+    for image in (args.image,) if args.image else DEFAULT_IMAGES:
+        with disposable_guest(docker, image, artifact) as guest:
+            exercise(guest, digest, replacement)
 
 
 if __name__ == "__main__":
