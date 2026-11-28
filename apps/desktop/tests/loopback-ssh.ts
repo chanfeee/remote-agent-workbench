@@ -39,8 +39,11 @@ export async function loopbackSsh(run: string) {
   const root = path.join(run, 'fixture-ssh');
   const workspace = path.join(root, 'workspace');
   const serviceState = path.join(root, 'service');
+  const remoteHome = path.join(root, 'home');
+  const codexHome = path.join(root, 'codex');
   mkdirSync(path.join(workspace, 'incoming'), { recursive: true, mode: 0o700 });
   mkdirSync(serviceState, { mode: 0o700 });
+  mkdirSync(remoteHome, { mode: 0o700 });
   writeFileSync(path.join(workspace, 'first.txt'), 'first fixture\n');
   const lockedKey = path.join(root, 'client-locked');
   const passphrase = 'fixture-passphrase';
@@ -66,6 +69,8 @@ export async function loopbackSsh(run: string) {
   );
   writeFileSync(authorized, keys.join(''), { mode: 0o600 });
   const config = path.join(root, 'sshd_config');
+  // The Codex npm launcher resolves Node through the SSH session's PATH.
+  const sshPath = `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`;
   writeFileSync(
     config,
     [
@@ -81,7 +86,7 @@ export async function loopbackSsh(run: string) {
       'PrintMotd no',
       'DisableForwarding yes',
       'PermitTTY no',
-      `SetEnv ZDOTDIR=${root} CODEX_HOME=${path.join(root, 'codex')}`,
+      `SetEnv ZDOTDIR=${root} CODEX_HOME=${codexHome} "PATH=${sshPath}"`,
     ].join('\n') + '\n',
     { mode: 0o600 },
   );
@@ -126,6 +131,7 @@ export async function loopbackSsh(run: string) {
       import.meta.url,
     );
     service = spawn(serviceBinary.pathname, ['--state', serviceState, 'serve'], {
+      env: { ...process.env, HOME: remoteHome, CODEX_HOME: codexHome },
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     service.stderr!.pipe(createWriteStream(artifactPath('fixture-service.log')));
