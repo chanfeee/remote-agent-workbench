@@ -4,7 +4,7 @@ use nix::{
     fcntl::{Flock, FlockArg},
 };
 use remote_codex_protocol::Fault;
-use remote_codex_server::{Result, paths, service::Service};
+use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -66,7 +66,7 @@ async fn run(args: Args) -> Result<()> {
     let socket = paths::socket(&root)?;
     match args.command {
         Action::Serve => {
-            let _lock = service_lock(&root, &socket)?;
+            let _lock = service_lock(&socket)?;
             if socket.exists() {
                 std::fs::remove_file(&socket)
                     .map_err(|_| fault("cannot replace stale service socket"))?;
@@ -92,24 +92,29 @@ async fn run(args: Args) -> Result<()> {
         Action::Ensure { json } => {
             use remote_codex_protocol::ServiceStart;
             use remote_codex_server::installation::Preparation;
-            let build = remote_codex_server::installation::build_id()?;
-            let identity =
-                match remote_codex_server::installation::prepare(&root, &socket, &build).await? {
-                    Preparation::Ready => {
-                        if json {
-                            print_status(&ServiceStart::Ready);
-                        }
+            let build = installation::build_id()?;
+            let mut preparation = installation::prepare(&root, &socket, &build).await?;
+            if matches!(preparation, Preparation::Start(None))
+                && let Some(legacy_xdg) = paths::xdg_runtime_socket(&root)
+            {
+                preparation = installation::prepare(&root, &legacy_xdg, &build).await?;
+            }
+            let identity = match preparation {
+                Preparation::Ready => {
+                    if json {
+                        print_status(&ServiceStart::Ready);
+                    }
+                    return Ok(());
+                }
+                Preparation::Waiting(activity) => {
+                    if json {
+                        print_status(&ServiceStart::Waiting(activity));
                         return Ok(());
                     }
-                    Preparation::Waiting(activity) => {
-                        if json {
-                            print_status(&ServiceStart::Waiting(activity));
-                            return Ok(());
-                        }
-                        return Err(activity.fault());
-                    }
-                    Preparation::Start(identity) => identity,
-                };
+                    return Err(activity.fault());
+                }
+                Preparation::Start(identity) => identity,
+            };
             let log = paths::file(&root.join("service.log"))?;
             let executable =
                 std::env::current_exe().map_err(|_| fault("cannot locate service executable"))?;
@@ -125,9 +130,7 @@ async fn run(args: Args) -> Result<()> {
                 .map_err(|_| fault("cannot launch remote service"))?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             loop {
-                if remote_codex_server::installation::ready(&socket, identity.as_deref(), &build)
-                    .await?
-                {
+                if installation::ready(&socket, identity.as_deref(), &build).await? {
                     if json {
                         print_status(&ServiceStart::Ready);
                     }
@@ -169,16 +172,9 @@ async fn run(args: Args) -> Result<()> {
     }
 }
 
-fn service_lock(root: &Path, socket: &Path) -> Result<Flock<File>> {
-    let file = paths::file(&root.join("service.lock"))?;
-    let lock = match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-        Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP)) => Flock::lock(
-            paths::file(&socket.with_extension("lock"))?,
-            FlockArg::LockExclusiveNonblock,
-        ),
-        result => result,
-    };
-    lock.map_err(|(_, error)| match error {
+fn service_lock(socket: &Path) -> Result<Flock<File>> {
+    let file = paths::file(&paths::host_lock(socket))?;
+    Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, error)| match error {
         Errno::EAGAIN => fault("another remote service owns this installation"),
         _ => fault(&format!(
             "cannot lock remote service installation ({error})"
@@ -192,4 +188,25 @@ fn fault(message: &str) -> Fault {
 
 fn print_status(status: &remote_codex_protocol::ServiceStart) {
     println!("{}", serde_json::json!(status));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_locks_are_independent_of_the_shared_installation_lock()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let first_host = tempfile::tempdir_in("/tmp")?;
+        let second_host = tempfile::tempdir_in("/tmp")?;
+        let socket = paths::socket(root.path())?;
+        let name = socket.file_name().ok_or("missing socket filename")?;
+        let shared_file = paths::file(&root.path().join("service.lock"))?;
+        let _shared_lock = Flock::lock(shared_file, FlockArg::LockExclusiveNonblock)
+            .map_err(|(_, error)| error)?;
+        let _first_lock = service_lock(&first_host.path().join(name))?;
+        let _second_lock = service_lock(&second_host.path().join(name))?;
+        Ok(())
+    }
 }

@@ -188,13 +188,16 @@ async fn idle_legacy_service_is_replaced_without_protocol_downgrade() -> TestRes
     let mut old = fixture.spawn(root.path(), &socket, &rejected).await?;
     let binary = env!("CARGO_BIN_EXE_remote-codex-server");
     let build = format!("{:x}", Sha256::digest(std::fs::read(binary)?));
-    let installation::Preparation::Start(identity) =
-        installation::prepare(root.path(), &socket, &build).await?
-    else {
+    // The supervisor is our child, so reap it while replacement waits for its PID to disappear.
+    let (preparation, exit) = tokio::join!(
+        installation::prepare(root.path(), &socket, &build),
+        tokio::time::timeout(Duration::from_secs(8), old.wait()),
+    );
+    let installation::Preparation::Start(identity) = preparation? else {
         return Err("idle legacy service was not replaced".into());
     };
     assert_eq!(identity.as_deref(), Some("preserved-identity"));
-    tokio::time::timeout(Duration::from_secs(3), old.wait()).await??;
+    exit??;
     let mut new = Command::new(binary)
         .arg("--state")
         .arg(root.path())

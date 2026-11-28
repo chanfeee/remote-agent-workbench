@@ -1,5 +1,11 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
 use crate::{Checked, Result, paths};
+use nix::{
+    errno::Errno,
+    fcntl::{Flock, FlockArg},
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
 use remote_codex_protocol::{Fault, Request, ServiceActivity};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -59,13 +65,19 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
     }
     replace_idle(
         root,
+        socket,
         hello.as_ref().map(|value| value.identity.as_str()),
         pid,
     )
     .await
 }
 
-async fn replace_idle(root: &Path, identity: Option<&str>, pid: i32) -> Result<Preparation> {
+async fn replace_idle(
+    root: &Path,
+    socket: &Path,
+    identity: Option<&str>,
+    pid: i32,
+) -> Result<Preparation> {
     use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
@@ -117,13 +129,23 @@ async fn replace_idle(root: &Path, identity: Option<&str>, pid: i32) -> Result<P
     let (channels, jobs): (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM execution_channels WHERE state='running'), (SELECT count(*) FROM jobs WHERE state IN ('starting','running'))")
         .fetch_one(&mut *tx).await.checked("SERVICE_UPDATE", "cannot inspect active execution")?;
     let transfer_file = paths::file(&root.join("transfer.lock"))?;
-    let transfer_lock =
-        nix::fcntl::Flock::lock(transfer_file, nix::fcntl::FlockArg::LockExclusiveNonblock);
-    if channels != 0 || jobs != 0 || transfer_lock.is_err() {
+    let (_transfer_lock, transfers) =
+        match Flock::lock(transfer_file, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => (Some(lock), 0),
+            Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP)) => (None, 0),
+            Err((_, Errno::EAGAIN)) => (None, 1),
+            Err((_, error)) => {
+                return Err(Fault::new(
+                    "SERVICE_UPDATE",
+                    &format!("cannot inspect active transfers ({error})"),
+                ));
+            }
+        };
+    if channels != 0 || jobs != 0 || transfers != 0 {
         let activity = ServiceActivity {
             channels,
             jobs,
-            transfers: i64::from(transfer_lock.is_err()),
+            transfers,
         };
         return if identity.is_none() {
             Err(activity.fault())
@@ -131,25 +153,32 @@ async fn replace_idle(root: &Path, identity: Option<&str>, pid: i32) -> Result<P
             Ok(Preparation::Waiting(activity))
         };
     }
-    let _transfer_lock = transfer_lock;
     if identity.is_none() {
         process::verify(root, pid)?;
     }
-    nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(pid),
-        nix::sys::signal::Signal::SIGTERM,
-    )
-    .checked("SERVICE_UPDATE", "cannot stop idle service")?;
+    let pid = Pid::from_raw(pid);
+    kill(pid, Signal::SIGTERM).checked("SERVICE_UPDATE", "cannot stop idle service")?;
+    let lock_path = paths::host_lock(socket);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
     loop {
-        let file = paths::file(&root.join("service.lock"))?;
-        if let Ok(lock) = nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock)
-        {
-            tx.commit()
-                .await
-                .checked("SERVICE_UPDATE", "cannot finish idle service replacement")?;
-            drop(lock);
-            return Ok(Preparation::Start(Some(stored)));
+        // A legacy daemon may hold only the shared installation lock.
+        if kill(pid, None) == Err(Errno::ESRCH) {
+            let file = paths::file(&lock_path)?;
+            match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+                Ok(_lock) => {
+                    tx.commit()
+                        .await
+                        .checked("SERVICE_UPDATE", "cannot finish idle service replacement")?;
+                    return Ok(Preparation::Start(Some(stored)));
+                }
+                Err((_, Errno::EAGAIN)) => {}
+                Err((_, error)) => {
+                    return Err(Fault::new(
+                        "SERVICE_UPDATE",
+                        &format!("cannot lock remote service installation ({error})"),
+                    ));
+                }
+            }
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(Fault::new(

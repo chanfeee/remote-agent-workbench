@@ -1,10 +1,9 @@
 use crate::{Checked, Result};
 use remote_codex_protocol::Fault;
-use rustix::fs::{Access, AtFlags, CWD, accessat};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -57,69 +56,69 @@ pub fn file(path: &Path) -> Result<fs::File> {
 }
 
 pub fn socket(root: &Path) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .checked("IO_ERROR", "service root does not exist")?;
-    let hash = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
-    let name = format!("{}.sock", &hash[..24]);
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR");
-    let directory = socket_dir(runtime.as_deref().map(Path::new), &name);
+    let name = socket_name(root)?;
+    let uid = nix::unistd::geteuid();
+    let directory = PathBuf::from(format!("/tmp/remote-codex-{uid}"));
     private(&directory)?;
     Ok(directory.join(name))
 }
 
-fn socket_dir(runtime: Option<&Path>, socket_name: &str) -> PathBuf {
-    let uid = nix::unistd::geteuid().as_raw();
-    if let Some(runtime) = runtime.filter(|path| path.is_absolute()) {
-        let directory = runtime.join("remote-codex");
-        // Leave room in the Unix socket address, which is 108 bytes on Linux.
-        if directory
-            .join(socket_name)
-            .as_os_str()
-            .as_encoded_bytes()
-            .len()
-            <= 100
-            && fs::metadata(runtime).is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
-            && accessat(
-                CWD,
-                runtime,
-                Access::WRITE_OK | Access::EXEC_OK,
-                AtFlags::EACCESS,
-            )
-            .is_ok()
-        {
-            return directory;
-        }
+pub fn xdg_runtime_socket(root: &Path) -> Option<PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    existing_xdg_socket(root, Path::new(&runtime))
+}
+
+pub fn host_lock(socket: &Path) -> PathBuf {
+    socket.with_extension("lock")
+}
+
+fn socket_name(root: &Path) -> Result<String> {
+    let root = root
+        .canonicalize()
+        .checked("IO_ERROR", "service root does not exist")?;
+    let hash = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
+    Ok(format!("{}.sock", &hash[..24]))
+}
+
+fn existing_xdg_socket(root: &Path, runtime: &Path) -> Option<PathBuf> {
+    if !runtime.is_absolute() {
+        return None;
     }
-    PathBuf::from(format!("/tmp/remote-codex-{uid}"))
+    let socket = runtime.join("remote-codex").join(socket_name(root).ok()?);
+    let meta = fs::symlink_metadata(&socket).ok()?;
+    (meta.file_type().is_socket() && meta.uid() == nix::unistd::geteuid().as_raw())
+        .then_some(socket)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const SOCKET: &str = "0123456789abcdef01234567.sock";
-
     #[test]
-    fn socket_dir_prefers_owned_runtime_directory() -> std::io::Result<()> {
+    fn xdg_runtime_socket_detects_an_existing_socket()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir()?;
         let runtime = tempfile::tempdir_in("/tmp")?;
+        let primary = socket(root.path())?;
+        let name = primary.file_name().ok_or("missing socket filename")?;
+        let directory = runtime.path().join("remote-codex");
+        let legacy = directory.join(name);
+        assert_eq!(existing_xdg_socket(root.path(), runtime.path()), None);
+        fs::create_dir(directory)?;
+        let _listener = UnixListener::bind(&legacy)?;
         assert_eq!(
-            socket_dir(Some(runtime.path()), SOCKET),
-            runtime.path().join("remote-codex")
+            existing_xdg_socket(root.path(), runtime.path()),
+            Some(legacy)
         );
-        Ok(())
-    }
-
-    #[test]
-    fn socket_dir_falls_back_for_missing_or_overlong_runtime() -> std::io::Result<()> {
-        let runtime = tempfile::tempdir_in("/tmp")?;
-        let missing = runtime.path().join("missing");
-        let overlong = runtime.path().join("x".repeat(100));
-        fs::create_dir(&overlong)?;
-        let fallback = PathBuf::from(format!("/tmp/remote-codex-{}", nix::unistd::geteuid()));
-        for candidate in [None, Some(missing.as_path()), Some(overlong.as_path())] {
-            assert_eq!(socket_dir(candidate, SOCKET), fallback);
-        }
+        assert_eq!(
+            primary.parent(),
+            Some(Path::new(&format!(
+                "/tmp/remote-codex-{}",
+                nix::unistd::geteuid()
+            )))
+        );
         Ok(())
     }
 }
