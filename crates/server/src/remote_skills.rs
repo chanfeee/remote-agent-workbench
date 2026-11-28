@@ -6,7 +6,9 @@ use remote_codex_protocol::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
+    fs,
     io::{self, Read},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -32,7 +34,7 @@ pub(crate) async fn list(workspace: Option<&str>) -> Result<RemoteSkillsCatalog>
             );
         }
         scan(
-            &home()?,
+            &Boundary::open(&home_path()?)?,
             RemoteSkillScope::RemoteUser,
             &mut catalog,
             &mut remaining,
@@ -47,42 +49,42 @@ pub(crate) async fn list(workspace: Option<&str>) -> Result<RemoteSkillsCatalog>
 }
 
 pub(crate) async fn user_config() -> Result<RemoteUserConfig> {
-    tokio::task::spawn_blocking(|| {
-        let home = home()?;
-        let config_path = home
-            .resolve(Path::new(".codex"))
-            .and_then(|directory| match directory {
-                Some(directory) => home.resolve(&directory.join("config.toml")),
-                None => Ok(None),
-            });
-        let config = match config_path.checked(
-            "REMOTE_USER_CONFIG",
-            "remote user config is inaccessible or escapes the home directory",
-        )? {
-            Some(actual) => Some(home.read(&actual, MAX_CONFIG_BYTES).checked(
-                "REMOTE_USER_CONFIG",
-                "remote user config must be a regular UTF-8 file up to 256 KiB",
-            )?),
-            None => None,
-        };
-        Ok(RemoteUserConfig {
-            path: home
-                .path
-                .to_str()
-                .ok_or_else(|| Fault::new("REMOTE_USER_CONFIG", "remote home is not UTF-8"))?
-                .to_owned(),
-            config,
-        })
-    })
-    .await
-    .checked("REMOTE_USER_CONFIG", "remote user config read stopped")?
+    tokio::task::spawn_blocking(|| read_user_config(&home_path()?))
+        .await
+        .checked("REMOTE_USER_CONFIG", "remote user config read stopped")?
 }
 
-fn home() -> Result<Boundary> {
-    let home = std::env::var_os("HOME")
+fn read_user_config(home: &Path) -> Result<RemoteUserConfig> {
+    const CODE: &str = "REMOTE_USER_CONFIG";
+    let home = home
+        .canonicalize()
+        .checked(CODE, "cannot resolve remote home")?;
+    let path = home
+        .to_str()
+        .ok_or_else(|| Fault::new(CODE, "remote home is not UTF-8"))?
+        .to_owned();
+    let config = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(home.join(".codex/config.toml"))
+    {
+        Ok(file) => Some(read_text(file, MAX_CONFIG_BYTES).checked(
+            CODE,
+            "remote user config must be a regular UTF-8 file up to 256 KiB",
+        )?),
+        Err(error) => match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => None,
+            _ => return Err(Fault::new(CODE, "cannot open remote user config")),
+        },
+    };
+    Ok(RemoteUserConfig { path, config })
+}
+
+fn home_path() -> Result<PathBuf> {
+    std::env::var_os("HOME")
         .filter(|path| Path::new(path).is_absolute())
-        .ok_or_else(|| Fault::new("REMOTE_HOME", "remote HOME must be an absolute directory"))?;
-    Boundary::open(Path::new(&home))
+        .map(PathBuf::from)
+        .ok_or_else(|| Fault::new("REMOTE_HOME", "remote HOME must be an absolute directory"))
 }
 
 // Read through the directory capability even after resolving links so a changed
@@ -97,55 +99,71 @@ impl Boundary {
         let path = path
             .canonicalize()
             .checked("REMOTE_SKILLS", "cannot resolve skill boundary")?;
-        let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority())
-            .checked("REMOTE_SKILLS", "cannot open skill boundary")?;
+        Self::open_canonical(path).checked("REMOTE_SKILLS", "cannot open skill boundary")
+    }
+
+    fn open_canonical(path: PathBuf) -> io::Result<Self> {
+        let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority())?;
         Ok(Self { path, dir })
     }
 
-    fn resolve(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+    fn canonical_entry(&self, path: &Path) -> io::Result<Option<PathBuf>> {
         match self.dir.symlink_metadata(path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+            Ok(_) => self.path.join(path).canonicalize().map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
         }
-        let actual = self.path.join(path).canonicalize()?;
+    }
+
+    fn relative(&self, actual: &Path) -> io::Result<PathBuf> {
         let relative = actual.strip_prefix(&self.path).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "path escapes discovery boundary",
             )
         })?;
-        Ok(Some(if relative.as_os_str().is_empty() {
+        Ok(if relative.as_os_str().is_empty() {
             ".".into()
         } else {
             relative.into()
-        }))
+        })
     }
 
-    fn read(&self, path: &Path, limit: u64) -> io::Result<String> {
-        let file = self.dir.open_with(
-            path,
-            OpenOptions::new()
-                .read(true)
-                .custom_flags(nix::libc::O_NONBLOCK),
-        )?;
-        let metadata = file.metadata()?;
-        let invalid = || {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "file is too large or not regular",
-            )
+    fn skills_root(
+        &self,
+        path: &Path,
+        scope: RemoteSkillScope,
+    ) -> io::Result<Option<(Option<Self>, PathBuf)>> {
+        let Some(actual) = self.canonical_entry(path)? else {
+            return Ok(None);
         };
-        if !metadata.is_file() || metadata.len() > limit {
-            return Err(invalid());
+        match self.relative(&actual) {
+            Ok(root) => Ok(Some((None, root.join("skills")))),
+            Err(_) if scope == RemoteSkillScope::RemoteUser => {
+                Ok(Some((Some(Self::open_canonical(actual)?), "skills".into())))
+            }
+            Err(error) => Err(error),
         }
-        let mut contents = String::new();
-        file.take(limit + 1).read_to_string(&mut contents)?;
-        if contents.len() as u64 > limit {
-            return Err(invalid());
-        }
-        Ok(contents)
     }
+}
+
+fn read_text(file: fs::File, limit: u64) -> io::Result<String> {
+    let metadata = file.metadata()?;
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file is too large or not regular",
+        )
+    };
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(invalid());
+    }
+    let mut contents = String::new();
+    file.take(limit + 1).read_to_string(&mut contents)?;
+    if contents.len() as u64 > limit {
+        return Err(invalid());
+    }
+    Ok(contents)
 }
 
 fn scan(
@@ -158,10 +176,13 @@ fn scan(
     let mut recorded = HashSet::new();
     for root in [".codex", ".agents"] {
         let root = Path::new(root);
-        let Some(root) = resolve(boundary, root, catalog) else {
+        let Some((external, skills)) =
+            warn_on_error(boundary, root, catalog, boundary.skills_root(root, scope))
+        else {
             continue;
         };
-        let mut queue = vec![root.join("skills")];
+        let boundary = external.as_ref().unwrap_or(boundary);
+        let mut queue = vec![skills];
         while let Some(path) = queue.pop() {
             if catalog.skills.len() == MAX_SKILLS {
                 return;
@@ -177,12 +198,12 @@ fn scan(
                     continue;
                 }
             }
-            if !visited.insert(dir.clone()) {
+            if !visited.insert((boundary.path.clone(), dir.clone())) {
                 continue;
             }
             let manifest = dir.join("SKILL.md");
             if let Some(actual) = resolve(boundary, &manifest, catalog) {
-                if recorded.insert(actual.clone()) {
+                if recorded.insert(boundary.path.join(&actual)) {
                     match read_skill(boundary, &actual, scope) {
                         Ok(skill) => catalog.skills.push(skill),
                         Err(error) => {
@@ -218,7 +239,19 @@ fn children(boundary: &Boundary, dir: &Path, remaining: &mut usize) -> io::Resul
 }
 
 fn resolve(boundary: &Boundary, path: &Path, catalog: &mut RemoteSkillsCatalog) -> Option<PathBuf> {
-    match boundary.resolve(path) {
+    let entry = boundary
+        .canonical_entry(path)
+        .and_then(|actual| actual.map(|actual| boundary.relative(&actual)).transpose());
+    warn_on_error(boundary, path, catalog, entry)
+}
+
+fn warn_on_error<T>(
+    boundary: &Boundary,
+    path: &Path,
+    catalog: &mut RemoteSkillsCatalog,
+    entry: io::Result<Option<T>>,
+) -> Option<T> {
+    match entry {
         Ok(path) => path,
         Err(error) => {
             warn(catalog, &boundary.path.join(path), &error.to_string());
@@ -239,7 +272,13 @@ fn read_skill(
     actual: &Path,
     scope: RemoteSkillScope,
 ) -> io::Result<RemoteSkill> {
-    let text = boundary.read(actual, MAX_SKILL_BYTES)?;
+    let file = boundary.dir.open_with(
+        actual,
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NONBLOCK),
+    )?;
+    let text = read_text(file.into_std(), MAX_SKILL_BYTES)?;
     let absolute = boundary.path.join(actual);
     let invalid = || {
         io::Error::new(
@@ -322,11 +361,103 @@ fn scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::symlink};
+    use std::os::unix::fs::symlink;
+
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn discovery_reads_manifests_and_skips_escaping_or_broken_links()
-    -> std::result::Result<(), Box<dyn std::error::Error>> {
+    fn user_config_follows_external_directory_and_file_links() -> TestResult {
+        let home = tempfile::tempdir()?;
+        let exterior = tempfile::tempdir()?;
+        let alias = exterior.path().join("home");
+        symlink(home.path(), &alias)?;
+        let codex = home.path().join(".codex");
+        let config = exterior.path().join("config.toml");
+        fs::write(&config, "model = 'test'\n")?;
+        symlink(exterior.path(), &codex)?;
+        let settings = read_user_config(&alias)?;
+        assert_eq!(Path::new(&settings.path), home.path().canonicalize()?);
+        assert_eq!(settings.config.as_deref(), Some("model = 'test'\n"));
+
+        fs::remove_file(&codex)?;
+        fs::create_dir(&codex)?;
+        symlink(config, codex.join("config.toml"))?;
+        assert_eq!(read_user_config(&alias)?.config, settings.config);
+        Ok(())
+    }
+
+    #[test]
+    fn missing_or_dangling_user_config_is_absent() -> TestResult {
+        let home = tempfile::tempdir()?;
+        let codex = home.path().join(".codex");
+        let missing = home.path().join("missing");
+        assert_eq!(read_user_config(home.path())?.config, None);
+        symlink(&missing, &codex)?;
+        assert_eq!(read_user_config(home.path())?.config, None);
+        fs::remove_file(&codex)?;
+        fs::write(&codex, "file instead of directory")?;
+        assert_eq!(read_user_config(home.path())?.config, None);
+        fs::remove_file(&codex)?;
+        fs::create_dir(&codex)?;
+        assert_eq!(read_user_config(home.path())?.config, None);
+        symlink(missing, codex.join("config.toml"))?;
+        assert_eq!(read_user_config(home.path())?.config, None);
+        Ok(())
+    }
+
+    #[test]
+    fn user_config_rejects_invalid_files() -> TestResult {
+        let home = tempfile::tempdir()?;
+        let path = home.path().join(".codex/config.toml");
+        fs::create_dir_all(&path)?;
+        let invalid = || {
+            assert!(
+                matches!(read_user_config(home.path()), Err(fault) if fault.code == "REMOTE_USER_CONFIG")
+            );
+        };
+        invalid();
+        fs::remove_dir(&path)?;
+        fs::write(&path, [0xff])?;
+        invalid();
+        fs::write(&path, vec![b'x'; MAX_CONFIG_BYTES as usize + 1])?;
+        invalid();
+        Ok(())
+    }
+
+    #[test]
+    fn user_discovery_confines_external_skill_roots() -> TestResult {
+        let home = tempfile::tempdir()?;
+        let exterior = tempfile::tempdir()?;
+        let skills = exterior.path().join("skills");
+        let manifest = skills.join("valid/SKILL.md");
+        fs::create_dir_all(skills.join("valid"))?;
+        fs::write(&manifest, "---\nname: valid\n---\n")?;
+        let private = home.path().join("private");
+        fs::create_dir(&private)?;
+        fs::write(private.join("SKILL.md"), "---\nname: private\n---\n")?;
+        symlink(private, skills.join("escape"))?;
+        for root in [".codex", ".agents"] {
+            symlink(exterior.path(), home.path().join(root))?;
+        }
+
+        let mut catalog = RemoteSkillsCatalog::default();
+        let boundary = Boundary::open(home.path())?;
+        let mut remaining = MAX_ENTRIES;
+        scan(
+            &boundary,
+            RemoteSkillScope::RemoteUser,
+            &mut catalog,
+            &mut remaining,
+        );
+        assert_eq!(catalog.skills.len(), 1);
+        assert_eq!(catalog.skills[0].scope, RemoteSkillScope::RemoteUser);
+        assert_eq!(Path::new(&catalog.skills[0].path), manifest.canonicalize()?);
+        assert_eq!(catalog.warnings.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn discovery_reads_manifests_and_skips_escaping_or_broken_links() -> TestResult {
         let workspace = tempfile::tempdir()?;
         let exterior = tempfile::tempdir()?;
         let root = workspace.path().join(".agents/skills");
@@ -340,6 +471,7 @@ mod tests {
             "---\nname: outside\n---\n",
         )?;
         symlink(exterior.path(), root.join("outside"))?;
+        symlink(exterior.path(), workspace.path().join(".codex"))?;
         symlink(root.join("absent"), root.join("broken"))?;
         symlink(root.join("group/valid"), root.join("alias"))?;
         let mut catalog = RemoteSkillsCatalog::default();
@@ -360,7 +492,7 @@ mod tests {
             Path::new(&skill.path),
             root.join("group/valid/SKILL.md").canonicalize()?
         );
-        assert_eq!(catalog.warnings.len(), 2);
+        assert_eq!(catalog.warnings.len(), 3);
         Ok(())
     }
 }
