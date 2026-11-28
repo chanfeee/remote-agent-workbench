@@ -38,7 +38,7 @@ pub use directory::DirectoryBrowser;
 pub use extensions::{ExtensionCatalog, ExtensionEntry, ExtensionSource};
 pub use files::{
     FileHandle, FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, MAX_ATTACHMENT_BYTES,
-    RemoveTreeResult, TextSearchPage,
+    RemoveTreeResult, TextSearchPage, validate_attachment_image, validate_attachment_image_header,
 };
 pub use native::{LoginStart, NativeHandle, NativeService, NativeStatus};
 pub use project_mcp::{ProjectMcpConfig, ProjectMcpServer};

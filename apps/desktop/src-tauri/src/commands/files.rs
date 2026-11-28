@@ -4,7 +4,9 @@ use crate::{
 };
 use remote_codex_client::application::*;
 use serde::Deserialize;
+use std::{io, path::PathBuf};
 use tauri::{Manager, State, WebviewWindow};
+use tokio::io::AsyncReadExt;
 
 #[tauri::command]
 pub(crate) async fn file_preview_read(
@@ -70,7 +72,6 @@ pub(crate) async fn file_upload_attachment(
     context: String,
     input: AttachmentInput,
 ) -> Result<Vec<String>> {
-    use tokio::io::AsyncReadExt;
     let owner = state.window(&window)?;
     let files = owner.files(&context)?;
     match input {
@@ -78,30 +79,64 @@ pub(crate) async fn file_upload_attachment(
             Ok(vec![files.upload_attachment(&name, &bytes).await?])
         }
         AttachmentInput::Drop { token } => {
-            let mut uploaded = Vec::new();
-            let unreadable = |_| Error::new("ATTACHMENT_READ", "Cannot read the dropped image.");
-            for path in owner.grants.take(&token)? {
-                let name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or_else(|| {
-                        Error::new("ATTACHMENT_NAME", "This image filename is not supported.")
-                    })?;
-                let metadata = tokio::fs::metadata(&path).await.map_err(unreadable)?;
-                if !metadata.is_file() || metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
-                    return Err(Error::new("ATTACHMENT_SIZE", "Choose images up to 4 MiB."));
+            let attachments = validate_dropped_attachments(owner.grants.take(&token)?).await?;
+            let mut uploaded = Vec::with_capacity(attachments.len());
+            let result = async {
+                for (path, name) in attachments {
+                    let file = tokio::fs::File::open(path)
+                        .await
+                        .map_err(attachment_read_error)?;
+                    let mut bytes = Vec::new();
+                    file.take(MAX_ATTACHMENT_BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                        .await
+                        .map_err(attachment_read_error)?;
+                    uploaded.push(files.upload_attachment(&name, &bytes).await?);
                 }
-                let file = tokio::fs::File::open(&path).await.map_err(unreadable)?;
-                let mut bytes = Vec::with_capacity(metadata.len() as usize);
-                file.take(MAX_ATTACHMENT_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)
-                    .await
-                    .map_err(unreadable)?;
-                uploaded.push(files.upload_attachment(name, &bytes).await?);
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                for path in &uploaded {
+                    let _ = files.remove(path).await;
+                }
+                return Err(error);
             }
             Ok(uploaded)
         }
     }
+}
+
+fn attachment_read_error(_: io::Error) -> Error {
+    Error::new("ATTACHMENT_READ", "Cannot read the dropped image.")
+}
+
+async fn validate_dropped_attachments(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, String)>> {
+    let mut attachments = Vec::with_capacity(paths.len());
+    for path in paths {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| Error::new("ATTACHMENT_NAME", "This image filename is not supported."))?
+            .to_owned();
+        let metadata = tokio::fs::metadata(&path)
+            .await
+            .map_err(attachment_read_error)?;
+        if !metadata.is_file() || metadata.len() > MAX_ATTACHMENT_BYTES as u64 {
+            return Err(Error::new("ATTACHMENT_SIZE", "Choose images up to 4 MiB."));
+        }
+        let mut file = tokio::fs::File::open(&path)
+            .await
+            .map_err(attachment_read_error)?;
+        let mut header = [0; 12];
+        let header_len = metadata.len().min(header.len() as u64) as usize;
+        file.read_exact(&mut header[..header_len])
+            .await
+            .map_err(attachment_read_error)?;
+        validate_attachment_image_header(&header[..header_len], metadata.len())?;
+        attachments.push((path, name));
+    }
+    Ok(attachments)
 }
 
 #[tauri::command]
@@ -240,4 +275,30 @@ pub(crate) async fn file_remove_tree(
         .files(&context)?
         .remove_tree(path, expected_revision)
         .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn drop_prevalidation_rejects_a_mixed_batch() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rc-attachments-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&root).await?;
+        let valid = root.join("valid.png");
+        let invalid = root.join("invalid.png");
+        let validated = async {
+            tokio::fs::write(&valid, b"\x89PNG\r\n\x1a\n").await?;
+            tokio::fs::write(&invalid, b"not an image").await?;
+            let single = validate_dropped_attachments(vec![valid.clone()]).await?;
+            let mixed = validate_dropped_attachments(vec![valid.clone(), invalid]).await;
+            Ok::<_, Error>((single, mixed))
+        }
+        .await;
+        tokio::fs::remove_dir_all(root).await?;
+        let (single, mixed) = validated?;
+        assert_eq!(single, [(valid, "valid.png".into())]);
+        assert!(mixed.is_err());
+        Ok(())
+    }
 }

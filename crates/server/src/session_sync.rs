@@ -60,9 +60,7 @@ impl SessionSync {
                 self.upload(owner, token)?.write(*offset, bytes)?;
                 Ok(json!({}))
             }
-            Request::CommitSyncPush { token } => {
-                encode(self.take_upload(owner, token)?.commit()?)
-            }
+            Request::CommitSyncPush { token } => encode(self.take_upload(owner, token)?.commit()?),
             Request::CancelSyncPush { token } => {
                 self.take_upload(owner, token)?;
                 Ok(json!({}))
@@ -100,6 +98,7 @@ impl SessionSync {
         let dir = disk::root(root)?;
         {
             let _lock = paths.lock(&dir)?;
+            disk::reconcile(&dir, &paths)?;
             check_revision(paths.manifest(&dir)?.as_ref(), expected)?;
             disk::regular_file(&dir, &paths.rollout)?;
         }
@@ -163,12 +162,13 @@ impl Upload {
     }
 
     fn commit(mut self) -> Result<SyncedSessionManifest> {
+        let _lock = self.paths.lock(&self.dir)?;
+        disk::reconcile(&self.dir, &self.paths)?;
         self.staged
             .file
             .sync_all()
             .checked("SYNC_IO", "cannot flush staged rollout")?;
         disk::verify(&mut self.staged.file, &self.manifest)?;
-        let _lock = self.paths.lock(&self.dir)?;
         let current = self.paths.manifest(&self.dir)?;
         check_revision(current.as_ref(), self.expected)?;
         if disk::regular_file(&self.dir, &self.paths.rollout)?.is_some() != current.is_some() {
@@ -238,6 +238,7 @@ fn read(root: Option<&str>, id: &str, offset: u64, expected: Option<u64>) -> Res
     let paths = disk::Paths::new(id)?;
     let dir = disk::root(root)?;
     let _lock = paths.lock(&dir)?;
+    disk::reconcile(&dir, &paths)?;
     let manifest = paths.manifest(&dir)?;
     if expected.is_some() {
         check_revision(manifest.as_ref(), expected)?;

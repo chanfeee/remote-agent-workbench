@@ -1,4 +1,5 @@
 use super::*;
+use cap_std::fs::MetadataExt;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::symlink;
 
@@ -56,6 +57,16 @@ impl Fixture {
             .sync
             .dispatch("first", &Request::CommitSyncPush { token })?;
         serde_json::from_value(value).checked("TEST_RESPONSE", "invalid sync manifest")
+    }
+
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        expected_revision: Option<u64>,
+    ) -> Result<SyncedSessionManifest> {
+        let token = self.start(manifest(bytes), expected_revision)?;
+        self.write(&token, bytes)?;
+        self.commit(token)
     }
 
     fn read(&mut self, offset: u64, expected_revision: Option<u64>) -> Result<SyncChunk> {
@@ -130,6 +141,11 @@ fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
         received.extend(response.bytes);
     }
     assert_eq!(received, contents);
+    assert_fault(fixture.read(0, Some(2)), "SYNC_REVISION_CONFLICT");
+    assert_fault(
+        fixture.start(manifest(b"stale"), None),
+        "SYNC_REVISION_CONFLICT",
+    );
     assert!(
         fixture
             .read(contents.len() as u64, Some(1))?
@@ -141,13 +157,138 @@ fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
         .collect::<std::io::Result<std::collections::BTreeSet<_>>>()?;
     assert_eq!(
         files.into_iter().collect::<Vec<_>>(),
-        ["thread-1.manifest.json", "thread-1.rollout.jsonl"].map(std::ffi::OsString::from)
+        [
+            ".thread-1.sync.lock",
+            "thread-1.manifest.json",
+            "thread-1.rollout.jsonl"
+        ]
+        .map(std::ffi::OsString::from)
     );
     let raw = std::fs::read(std::path::Path::new(&fixture.dir).join("thread-1.manifest.json"))?;
     assert_eq!(
         serde_json::from_slice::<SyncedSessionManifest>(&raw)?,
         saved
     );
+    Ok(())
+}
+
+#[test]
+fn lock_is_exclusive_and_releases_on_drop() -> TestResult {
+    let fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let paths = disk::Paths::new("thread-1")?;
+    let lock = paths.lock(&dir)?;
+    assert_eq!(lock.metadata()?.mode() & 0o777, 0o600);
+    assert_fault(paths.lock(&dir), "SYNC_BUSY");
+    drop(lock);
+    assert!(dir.symlink_metadata(".thread-1.sync.lock")?.is_file());
+    let _lock = paths.lock(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn lock_releases_on_process_exit() -> TestResult {
+    const CHILD_DIR: &str = "REMOTE_CODEX_TEST_SYNC_LOCK_CHILD_DIR";
+    let paths = disk::Paths::new("thread-1")?;
+    if let Ok(path) = std::env::var(CHILD_DIR) {
+        let dir = disk::root(Some(&path))?;
+        let _lock = paths.lock(&dir)?;
+        std::process::exit(0);
+    }
+    let fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "session_sync::tests::lock_releases_on_process_exit",
+        ])
+        .env(CHILD_DIR, &fixture.dir)
+        .output()?;
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    assert!(dir.symlink_metadata(".thread-1.sync.lock")?.is_file());
+    let _lock = paths.lock(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn lock_rejects_symlinks_and_directories() -> TestResult {
+    let fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let paths = disk::Paths::new("thread-1")?;
+    let lock = ".thread-1.sync.lock";
+    symlink("missing", std::path::Path::new(&fixture.dir).join(lock))?;
+    assert_fault(paths.lock(&dir), "SYNC_INVALID_PATH");
+    dir.remove_file(lock)?;
+    dir.create_dir(lock)?;
+    assert_fault(paths.lock(&dir), "SYNC_INVALID_PATH");
+    Ok(())
+}
+
+#[test]
+fn reconciles_committed_rollout_with_leftover_backup() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture.push(b"old", None)?;
+    let saved = fixture.push(b"committed", Some(1))?;
+    let backup = std::path::Path::new(&fixture.dir).join(".thread-1.rollout.jsonl.previous");
+    std::fs::write(&backup, b"old")?;
+    let read = fixture.read(0, Some(2))?;
+    assert_eq!(read.manifest, saved);
+    assert_eq!(read.bytes, b"committed");
+    assert!(!backup.exists());
+    std::fs::write(&backup, b"old")?;
+    assert_eq!(fixture.push(b"new", Some(2))?.revision, 3);
+    assert!(!backup.exists());
+    Ok(())
+}
+
+#[test]
+fn reconciles_uncommitted_rollout_from_backup() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let saved = fixture.push(b"committed", None)?;
+    let dir = std::path::PathBuf::from(&fixture.dir);
+    let rollout = dir.join("thread-1.rollout.jsonl");
+    let backup = dir.join(".thread-1.rollout.jsonl.previous");
+    for uncommitted in [None, Some(b"uncommitted")] {
+        std::fs::rename(&rollout, &backup)?;
+        if let Some(bytes) = uncommitted {
+            std::fs::write(&rollout, bytes)?;
+        }
+        let read = fixture.read(0, Some(1))?;
+        assert_eq!(read.manifest, saved);
+        assert_eq!(read.bytes, b"committed");
+        assert_eq!(std::fs::read(&rollout)?, b"committed");
+        assert!(!backup.exists());
+    }
+    let token = fixture.start(manifest(b"next"), Some(1))?;
+    fixture.write(&token, b"next")?;
+    std::fs::rename(&rollout, &backup)?;
+    assert_eq!(fixture.commit(token)?.revision, 2);
+    assert_eq!(std::fs::read(&rollout)?, b"next");
+    assert!(!backup.exists());
+    Ok(())
+}
+
+#[test]
+fn leaves_unrecoverable_rollouts_in_place() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    fixture.push(b"committed", None)?;
+    let dir = std::path::PathBuf::from(&fixture.dir);
+    let backup = dir.join(".thread-1.rollout.jsonl.previous");
+    let rollout = dir.join("thread-1.rollout.jsonl");
+    std::fs::write(&backup, b"backup")?;
+    std::fs::write(&rollout, b"current")?;
+    for missing_manifest in [false, true] {
+        if missing_manifest {
+            std::fs::remove_file(dir.join("thread-1.manifest.json"))?;
+        }
+        assert_fault(fixture.read(0, None), "OPERATION_OUTCOME_UNKNOWN");
+        assert_eq!(std::fs::read(&backup)?, b"backup");
+        assert_eq!(std::fs::read(&rollout)?, b"current");
+    }
     Ok(())
 }
 

@@ -136,7 +136,7 @@ impl Files {
             FileRequest::CommitWrite { token } => {
                 self.stage(owner, workspace, token)?;
                 let stage = self.stages.remove(token).ok_or_else(missing)?;
-                Ok(json!({"revision":stage.commit(&mut self.revisions)?}))
+                Ok(json!({"revision":stage.commit(&dir, &mut self.revisions)?}))
             }
             FileRequest::CancelWrite { token } => {
                 self.stage(owner, workspace, token)?;

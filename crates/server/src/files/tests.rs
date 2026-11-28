@@ -57,6 +57,44 @@ fn staged_writes_preserve_conflicts_and_enforce_upload_ownership() -> TestResult
 }
 
 #[test]
+fn staged_write_rejects_a_moved_or_replaced_parent() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let workspace = root.path().to_str().ok_or("invalid test path")?;
+    let mut files = Files::default();
+    std::fs::create_dir(root.path().join("sub"))?;
+    let stage = files.dispatch(
+        "owner",
+        workspace,
+        &F::BeginWrite {
+            path: "sub/file.txt".into(),
+            revision: None,
+            length: 4,
+        },
+    )?;
+    let token = stage["token"].as_str().ok_or("missing token")?.to_owned();
+    files.dispatch(
+        "owner",
+        workspace,
+        &F::WriteChunk {
+            token: token.clone(),
+            offset: 0,
+            bytes: b"data".into(),
+        },
+    )?;
+    let moved = root.path().join("moved_sub");
+    std::fs::rename(root.path().join("sub"), &moved)?;
+    std::fs::create_dir(root.path().join("sub"))?;
+    assert!(
+        files
+            .dispatch("owner", workspace, &F::CommitWrite { token })
+            .is_err_and(|error| error.code == "FILE_CONFLICT")
+    );
+    assert_eq!(std::fs::read_dir(&moved)?.count(), 0);
+    assert_eq!(std::fs::read_dir(root.path().join("sub"))?.count(), 0);
+    Ok(())
+}
+
+#[test]
 fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().to_str().ok_or("invalid path")?;

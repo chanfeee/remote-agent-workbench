@@ -212,8 +212,8 @@ impl Stream {
             snapshot: Box::new(snapshot),
             pending_controls: self.replay.controls(),
         };
-        // A checkpoint is an out-of-band recovery frame. Reserve the entire byte
-        // window if reliable controls make it larger than the batch budget.
+        // Replay bounds pending controls separately from the snapshot. Charge
+        // the full byte window if the recovery frame exceeds the batch budget.
         let bytes = wire_size(&event)?.min(MAX_BYTES);
         Ok((through, event, bytes))
     }

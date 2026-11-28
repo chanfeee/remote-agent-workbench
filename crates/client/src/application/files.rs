@@ -14,6 +14,54 @@ use std::sync::{
 
 pub const MAX_ATTACHMENT_BYTES: usize = remote_codex_protocol::MAX_TEXT_FILE;
 
+pub fn validate_attachment_image_header(header: &[u8], len: u64) -> Result<&'static str> {
+    if len > MAX_ATTACHMENT_BYTES as u64 {
+        return Err(ClientError::Argument("Images must be 4 MiB or smaller."));
+    }
+    match header {
+        [137, b'P', b'N', b'G', 13, 10, 26, 10, ..] => Ok("png"),
+        [255, 216, 255, ..] => Ok("jpg"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Ok("webp"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Ok("gif"),
+        _ => Err(ClientError::Argument(
+            "Choose a PNG, JPEG, WebP, or GIF image.",
+        )),
+    }
+}
+
+pub fn validate_attachment_image(bytes: &[u8]) -> Result<&'static str> {
+    validate_attachment_image_header(bytes, bytes.len() as u64)
+}
+
+fn attachment_stem(name: &str) -> String {
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .chars()
+        .take(80)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 /// Access to one remote directory, independent of saved workspaces.
 #[derive(Clone)]
 pub struct FileHandle(Arc<FileOwner>);
@@ -160,34 +208,7 @@ impl FileHandle {
     }
 
     pub async fn upload_attachment(&self, name: &str, bytes: &[u8]) -> Result<String> {
-        let extension = match bytes {
-            [137, b'P', b'N', b'G', 13, 10, 26, 10, ..] => "png",
-            [255, 216, 255, ..] => "jpg",
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => "webp",
-            [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => "gif",
-            _ => {
-                return Err(ClientError::Argument(
-                    "Choose a PNG, JPEG, WebP, or GIF image.",
-                ));
-            }
-        };
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
-            return Err(ClientError::Argument("Images must be 4 MiB or smaller."));
-        }
+        let extension = validate_attachment_image(bytes)?;
         for directory in [".remote-codex", ".remote-codex/attachments"] {
             if let Err(error) = self.create_directory(directory).await {
                 // Existing directories are expected, including after a concurrent upload.
@@ -196,19 +217,7 @@ impl FileHandle {
                 }
             }
         }
-        let stem: String = name
-            .rsplit_once('.')
-            .map_or(name, |(stem, _)| stem)
-            .chars()
-            .take(80)
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let stem = attachment_stem(name);
         let time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| ClientError::Argument("The local clock is before the Unix epoch."))?
@@ -421,5 +430,69 @@ impl FileHandle {
                 operation,
             })
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+    #[test]
+    fn attachment_image_magic_supplies_the_extension() -> Result<()> {
+        for (bytes, extension) in [
+            (PNG_HEADER, "png"),
+            (b"\xff\xd8\xff\xe0", "jpg"),
+            (b"RIFF\x00\x00\x00\x00WEBP", "webp"),
+            (b"GIF87a", "gif"),
+            (b"GIF89a", "gif"),
+        ] {
+            assert_eq!(validate_attachment_image(bytes)?, extension);
+        }
+        for bytes in [
+            b"".as_slice(),
+            b"fake.png",
+            b"<svg/>",
+            b"RIFF\0\0\0\0WAVE",
+            b"GIF89",
+        ] {
+            assert!(matches!(
+                validate_attachment_image(bytes),
+                Err(ClientError::Argument(
+                    "Choose a PNG, JPEG, WebP, or GIF image."
+                ))
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_validation_accepts_a_header_and_checks_total_size() -> Result<()> {
+        assert_eq!(
+            validate_attachment_image_header(PNG_HEADER, MAX_ATTACHMENT_BYTES as u64)?,
+            "png"
+        );
+        assert!(matches!(
+            validate_attachment_image_header(PNG_HEADER, MAX_ATTACHMENT_BYTES as u64 + 1),
+            Err(ClientError::Argument("Images must be 4 MiB or smaller."))
+        ));
+        let mut oversized = PNG_HEADER.to_vec();
+        oversized.resize(MAX_ATTACHMENT_BYTES + 1, 0);
+        assert!(matches!(
+            validate_attachment_image(&oversized),
+            Err(ClientError::Argument("Images must be 4 MiB or smaller."))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_filename_stem_is_sanitized_and_limited() {
+        assert_eq!(attachment_stem("../A B-é.png"), "___A_B-_");
+        assert_eq!(attachment_stem("no-extension"), "no-extension");
+        assert_eq!(
+            attachment_stem(&format!("{}.gif", "a".repeat(100))),
+            "a".repeat(80)
+        );
     }
 }

@@ -4,6 +4,8 @@ use tokio::time::Instant;
 
 const MAX_ENTRIES: usize = 256;
 pub(super) const MAX_BYTES: usize = 1024 * 1024;
+const MAX_CONTROL_ENTRIES: usize = 256;
+const MAX_CONTROL_BYTES: usize = 512 * 1024;
 const BATCH_ENTRIES: usize = 32;
 const BATCH_BYTES: usize = 64 * 1024;
 const FLUSH: Duration = Duration::from_millis(8);
@@ -15,7 +17,14 @@ pub(super) struct Replay {
     assistant_turn: Option<String>,
     pub(super) through: u64,
     pub(super) closed: Option<u64>,
-    controls: VecDeque<(u64, SessionEvent)>,
+    controls: VecDeque<Control>,
+    control_bytes: usize,
+}
+
+struct Control {
+    seq: u64,
+    event: SessionEvent,
+    bytes: usize,
 }
 
 struct Entry {
@@ -75,7 +84,7 @@ impl Replay {
                 | SessionEvent::SessionUpdated { .. }
                 | SessionEvent::Closed { .. }
         ) {
-            self.controls.push_back((seq, event.clone()));
+            self.push_control(seq, &event, bytes)?;
         }
         self.entries.push_back(Entry {
             seq,
@@ -93,6 +102,61 @@ impl Replay {
         Ok(())
     }
 
+    fn push_control(
+        &mut self,
+        seq: u64,
+        event: &SessionEvent,
+        bytes: usize,
+    ) -> serde_json::Result<()> {
+        match event {
+            SessionEvent::SessionUpdated { .. } => self.remove_controls(|queued| {
+                matches!(queued, SessionEvent::SessionUpdated { .. })
+            }),
+            SessionEvent::InteractionResolved { request_id } => self.remove_controls(|queued| {
+                matches!(queued, SessionEvent::ApprovalRequested { request_id: old, .. }
+                    | SessionEvent::InteractionRequested { request_id: old, .. } if old == request_id)
+            }),
+            SessionEvent::Closed { .. } => self.remove_controls(is_closed),
+            _ => {}
+        }
+        let (event, bytes) = if bytes < MAX_CONTROL_BYTES {
+            (event.clone(), bytes)
+        } else if is_closed(event) {
+            // Always replay the terminal state, even if its reason cannot fit.
+            let closed = SessionEvent::Closed { reason: None };
+            let bytes = serde_json::to_vec(&closed)?.len() + 1;
+            (closed, bytes)
+        } else {
+            return Ok(());
+        };
+        self.controls.push_back(Control { seq, event, bytes });
+        self.control_bytes += bytes;
+        // Per-entry sizes include a comma. One extra byte accounts for the JSON array.
+        while self.controls.len() > MAX_CONTROL_ENTRIES || self.control_bytes >= MAX_CONTROL_BYTES {
+            if let Some(index) = self
+                .controls
+                .iter()
+                .position(|control| !is_closed(&control.event))
+                && let Some(control) = self.controls.remove(index)
+            {
+                self.control_bytes -= control.bytes;
+            } else {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn remove_controls(&mut self, mut remove: impl FnMut(&SessionEvent) -> bool) {
+        self.controls.retain(|control| {
+            if remove(&control.event) {
+                self.control_bytes -= control.bytes;
+                return false;
+            }
+            true
+        });
+    }
+
     pub(super) fn lose_events(&mut self) {
         self.entries.clear();
         self.bytes = 0;
@@ -102,7 +166,7 @@ impl Replay {
     pub(super) fn controls(&self) -> Vec<SessionEvent> {
         self.controls
             .iter()
-            .map(|(_, event)| event.clone())
+            .map(|control| control.event.clone())
             .collect()
     }
 
@@ -110,9 +174,10 @@ impl Replay {
         while self
             .controls
             .front()
-            .is_some_and(|(seq, _)| *seq <= through)
+            .is_some_and(|control| control.seq <= through)
+            && let Some(control) = self.controls.pop_front()
         {
-            self.controls.pop_front();
+            self.control_bytes -= control.bytes;
         }
     }
 
@@ -169,6 +234,10 @@ impl Replay {
             entries,
         }
     }
+}
+
+fn is_closed(event: &SessionEvent) -> bool {
+    matches!(event, SessionEvent::Closed { .. })
 }
 
 fn delta(event: &SessionEvent) -> bool {
@@ -319,6 +388,144 @@ mod tests {
         assert!(matches!(replay.next(1, now), Next::Batch { first: 2, .. }));
         assert_eq!(replay.controls().len(), 1);
         replay.acknowledge(1);
+        assert!(replay.controls().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn session_updates_coalesce_to_the_latest() -> serde_json::Result<()> {
+        use remote_codex_client::application::Session;
+        let now = Instant::now();
+        let mut replay = Replay::default();
+        for title in ["before", "after"] {
+            replay.push(
+                SessionEvent::SessionUpdated {
+                    session: Session {
+                        id: "session".into(),
+                        title: title.into(),
+                        cwd: "/workspace".into(),
+                        created_at: 0,
+                        updated_at: 1,
+                        archived: false,
+                        state: "idle".into(),
+                    },
+                },
+                now,
+            )?;
+        }
+        replay.acknowledge(1);
+        assert!(
+            matches!(replay.controls().as_slice(), [SessionEvent::SessionUpdated { session }] if session.title == "after")
+        );
+        assert_eq!(
+            replay.control_bytes + 1,
+            serde_json::to_vec(&replay.controls())?.len()
+        );
+        replay.acknowledge(2);
+        assert_eq!(replay.control_bytes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn resolution_removes_only_matching_pending_prompts() -> serde_json::Result<()> {
+        use remote_codex_client::application::Interaction;
+        let now = Instant::now();
+        let mut replay = Replay::default();
+        for request_id in ["same", "other"] {
+            replay.push(
+                SessionEvent::ApprovalRequested {
+                    request_id: request_id.into(),
+                    description: "Review".into(),
+                    thread_id: None,
+                    subagent: false,
+                },
+                now,
+            )?;
+        }
+        replay.push(
+            SessionEvent::InteractionRequested {
+                request_id: "same".into(),
+                interaction: Interaction::Questions { fields: vec![] },
+                thread_id: None,
+                subagent: false,
+            },
+            now,
+        )?;
+        replay.push(
+            SessionEvent::InteractionResolved {
+                request_id: "same".into(),
+            },
+            now,
+        )?;
+        assert!(
+            matches!(replay.controls().as_slice(), [SessionEvent::ApprovalRequested { request_id: other, .. }, SessionEvent::InteractionResolved { request_id }] if other == "other" && request_id == "same")
+        );
+        assert_eq!(
+            replay.control_bytes + 1,
+            serde_json::to_vec(&replay.controls())?.len()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn controls_evict_oldest_entries_to_fit_both_budgets_and_keep_close() -> serde_json::Result<()>
+    {
+        let now = Instant::now();
+        let mut replay = Replay::default();
+        replay.push(
+            SessionEvent::Closed {
+                reason: Some("x".repeat(MAX_CONTROL_BYTES)),
+            },
+            now,
+        )?;
+        for index in 0..MAX_CONTROL_ENTRIES {
+            replay.push(
+                SessionEvent::InteractionResolved {
+                    request_id: index.to_string(),
+                },
+                now,
+            )?;
+        }
+        assert_eq!(replay.controls.len(), MAX_CONTROL_ENTRIES);
+        assert!(matches!(
+            replay.controls[0].event,
+            SessionEvent::Closed { .. }
+        ));
+        assert!(
+            matches!(&replay.controls[1].event, SessionEvent::InteractionResolved { request_id } if request_id == "1")
+        );
+
+        for index in 0..3 {
+            replay.push(
+                SessionEvent::ApprovalRequested {
+                    request_id: index.to_string(),
+                    description: "x".repeat(MAX_CONTROL_BYTES / 3),
+                    thread_id: None,
+                    subagent: false,
+                },
+                now,
+            )?;
+        }
+        let controls = replay.controls();
+        assert!(matches!(
+            controls.first(),
+            Some(SessionEvent::Closed { .. })
+        ));
+        assert!(
+            matches!(controls.last(), Some(SessionEvent::ApprovalRequested { request_id, .. }) if request_id == "2")
+        );
+        assert_eq!(
+            controls
+                .iter()
+                .filter(|event| matches!(event, SessionEvent::ApprovalRequested { .. }))
+                .count(),
+            2
+        );
+        let bytes = serde_json::to_vec(&controls)?.len();
+        assert_eq!(replay.control_bytes + 1, bytes);
+        assert!(bytes <= MAX_CONTROL_BYTES);
+        replay.acknowledge(replay.through);
+        assert_eq!(replay.control_bytes, 0);
         assert!(replay.controls().is_empty());
         Ok(())
     }

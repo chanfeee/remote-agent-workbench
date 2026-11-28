@@ -6,6 +6,10 @@ use cap_std::fs::{Dir, DirBuilder, DirBuilderExt, File, MetadataExt, OpenOptions
 use remote_codex_protocol::{
     Fault, MAX_SYNC_ROLLOUT, SyncedSessionManifest, valid_sync_session_id,
 };
+use rustix::{
+    fs::{FlockOperation, Mode, OFlags, flock, openat},
+    io::Errno,
+};
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Seek, SeekFrom, Write},
@@ -64,6 +68,7 @@ pub(super) fn root(explicit: Option<&str>) -> Result<Arc<Dir>> {
 pub(super) struct Paths {
     pub manifest: String,
     pub rollout: String,
+    backup: String,
     lock: String,
 }
 
@@ -75,7 +80,8 @@ impl Paths {
         Ok(Self {
             manifest: format!("{id}.manifest.json"),
             rollout: format!("{id}.rollout.jsonl"),
-            lock: format!(".{id}.sync-lock"),
+            backup: format!(".{id}.rollout.jsonl.previous"),
+            lock: format!(".{id}.sync.lock"),
         })
     }
 
@@ -102,25 +108,28 @@ impl Paths {
         Ok(Some(manifest))
     }
 
-    pub(super) fn lock<'a>(&'a self, dir: &'a Dir) -> Result<PublishLock<'a>> {
-        // Atomic mkdir coordinates supervisors on different hosts using the same directory.
-        let mut builder = DirBuilder::new();
-        builder.mode(0o700);
-        match dir.create_dir_with(&self.lock, &builder) {
-            Ok(()) => Ok(PublishLock {
-                dir,
-                name: &self.lock,
-            }),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                let entry = dir
-                    .symlink_metadata(&self.lock)
-                    .checked("SYNC_IO", "cannot inspect sync reservation")?;
-                if !entry.is_dir() {
-                    return Err(Fault::new(
-                        "SYNC_INVALID_PATH",
-                        "invalid sync reservation path",
-                    ));
-                }
+    pub(super) fn lock(&self, dir: &Dir) -> Result<File> {
+        let invalid = || Fault::new("SYNC_INVALID_PATH", "invalid sync lock path");
+        let fd = match openat(
+            dir,
+            self.lock.as_str(),
+            OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::RUSR | Mode::WUSR,
+        ) {
+            Err(Errno::LOOP | Errno::ISDIR) => return Err(invalid()),
+            entry => entry.checked("SYNC_IO", "cannot open sync lock")?,
+        };
+        let file = File::from_std(fd.into());
+        if !file
+            .metadata()
+            .checked("SYNC_IO", "cannot inspect sync lock")?
+            .is_file()
+        {
+            return Err(invalid());
+        }
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(error) if io::Error::from(error).kind() == io::ErrorKind::WouldBlock => {
                 Err(Fault::new(
                     "SYNC_BUSY",
                     "session sync is publishing or reading this session; retry shortly",
@@ -128,17 +137,6 @@ impl Paths {
             }
             Err(_) => Err(Fault::new("SYNC_IO", "cannot reserve synced session")),
         }
-    }
-}
-
-pub(super) struct PublishLock<'a> {
-    dir: &'a Dir,
-    name: &'a str,
-}
-
-impl Drop for PublishLock<'_> {
-    fn drop(&mut self) {
-        let _ = self.dir.remove_dir(self.name);
     }
 }
 
@@ -217,6 +215,30 @@ pub(super) fn integrity() -> Fault {
     )
 }
 
+// Reconcile interrupted replacements while holding the same lock used for publishing.
+pub(super) fn reconcile(dir: &Dir, paths: &Paths) -> Result<()> {
+    let Some(mut backup) = regular_file(dir, &paths.backup)? else {
+        return Ok(());
+    };
+    if let Some(manifest) = paths.manifest(dir)? {
+        if let Some(mut rollout) = regular_file(dir, &paths.rollout)?
+            && verify(&mut rollout, &manifest).is_ok()
+        {
+            return dir
+                .remove_file(&paths.backup)
+                .checked("SYNC_IO", "cannot clean up the previous synced rollout");
+        }
+        if verify(&mut backup, &manifest).is_ok() {
+            return dir
+                .rename(&paths.backup, dir, &paths.rollout)
+                .checked("SYNC_IO", "cannot restore the previous synced rollout");
+        }
+    }
+    Err(Fault::unknown(
+        "an interrupted sync publish could not be recovered from the stored manifest",
+    ))
+}
+
 pub(super) fn publish(
     dir: &Arc<Dir>,
     paths: &Paths,
@@ -231,14 +253,9 @@ pub(super) fn publish(
         .and_then(|()| metadata.file.sync_all())
         .checked("SYNC_IO", "cannot write synced session manifest")?;
     // Keep the previous rollout available for rollback until the manifest commits.
-    let backup = format!(".{}.previous", paths.rollout);
-    if regular_file(dir, &backup)?.is_some() {
-        return Err(Fault::unknown(
-            "a previous sync publish was interrupted; recover the saved rollout before retrying",
-        ));
-    }
+    let backup = &paths.backup;
     if replacing {
-        dir.rename(&paths.rollout, dir, &backup)
+        dir.rename(&paths.rollout, dir, backup)
             .checked("SYNC_IO", "cannot reserve the previous synced rollout")?;
     }
     let mut published = false;
@@ -248,7 +265,7 @@ pub(super) fn publish(
     });
     if result.is_err() {
         let restored = if replacing {
-            dir.rename(&backup, dir, &paths.rollout)
+            dir.rename(backup, dir, &paths.rollout)
         } else if published {
             dir.remove_file(&paths.rollout)
         } else {
@@ -258,7 +275,7 @@ pub(super) fn publish(
             Fault::unknown("sync publish failed and the previous rollout could not be restored")
         })?;
     } else if replacing {
-        dir.remove_file(&backup).map_err(|_| {
+        dir.remove_file(backup).map_err(|_| {
             Fault::unknown("sync published but the previous rollout could not be cleaned up")
         })?;
     }

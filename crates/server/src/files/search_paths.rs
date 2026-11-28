@@ -51,7 +51,9 @@ pub(super) fn ripgrep(workspace: &Path, deadline: Instant) -> std_io::Result<Opt
         .and_then(|status| status.code())
         .is_some_and(|code| code > 1)
     {
-        return Err(std_io::Error::other("rg could not list workspace files"));
+        // rg exits with an error on unreadable entries. Let the confined walker
+        // skip those entries and surface other filesystem errors directly.
+        return Ok(None);
     }
     let mut records = output.bytes.split(|byte| *byte == 0);
     // Discard any partial record at the output boundary.
@@ -73,6 +75,21 @@ pub(super) fn fallback(root: &Dir, deadline: Instant) -> std_io::Result<Candidat
     Ok(candidates)
 }
 
+pub(super) fn optional_entry<T>(entry: std_io::Result<T>) -> std_io::Result<Option<T>> {
+    match entry {
+        Ok(value) => Ok(Some(value)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::NotFound
+            ) || error.raw_os_error() == Some(nix::libc::ELOOP) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn walk(
     dir: &Dir,
     prefix: &str,
@@ -82,13 +99,18 @@ fn walk(
     deadline: Instant,
 ) -> std_io::Result<()> {
     let mut names = Vec::new();
-    for entry in dir.entries()? {
+    let Some(entries) = optional_entry(dir.entries())? else {
+        return Ok(());
+    };
+    for entry in entries {
         *visited += 1;
         if *visited > MAX_PATHS || Instant::now() >= deadline {
             output.truncated = true;
             break;
         }
-        let entry = entry?;
+        let Some(entry) = optional_entry(entry)? else {
+            continue;
+        };
         if let Ok(name) = entry.file_name().into_string()
             && !skipped(&name)
             && !name.chars().any(char::is_control)
@@ -104,7 +126,9 @@ fn walk(
             output.truncated = true;
             break;
         }
-        let metadata = dir.symlink_metadata(&name)?;
+        let Some(metadata) = optional_entry(dir.symlink_metadata(&name))? else {
+            continue;
+        };
         let path = format!("{prefix}{name}");
         if rules
             .iter()
@@ -119,7 +143,9 @@ fn walk(
                 output.truncated = true;
                 continue;
             }
-            let child = io::open_dir_nofollow(dir, OsStr::new(&name))?;
+            let Some(child) = optional_entry(io::open_dir_nofollow(dir, OsStr::new(&name)))? else {
+                continue;
+            };
             walk(
                 &child,
                 &format!("{path}/"),
@@ -163,19 +189,18 @@ impl Rule {
 }
 
 fn ignore_rules(dir: &Dir, prefix: &str) -> std_io::Result<Vec<Rule>> {
-    let meta = match dir.symlink_metadata(".gitignore") {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
+    let Some(meta) = optional_entry(dir.symlink_metadata(".gitignore"))? else {
+        return Ok(Vec::new());
     };
     if !meta.is_file() || meta.len() > IGNORE_BYTES {
         return Ok(Vec::new());
     }
     let mut bytes = Vec::new();
-    io::open_file_nofollow(dir, OsStr::new(".gitignore"))?
-        .take(IGNORE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > IGNORE_BYTES {
+    let read = optional_entry(
+        io::open_file_nofollow(dir, OsStr::new(".gitignore"))
+            .and_then(|file| file.take(IGNORE_BYTES + 1).read_to_end(&mut bytes)),
+    )?;
+    if read.is_none() || bytes.len() as u64 > IGNORE_BYTES {
         return Ok(Vec::new());
     }
     Ok(String::from_utf8_lossy(&bytes)

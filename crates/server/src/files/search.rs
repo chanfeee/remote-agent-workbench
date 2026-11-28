@@ -7,7 +7,7 @@ use cap_std::fs::{Dir, File};
 use remote_codex_protocol::{Fault, FileSearchPage, TextMatch, TextSearchPage};
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{ErrorKind, Read},
+    io::Read,
     path::Path,
     time::{Duration, Instant},
 };
@@ -97,7 +97,7 @@ impl<'a> Search<'a> {
         let mut next = None;
         for path in self.paths() {
             if Instant::now() >= self.deadline {
-                next = self.resume(path, 0, 0)?;
+                next = Some(self.timeout_cursor(path, 0, 0)?);
                 break;
             }
             if self.matches_glob(path)
@@ -111,6 +111,9 @@ impl<'a> Search<'a> {
                 }
                 paths.push(path.clone());
             }
+        }
+        if next.is_none() && paths.is_empty() && Instant::now() >= self.deadline {
+            return Err(timeout());
         }
         Ok(FileSearchPage {
             truncated: self.candidates.truncated
@@ -145,7 +148,11 @@ impl<'a> Search<'a> {
                 1
             };
             if Instant::now() >= self.deadline {
-                next = self.resume(path, first_line, 0)?;
+                next = Some(self.timeout_cursor(
+                    path,
+                    first_line,
+                    self.start_column(path, first_line),
+                )?);
                 break;
             }
             if !self.matches_glob(path) {
@@ -156,8 +163,9 @@ impl<'a> Search<'a> {
             };
             for (index, line) in text.lines().enumerate().skip((first_line - 1) as usize) {
                 let number = index as u32 + 1;
+                let start_column = self.start_column(path, number);
                 if Instant::now() >= self.deadline {
-                    next = self.resume(path, number, 0)?;
+                    next = Some(self.timeout_cursor(path, number, start_column)?);
                     break 'files;
                 }
                 let folded;
@@ -180,11 +188,12 @@ impl<'a> Search<'a> {
                 for (offset, _) in haystack.match_indices(&needle) {
                     column += columns.by_ref().take(offset + 1 - previous).sum::<u32>();
                     previous = offset + 1;
-                    if path == &self.start.path
-                        && number == self.start.line
-                        && column < self.start.column
-                    {
+                    if column < start_column {
                         continue;
+                    }
+                    if Instant::now() >= self.deadline {
+                        next = Some(self.timeout_cursor(path, number, column)?);
+                        break 'files;
                     }
                     let result = TextMatch {
                         path: path.clone(),
@@ -198,8 +207,15 @@ impl<'a> Search<'a> {
                         break 'files;
                     }
                     matches.push(result);
+                    if Instant::now() >= self.deadline {
+                        next = Some(self.timeout_cursor(path, number, column + 1)?);
+                        break 'files;
+                    }
                 }
             }
+        }
+        if next.is_none() && matches.is_empty() && Instant::now() >= self.deadline {
+            return Err(timeout());
         }
         Ok(TextSearchPage {
             truncated: self.candidates.truncated
@@ -229,11 +245,27 @@ impl<'a> Search<'a> {
         })
     }
 
-    fn resume(&self, path: &str, line: u32, column: u32) -> Result<Option<String>> {
-        let advanced =
-            (path, line, column) > (self.start.path.as_str(), self.start.line, self.start.column);
-        advanced.then(|| cursor(path, line, column)).transpose()
+    fn start_column(&self, path: &str, line: u32) -> u32 {
+        if path == self.start.path && line == self.start.line {
+            self.start.column
+        } else {
+            0
+        }
     }
+
+    fn timeout_cursor(&self, path: &str, line: u32, column: u32) -> Result<String> {
+        if (path, line, column) <= (self.start.path.as_str(), self.start.line, self.start.column) {
+            return Err(timeout());
+        }
+        cursor(path, line, column)
+    }
+}
+
+fn timeout() -> Fault {
+    Fault::new(
+        "FILE_SEARCH_TIMEOUT",
+        "Workspace search timed out before making progress; retry or narrow the query.",
+    )
 }
 
 fn encoded_size(value: &impl Serialize) -> Result<usize> {
@@ -260,22 +292,18 @@ fn cursor(path: &str, line: u32, column: u32) -> Result<String> {
 }
 
 fn regular_candidate(root: &Dir, path: &str) -> Result<Option<(File, u64)>> {
-    let file = match search_paths::open_candidate(root, Path::new(path)) {
-        Ok(Some(file)) => file,
-        Ok(None) => return Ok(None),
-        Err(error)
-            if error.kind() == ErrorKind::NotFound
-                || error.raw_os_error() == Some(nix::libc::ELOOP) =>
-        {
-            return Ok(None);
-        }
-        Err(error) => {
-            return Err(error).checked("FILE_SEARCH", "Cannot open a workspace search result.");
-        }
+    let Some(file) =
+        search_paths::optional_entry(search_paths::open_candidate(root, Path::new(path)))
+            .checked("FILE_SEARCH", "Cannot open a workspace search result.")?
+            .flatten()
+    else {
+        return Ok(None);
     };
-    let metadata = file
-        .metadata()
-        .checked("FILE_SEARCH", "Cannot inspect a workspace search result.")?;
+    let Some(metadata) = search_paths::optional_entry(file.metadata())
+        .checked("FILE_SEARCH", "Cannot inspect a workspace search result.")?
+    else {
+        return Ok(None);
+    };
     Ok(metadata.is_file().then(|| (file, metadata.len())))
 }
 
@@ -287,10 +315,9 @@ fn read_text(root: &Dir, path: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     let mut bytes = Vec::new();
-    file.take(MAX_FILE + 1)
-        .read_to_end(&mut bytes)
+    let read = search_paths::optional_entry(file.take(MAX_FILE + 1).read_to_end(&mut bytes))
         .checked("FILE_SEARCH", "Cannot read a workspace search result.")?;
-    if bytes.len() as u64 > MAX_FILE || bytes.contains(&0) {
+    if read.is_none() || bytes.len() as u64 > MAX_FILE || bytes.contains(&0) {
         return Ok(None);
     }
     Ok(String::from_utf8(bytes).ok())
