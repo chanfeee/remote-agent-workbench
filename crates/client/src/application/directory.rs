@@ -79,6 +79,7 @@ impl DirectoryBrowser {
         self.remote()?;
         remote
             .call(Request::WorkspaceFiles {
+                expected_root: None,
                 workspace: path.into(),
                 operation,
             })

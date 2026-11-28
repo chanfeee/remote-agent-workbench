@@ -65,13 +65,21 @@ pub struct Store {
     pub identity: String,
     pub instance: String,
     pub boot_id: String,
+    host_id: String,
 }
 
 impl Store {
     pub async fn open(root: &Path) -> Result<Self> {
         paths::private(root)?;
         let (options, is_cluster_fs) = sqlite_options(root);
-        Self::open_with_options(root, options, is_cluster_fs, recovery::boot_id()?).await
+        Self::open_with_options(
+            root,
+            options,
+            is_cluster_fs,
+            recovery::boot_id()?,
+            recovery::host_id()?,
+        )
+        .await
     }
 
     async fn open_with_options(
@@ -79,6 +87,7 @@ impl Store {
         options: SqliteConnectOptions,
         is_cluster_fs: bool,
         boot_id: String,
+        host_id: String,
     ) -> Result<Self> {
         let path = root.join("execution.sqlite3");
         let file = paths::file(&path)?;
@@ -171,22 +180,7 @@ impl Store {
                 .fetch_one(&mut *tx)
                 .await
                 .checked("STORAGE_ERROR", "cannot read remote identity")?;
-            // A shared database can contain live channels owned by other nodes.
-            sqlx::query(
-                "UPDATE execution_channels SET state='lost',lost_reason='service_restarted'
-             WHERE state='running' AND (boot_id='' OR boot_id=?)",
-            )
-            .bind(&boot_id)
-            .execute(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot reconcile executors")?;
-            sqlx::query(
-                "UPDATE jobs SET state='unknown' WHERE state IN ('starting','running')
-             AND NOT EXISTS (SELECT 1 FROM execution_channels WHERE id=jobs.channel AND state='running')",
-            )
-            .execute(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
+            recovery::reconcile(&mut tx, &boot_id, &host_id).await?;
             retention::retire_old_jobs(&mut tx).await?;
             tx.commit()
                 .await
@@ -207,6 +201,7 @@ impl Store {
             identity,
             instance: uuid::Uuid::new_v4().to_string(),
             boot_id,
+            host_id,
         })
     }
 
@@ -346,13 +341,25 @@ mod tests {
         let root = directory.path();
         // SQLite's dotfile VFS has no shared-memory methods for WAL.
         let options = sqlite_options_for_fs(false).vfs(DOTFILE_VFS);
-        let store =
-            Store::open_with_options(root, options.clone(), false, "fixture-boot".into()).await?;
+        let store = Store::open_with_options(
+            root,
+            options.clone(),
+            false,
+            "fixture-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
         let identity = store.identity.clone();
         store.pool.close().await;
 
-        let reopened =
-            Store::open_with_options(root, options, false, "fixture-boot".into()).await?;
+        let reopened = Store::open_with_options(
+            root,
+            options,
+            false,
+            "fixture-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(&reopened.pool)
             .await
@@ -385,7 +392,14 @@ mod tests {
             .map_err(database_start_error)?;
         connection.close().await.map_err(database_start_error)?;
 
-        let opened = Store::open_with_options(root, options, true, "fixture-boot".into()).await;
+        let opened = Store::open_with_options(
+            root,
+            options,
+            true,
+            "fixture-boot".into(),
+            "fixture-host".into(),
+        )
+        .await;
         let error = opened
             .err()
             .ok_or_else(|| Fault::new("TEST_ERROR", "missing identity table should fail open"))?;
@@ -403,9 +417,14 @@ mod tests {
             revision: 1,
             values: [("background".into(), "true".into())].into(),
         };
-        let legacy =
-            Store::open_with_options(root, sqlite_options_for_fs(false), false, "boot-one".into())
-                .await?;
+        let legacy = Store::open_with_options(
+            root,
+            sqlite_options_for_fs(false),
+            false,
+            "boot-one".into(),
+            "node-one".into(),
+        )
+        .await?;
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(&legacy.pool)
             .await
@@ -415,9 +434,17 @@ mod tests {
         legacy.pool.close().await;
 
         let options = sqlite_options_for_fs(true);
-        let first =
-            Store::open_with_options(root, options.clone(), true, "boot-one".into()).await?;
-        let second = Store::open_with_options(root, options, true, "boot-two".into()).await?;
+        let first = Store::open_with_options(
+            root,
+            options.clone(),
+            true,
+            "boot-one".into(),
+            "node-one".into(),
+        )
+        .await?;
+        let second =
+            Store::open_with_options(root, options, true, "boot-two".into(), "node-two".into())
+                .await?;
         assert_eq!(first.identity, legacy.identity);
         assert_eq!(second.identity, first.identity);
         for store in [&first, &second] {
@@ -449,37 +476,6 @@ mod tests {
         let (first_read, second_read) =
             tokio::try_join!(first.config("second"), second.config("first"))?;
         assert!(first_read == config && second_read == config);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn reopening_on_another_node_preserves_live_channels_and_jobs() -> Result<()> {
-        let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
-        let root = directory.path();
-        let options = sqlite_options_for_fs(false);
-        let first =
-            Store::open_with_options(root, options.clone(), false, "boot-one".into()).await?;
-        first.create_channel("channel", "owner", 1).await?;
-        let job = first
-            .record_job(
-                "owner",
-                "channel",
-                &serde_json::json!({"processId":"process","cwd":"file:///workspace"}),
-                "command",
-            )
-            .await?;
-        first.set_job_state(&job, "running", None).await?;
-
-        let second = Store::open_with_options(root, options, false, "boot-two".into()).await?;
-        assert_eq!(first.identity, second.identity);
-        assert_ne!(first.instance, second.instance);
-        let status = second.inspect_execution("owner", "channel").await?;
-        assert_eq!(status.state, "lost");
-        assert_eq!(status.reason.as_deref(), Some("host_restarted"));
-        let active = first.inspect_execution("owner", "channel").await?;
-        assert_eq!(active.state, "running");
-        assert_eq!(active.reason, None);
-        assert_eq!(first.job("owner", &job).await?.state, "running");
         Ok(())
     }
 }

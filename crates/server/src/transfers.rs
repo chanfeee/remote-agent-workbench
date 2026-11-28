@@ -45,6 +45,7 @@ pub(crate) async fn serve(
                     &format!("Cannot lock file transfer ({error})."),
                 ),
             })?;
+        service.check_accepting_work()?;
         let endpoint = remote_codex_transfer::Endpoint::open(Path::new(workspace), &call.profile)?;
         let identity = endpoint.identity()?;
         if expected_root

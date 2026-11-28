@@ -46,9 +46,17 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
             Ok(value) => Frame::Result(value),
             Err(error) => Frame::Error(error),
         };
-        return codec::write(&mut write, &frame)
+        let stopping = matches!(
+            (&call.request, &frame),
+            (Request::StopForUpdate, Frame::Result(_))
+        );
+        let written = codec::write(&mut write, &frame)
             .await
             .checked("CONNECTION_CLOSED", "cannot deliver execution response");
+        if stopping {
+            service.trigger_shutdown();
+        }
+        return written;
     }
     let result = async {
     let Request::AttachExecution { channel, after } = &call.request else {

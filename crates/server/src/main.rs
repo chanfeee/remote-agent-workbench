@@ -85,7 +85,9 @@ async fn run(args: Args) -> Result<()> {
                 result=service.clone().serve(listener)=>result,
                 _=term.recv()=>Ok(()),
                 _=tokio::signal::ctrl_c()=>Ok(()),
+                _=service.shutdown_notified()=>Ok(()),
             };
+            service.begin_shutdown();
             service.shutdown().await;
             let _ = std::fs::remove_file(&socket);
             result

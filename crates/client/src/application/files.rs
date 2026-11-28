@@ -3,6 +3,7 @@ use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
 use remote_codex_protocol::{
     DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
     WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY,
+    transfer::RootIdentity,
 };
 pub use remote_codex_protocol::{
     FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
@@ -69,6 +70,7 @@ struct FileOwner {
     directory: std::path::PathBuf,
     remote: Arc<Remote>,
     path: String,
+    root: Option<RootIdentity>,
     lock: WorkspaceLock,
     closed: AtomicBool,
     operations: tokio::sync::RwLock<()>,
@@ -103,11 +105,13 @@ impl FileHandle {
             .as_str()
             .ok_or(ClientError::RemoteResponse)?
             .to_owned();
+        let root = serde_json::from_value(result["root"].clone())?;
         let lock = WorkspaceLock::acquire(&state.directory, &remote.server.id, Some(&path), false)?;
         Ok(Self(Arc::new(FileOwner {
             directory: state.directory.clone(),
             remote,
             path,
+            root,
             lock,
             closed: AtomicBool::new(false),
             operations: tokio::sync::RwLock::new(()),
@@ -201,7 +205,8 @@ impl FileHandle {
     pub async fn read_preview(&self, path: &str) -> Result<Vec<u8>> {
         let _guard = self.operation_lock().await?;
         self.0.remote.recover(false).await?;
-        crate::transfers::preview::read(&self.0.remote, &self.0.path, path).await
+        crate::transfers::preview::read(&self.0.remote, &self.0.path, self.0.root.clone(), path)
+            .await
     }
     pub async fn write(&self, path: &str, text: &str, revision: Option<String>) -> Result<String> {
         self.write_binary(path, text.as_bytes(), revision).await
@@ -427,6 +432,7 @@ impl FileHandle {
             .remote
             .call(Request::WorkspaceFiles {
                 workspace: self.0.path.clone(),
+                expected_root: self.0.root.clone(),
                 operation,
             })
             .await
@@ -434,65 +440,4 @@ impl FileHandle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PNG_HEADER: &[u8] = b"\x89PNG\r\n\x1a\n";
-
-    #[test]
-    fn attachment_image_magic_supplies_the_extension() -> Result<()> {
-        for (bytes, extension) in [
-            (PNG_HEADER, "png"),
-            (b"\xff\xd8\xff\xe0", "jpg"),
-            (b"RIFF\x00\x00\x00\x00WEBP", "webp"),
-            (b"GIF87a", "gif"),
-            (b"GIF89a", "gif"),
-        ] {
-            assert_eq!(validate_attachment_image(bytes)?, extension);
-        }
-        for bytes in [
-            b"".as_slice(),
-            b"fake.png",
-            b"<svg/>",
-            b"RIFF\0\0\0\0WAVE",
-            b"GIF89",
-        ] {
-            assert!(matches!(
-                validate_attachment_image(bytes),
-                Err(ClientError::Argument(
-                    "Choose a PNG, JPEG, WebP, or GIF image."
-                ))
-            ));
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn attachment_validation_accepts_a_header_and_checks_total_size() -> Result<()> {
-        assert_eq!(
-            validate_attachment_image_header(PNG_HEADER, MAX_ATTACHMENT_BYTES as u64)?,
-            "png"
-        );
-        assert!(matches!(
-            validate_attachment_image_header(PNG_HEADER, MAX_ATTACHMENT_BYTES as u64 + 1),
-            Err(ClientError::Argument("Images must be 4 MiB or smaller."))
-        ));
-        let mut oversized = PNG_HEADER.to_vec();
-        oversized.resize(MAX_ATTACHMENT_BYTES + 1, 0);
-        assert!(matches!(
-            validate_attachment_image(&oversized),
-            Err(ClientError::Argument("Images must be 4 MiB or smaller."))
-        ));
-        Ok(())
-    }
-
-    #[test]
-    fn attachment_filename_stem_is_sanitized_and_limited() {
-        assert_eq!(attachment_stem("../A B-é.png"), "___A_B-_");
-        assert_eq!(attachment_stem("no-extension"), "no-extension");
-        assert_eq!(
-            attachment_stem(&format!("{}.gif", "a".repeat(100))),
-            "a".repeat(80)
-        );
-    }
-}
+mod tests;

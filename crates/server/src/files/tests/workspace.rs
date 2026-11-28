@@ -192,6 +192,7 @@ fn recursive_remove_rejects_root_and_symlinks_before_mutation() -> TestResult {
             .dispatch(
                 "owner",
                 workspace,
+                None,
                 &F::RemoveTree {
                     path: invalid.into(),
                     expected_revision: None,
@@ -212,6 +213,7 @@ fn recursive_remove_rejects_root_and_symlinks_before_mutation() -> TestResult {
             .dispatch(
                 "owner",
                 workspace,
+                None,
                 &F::RemoveTree {
                     path: "tree/file".into(),
                     expected_revision: Some("stale".into())
@@ -225,6 +227,7 @@ fn recursive_remove_rejects_root_and_symlinks_before_mutation() -> TestResult {
             .dispatch(
                 "owner",
                 workspace,
+                None,
                 &F::Remove {
                     path: "tree".into()
                 }
@@ -234,6 +237,7 @@ fn recursive_remove_rejects_root_and_symlinks_before_mutation() -> TestResult {
     let result = files.dispatch(
         "owner",
         workspace,
+        None,
         &F::RemoveTree {
             path: "tree".into(),
             expected_revision: None,
@@ -321,6 +325,7 @@ fn large_utf8_log_tail_pages_back_without_splitting_characters() -> TestResult {
             Ok(serde_json::from_value(files.dispatch(
                 "owner",
                 workspace,
+                None,
                 &F::ReadTail {
                     path: name.into(),
                     max_bytes,
@@ -365,6 +370,7 @@ fn tail_rejects_binary_and_malformed_utf8() -> TestResult {
             .dispatch(
                 "owner",
                 workspace,
+                None,
                 &F::ReadTail {
                     path: "binary".into(),
                     max_bytes: 256 * 1024,
@@ -389,6 +395,7 @@ fn staged_writes_keep_binary_attachments_out_of_the_text_write_contract() -> Tes
         let stage = files.dispatch(
             "owner",
             workspace,
+            None,
             &F::BeginWrite {
                 path: path.into(),
                 revision: None,
@@ -399,13 +406,14 @@ fn staged_writes_keep_binary_attachments_out_of_the_text_write_contract() -> Tes
         files.dispatch(
             "owner",
             workspace,
+            None,
             &F::WriteChunk {
                 token: token.clone(),
                 offset: 0,
                 bytes: png.into(),
             },
         )?;
-        let commit = files.dispatch("owner", workspace, &F::CommitWrite { token });
+        let commit = files.dispatch("owner", workspace, None, &F::CommitWrite { token });
         if path == "figure.png" {
             assert_eq!(
                 commit.err().ok_or("expected a text encoding error")?.code,

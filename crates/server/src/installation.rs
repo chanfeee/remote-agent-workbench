@@ -14,6 +14,7 @@ use nix::{
 };
 use remote_codex_protocol::{
     CLUSTER_STORAGE_CAPABILITY, Fault, Hello, IDLE_RETIREMENT_CAPABILITY, Request, ServiceActivity,
+    UPDATE_FENCE_CAPABILITY,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
@@ -35,6 +36,15 @@ pub enum Preparation {
     Ready,
     Start(Option<String>),
     Waiting(ServiceActivity),
+}
+
+enum IdleCheck {
+    Idle {
+        identity: String,
+        _host_lock: Option<Flock<File>>,
+        _legacy_lock: Option<Flock<File>>,
+    },
+    Busy(ServiceActivity),
 }
 
 pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparation> {
@@ -104,21 +114,38 @@ async fn replace_idle(
     }
     let mut options = options.locking_mode(SqliteLockingMode::Normal);
     let mut fallback = is_cluster_fs.then(|| sqlite_options_for_fs(false));
+    let fence = hello.filter(|hello| {
+        hello
+            .capabilities
+            .iter()
+            .any(|c| c == UPDATE_FENCE_CAPABILITY)
+    });
     loop {
         let connected = SqliteConnection::connect_with(&options.filename(&database)).await;
         let (code, message, error) = match connected {
             Ok(mut connection) => {
-                // Hold the write lock from the activity check through supervisor shutdown.
                 let replacement = match connection.begin_with("BEGIN IMMEDIATE").await {
-                    Ok(tx) => Ok(replace_locked(root, socket, hello, pid, is_cluster_fs, tx).await),
+                    Ok(tx) => {
+                        Ok(
+                            inspect_idle(root, hello, pid, is_cluster_fs, fence.is_some(), tx)
+                                .await,
+                        )
+                    }
                     Err(error) => Err(error),
                 };
                 let closed = connection.close().await;
                 match replacement {
                     Ok(result) => {
-                        let preparation = result?;
+                        let idle = result?;
                         closed.checked("SERVICE_UPDATE", "cannot close service inspection")?;
-                        return Ok(preparation);
+                        return match idle {
+                            IdleCheck::Busy(activity) => Ok(Preparation::Waiting(activity)),
+                            IdleCheck::Idle {
+                                identity,
+                                _host_lock,
+                                _legacy_lock,
+                            } => finish_replacement(socket, fence, pid, identity).await,
+                        };
                     }
                     Err(error) => (
                         "SERVICE_UPDATE_BUSY",
@@ -142,14 +169,14 @@ async fn replace_idle(
     }
 }
 
-async fn replace_locked(
+async fn inspect_idle(
     root: &Path,
-    socket: &Path,
     hello: Option<&Hello>,
     pid: i32,
     is_cluster_fs: bool,
+    fenced: bool,
     mut tx: Transaction<'_, Sqlite>,
-) -> Result<Preparation> {
+) -> Result<IdleCheck> {
     let application: i64 = sqlx::query_scalar("PRAGMA application_id")
         .fetch_one(&mut *tx)
         .await
@@ -231,14 +258,62 @@ async fn replace_locked(
         } else if hello.is_none() {
             return Err(activity.fault());
         } else {
-            return Ok(Preparation::Waiting(activity));
+            return Ok(IdleCheck::Busy(activity));
         }
     }
-    if hello.is_none() {
-        process::verify(root, pid)?;
+    if !fenced {
+        if hello.is_none() {
+            process::verify(root, pid)?;
+        }
+        kill(Pid::from_raw(pid), Signal::SIGTERM)
+            .checked("SERVICE_UPDATE", "cannot stop idle service")?;
+    }
+    // Shutdown can still need the SQLite write lock, including on the legacy signal path.
+    tx.commit()
+        .await
+        .checked("SERVICE_UPDATE", "cannot finish idle service inspection")?;
+    Ok(IdleCheck::Idle {
+        identity: stored,
+        _host_lock,
+        _legacy_lock,
+    })
+}
+
+async fn finish_replacement(
+    socket: &Path,
+    fence: Option<&Hello>,
+    pid: i32,
+    identity: String,
+) -> Result<Preparation> {
+    if let Some(hello) = fence {
+        let mut stream = handshake::connect(socket).await?.ok_or_else(|| {
+            Fault::new(
+                "SERVICE_UPDATE",
+                "running service stopped before update fence",
+            )
+        })?;
+        let peer = stream
+            .peer_cred()
+            .checked("SERVICE_UPDATE", "cannot verify running service")?;
+        if peer.pid() != Some(pid) {
+            return Err(Fault::new(
+                "SERVICE_UPDATE",
+                "running service changed during update",
+            ));
+        }
+        match handshake::call(&mut stream, Request::StopForUpdate, Some(&hello.identity)).await {
+            Ok(_) => {}
+            Err(error) if error.code == "SERVICE_UPDATE_BUSY" => {
+                return Ok(Preparation::Waiting(ServiceActivity {
+                    channels: 1,
+                    jobs: 0,
+                    transfers: 0,
+                }));
+            }
+            Err(error) => return Err(error),
+        }
     }
     let pid = Pid::from_raw(pid);
-    kill(pid, Signal::SIGTERM).checked("SERVICE_UPDATE", "cannot stop idle service")?;
     let lock_path = paths::host_lock(socket);
     let deadline = Instant::now() + Duration::from_secs(6);
     loop {
@@ -246,12 +321,7 @@ async fn replace_locked(
         if kill(pid, None) == Err(Errno::ESRCH) {
             let file = paths::file(&lock_path)?;
             match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
-                Ok(_lock) => {
-                    tx.commit()
-                        .await
-                        .checked("SERVICE_UPDATE", "cannot finish idle service replacement")?;
-                    return Ok(Preparation::Start(Some(stored)));
-                }
+                Ok(_lock) => return Ok(Preparation::Start(Some(identity))),
                 Err((_, Errno::EAGAIN)) => {}
                 Err((_, error)) => {
                     return Err(Fault::new(

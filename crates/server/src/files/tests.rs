@@ -3,6 +3,42 @@ use remote_codex_protocol::{FILE_CHUNK, FileChunk, FileRequest as F};
 use sha2::{Digest, Sha256};
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 
+#[tokio::test]
+async fn file_requests_reject_a_replaced_workspace_root() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let original = root.path().join("workspace");
+    let moved = root.path().join("moved");
+    let replacement = root.path().join("replacement");
+    std::fs::create_dir(&original)?;
+    std::fs::create_dir(&replacement)?;
+    let (workspace, identity) =
+        crate::config::workspace_identity(original.to_str().ok_or("invalid test path")?).await?;
+    let mut files = Files::default();
+    let list = F::List { path: ".".into() };
+    files.dispatch("owner", &workspace, Some(&identity), &list)?;
+
+    std::fs::rename(&original, &moved)?;
+    std::os::unix::fs::symlink(&replacement, &original)?;
+    assert!(
+        files
+            .dispatch("owner", &workspace, Some(&identity), &F::GitStatus)
+            .is_err_and(|error| error.code == "FILE_ROOT_CHANGED")
+    );
+    std::fs::remove_file(&original)?;
+    std::fs::create_dir(&original)?;
+    let create = F::CreateDirectory {
+        path: "entry".into(),
+    };
+    assert!(
+        files
+            .dispatch("owner", &workspace, Some(&identity), &create)
+            .is_err_and(|error| error.code == "FILE_ROOT_CHANGED")
+    );
+    assert!(!original.join("entry").exists());
+    files.dispatch("owner", &workspace, None, &list)?;
+    Ok(())
+}
+
 #[test]
 fn staged_writes_preserve_conflicts_and_enforce_upload_ownership() -> TestResult {
     let root = tempfile::tempdir()?;
@@ -12,6 +48,7 @@ fn staged_writes_preserve_conflicts_and_enforce_upload_ownership() -> TestResult
     let read = files.dispatch(
         "owner",
         path,
+        None,
         &F::Read {
             path: "file.txt".into(),
             offset: 0,
@@ -25,6 +62,7 @@ fn staged_writes_preserve_conflicts_and_enforce_upload_ownership() -> TestResult
     let stage = files.dispatch(
         "owner",
         path,
+        None,
         &F::BeginWrite {
             path: "file.txt".into(),
             revision: Some(revision),
@@ -37,12 +75,12 @@ fn staged_writes_preserve_conflicts_and_enforce_upload_ownership() -> TestResult
         offset: 0,
         bytes: b"after".into(),
     };
-    assert!(files.dispatch("other", path, &write).is_err());
-    files.dispatch("owner", path, &write)?;
+    assert!(files.dispatch("other", path, None, &write).is_err());
+    files.dispatch("owner", path, None, &write)?;
     std::fs::write(root.path().join("file.txt"), "external edit")?;
     assert_eq!(
         files
-            .dispatch("owner", path, &F::CommitWrite { token })
+            .dispatch("owner", path, None, &F::CommitWrite { token })
             .err()
             .ok_or("expected conflict")?
             .code,
@@ -65,6 +103,7 @@ fn staged_write_rejects_a_moved_or_replaced_parent() -> TestResult {
     let stage = files.dispatch(
         "owner",
         workspace,
+        None,
         &F::BeginWrite {
             path: "sub/file.txt".into(),
             revision: None,
@@ -75,6 +114,7 @@ fn staged_write_rejects_a_moved_or_replaced_parent() -> TestResult {
     files.dispatch(
         "owner",
         workspace,
+        None,
         &F::WriteChunk {
             token: token.clone(),
             offset: 0,
@@ -86,7 +126,7 @@ fn staged_write_rejects_a_moved_or_replaced_parent() -> TestResult {
     std::fs::create_dir(root.path().join("sub"))?;
     assert!(
         files
-            .dispatch("owner", workspace, &F::CommitWrite { token })
+            .dispatch("owner", workspace, None, &F::CommitWrite { token })
             .is_err_and(|error| error.code == "FILE_CONFLICT")
     );
     assert_eq!(std::fs::read_dir(&moved)?.count(), 0);
@@ -106,6 +146,7 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
         let stage = files.dispatch(
             "owner",
             path,
+            None,
             &F::BeginWrite {
                 path: name.into(),
                 revision: None,
@@ -117,6 +158,7 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
             files.dispatch(
                 "owner",
                 path,
+                None,
                 &F::WriteChunk {
                     token: token.clone(),
                     offset: (index * FILE_CHUNK) as u64,
@@ -124,7 +166,7 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
                 },
             )?;
         }
-        let result = files.dispatch("owner", path, &F::CommitWrite { token })?;
+        let result = files.dispatch("owner", path, None, &F::CommitWrite { token })?;
         let revision = result["revision"]
             .as_str()
             .ok_or("missing revision")?
@@ -141,6 +183,7 @@ fn chunked_read_and_commit_handle_utf8_and_empty_files() -> TestResult {
             let chunk: FileChunk = serde_json::from_value(files.dispatch(
                 "owner",
                 path,
+                None,
                 &F::Read {
                     path: name.into(),
                     offset: bytes.len() as u64,
@@ -169,6 +212,7 @@ fn chunk_reads_cache_exact_revisions_and_detect_external_edits() -> TestResult {
         files.dispatch(
             "owner",
             workspace,
+            None,
             &F::Read {
                 path: "file".into(),
                 offset,
@@ -217,6 +261,7 @@ fn file_capability_rejects_traversal_and_external_symlinks() -> TestResult {
                 .dispatch(
                     "owner",
                     path,
+                    None,
                     &F::Read {
                         path: path_to_read.into(),
                         offset: 0,
@@ -231,6 +276,7 @@ fn file_capability_rejects_traversal_and_external_symlinks() -> TestResult {
             .dispatch(
                 "owner",
                 path,
+                None,
                 &F::BeginWrite {
                     path: "escape/created".into(),
                     revision: None,
@@ -242,7 +288,7 @@ fn file_capability_rejects_traversal_and_external_symlinks() -> TestResult {
     assert!(!outside.path().join("created").exists());
     assert!(
         files
-            .dispatch("owner", path, &F::Remove { path: ".".into() })
+            .dispatch("owner", path, None, &F::Remove { path: ".".into() })
             .is_err()
     );
     Ok(())

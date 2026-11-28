@@ -26,6 +26,7 @@ CREATE TABLE execution_channels (
     replay_floor INTEGER NOT NULL DEFAULT 0,
     service_instance TEXT NOT NULL DEFAULT '',
     boot_id TEXT NOT NULL DEFAULT '',
+    host_id TEXT NOT NULL DEFAULT '',
     lost_reason TEXT
 );
 

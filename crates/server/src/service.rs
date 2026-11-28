@@ -2,7 +2,7 @@ mod jobs;
 
 use crate::{
     Checked, Result,
-    config::canonical_directory,
+    config::{canonical_directory, workspace_identity},
     execution::{Execution, Input},
     storage::Store,
 };
@@ -11,14 +11,19 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 pub struct Service {
     pub store: Store,
     pub(crate) root: PathBuf,
     executions: Mutex<HashMap<String, Arc<Execution>>>,
+    shutting_down: AtomicBool,
+    shutdown_signal: Notify,
     build_id: String,
     profiles: crate::profiles::Profiles,
     files: Arc<std::sync::Mutex<crate::files::Files>>,
@@ -34,6 +39,8 @@ impl Service {
             store,
             root: root.into(),
             executions: Mutex::new(HashMap::new()),
+            shutting_down: AtomicBool::new(false),
+            shutdown_signal: Notify::new(),
             build_id: crate::installation::build_id()?,
         }))
     }
@@ -67,17 +74,19 @@ impl Service {
         match &call.request {
             Request::WorkspaceFiles {
                 workspace,
+                expected_root,
                 operation,
             } => {
                 let files = self.files.clone();
                 let owner = call.profile.clone();
                 let workspace = workspace.clone();
+                let expected_root = expected_root.clone();
                 let operation = operation.clone();
                 tokio::task::spawn_blocking(move || {
                     files
                         .lock()
                         .map_err(|_| Fault::new("FILE_SERVICE", "File service is unavailable."))?
-                        .dispatch(&owner, &workspace, &operation)
+                        .dispatch(&owner, &workspace, expected_root.as_ref(), &operation)
                 })
                 .await
                 .map_err(|_| Fault::new("FILE_SERVICE", "File service stopped."))?
@@ -103,6 +112,7 @@ impl Service {
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
+                    remote_codex_protocol::UPDATE_FENCE_CAPABILITY.into(),
                     remote_codex_protocol::CLUSTER_STORAGE_CAPABILITY.into(),
                     remote_codex_protocol::EXECUTION_RECOVERY_CAPABILITY.into(),
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
@@ -122,13 +132,28 @@ impl Service {
                 }
                 Ok(json!({}))
             }
+            Request::StopForUpdate => {
+                let mut executions = self.executions.lock().await;
+                executions.retain(|_, execution| execution.alive.load(Ordering::Acquire));
+                if !executions.is_empty() {
+                    return Err(Fault::new(
+                        "SERVICE_UPDATE_BUSY",
+                        "Execution is active. Retry after active sessions finish.",
+                    ));
+                }
+                self.begin_shutdown();
+                Ok(json!({}))
+            }
             Request::Configure(config) => {
                 self.profiles
                     .configure(&call.profile, config.clone())
                     .await?;
                 Ok(json!({"revision":config.revision}))
             }
-            Request::Workspace { path } => Ok(json!({"path":canonical_directory(path).await?})),
+            Request::Workspace { path } => {
+                let (path, root) = workspace_identity(path).await?;
+                Ok(json!({"path":path,"root":root}))
+            }
             Request::ListRemoteSkills { workspace } => {
                 encode(crate::remote_skills::list(workspace.as_deref()).await?)
             }
@@ -191,6 +216,7 @@ impl Service {
                 uuid::Uuid::parse_str(channel)
                     .map_err(|_| Fault::new("INVALID_EXECUTION", "invalid execution identity"))?;
                 let mut executions = self.executions.lock().await;
+                self.check_accepting_work()?;
                 executions.retain(|_, v| v.alive.load(Ordering::Acquire));
                 if let Some(owner) = self.store.channel_owner(channel).await? {
                     if owner != call.profile {
@@ -294,6 +320,27 @@ impl Service {
             .get(channel)
             .cloned()
             .ok_or_else(|| Fault::unknown("execution backend is no longer available"))
+    }
+    pub fn begin_shutdown(&self) {
+        self.shutting_down.store(true, Ordering::Release);
+    }
+    pub(crate) fn is_shutting_down(&self) -> bool {
+        self.shutting_down.load(Ordering::Acquire)
+    }
+    pub(crate) fn check_accepting_work(&self) -> Result<()> {
+        if self.is_shutting_down() {
+            return Err(Fault::new(
+                "SERVICE_UPDATE_BUSY",
+                "Service update is in progress.",
+            ));
+        }
+        Ok(())
+    }
+    pub(crate) fn trigger_shutdown(&self) {
+        self.shutdown_signal.notify_one();
+    }
+    pub async fn shutdown_notified(&self) {
+        self.shutdown_signal.notified().await;
     }
     pub async fn shutdown(&self) {
         for execution in self.executions.lock().await.values() {

@@ -158,6 +158,14 @@ async fn reconnect_channel(
                     .call(Request::InspectExecution { channel: id.into() })
                     .await?,
             )?;
+            if status.state == "other_node" {
+                return Err(remote_codex_protocol::Fault {
+                    code: "EXECUTION_ON_OTHER_NODE".into(),
+                    message: "execution is still running on another cluster node; inspect remote jobs or wait before resuming".into(),
+                    outcome_unknown: true,
+                }
+                .into());
+            }
             if status.state != "running" || after < status.replay_floor {
                 return Err(remote_codex_protocol::Fault {
                     code: "EXECUTION_LOST".into(),
@@ -176,7 +184,10 @@ async fn reconnect_channel(
             Err(fault)
                 if matches!(
                     fault.code(),
-                    "EXECUTION_LOST" | "EXECUTION_REPLAY_EXPIRED" | "OPERATION_OUTCOME_UNKNOWN"
+                    "EXECUTION_LOST"
+                        | "EXECUTION_ON_OTHER_NODE"
+                        | "EXECUTION_REPLAY_EXPIRED"
+                        | "OPERATION_OUTCOME_UNKNOWN"
                 ) =>
             {
                 return Err(fault);

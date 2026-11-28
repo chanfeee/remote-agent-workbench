@@ -398,6 +398,9 @@ async fn assert_cluster_replacement_busy(root: &Path, socket: &Path) -> TestResu
     Ok(())
 }
 
+#[path = "service_update/fence.rs"]
+mod fence;
+
 #[cfg(target_os = "linux")]
 #[path = "service_update/legacy.rs"]
 mod legacy;

@@ -1,8 +1,9 @@
 use crate::{Checked, Result};
+use cap_std::fs::{Dir, MetadataExt};
 use remote_codex_core::config::{
     ConfigInput, ConfigKey, ConfigLayer, ConfigValue, SecretRef, plan_environment, resolve,
 };
-use remote_codex_protocol::{Fault, RemoteConfig};
+use remote_codex_protocol::{Fault, RemoteConfig, transfer::RootIdentity};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -112,4 +113,21 @@ pub(crate) async fn canonical_directory(path: &str) -> Result<String> {
         .into_os_string()
         .into_string()
         .checked("INVALID_WORKSPACE", "workspace is not valid UTF-8")
+}
+
+pub(crate) async fn workspace_identity(path: &str) -> Result<(String, RootIdentity)> {
+    let path = canonical_directory(path).await?;
+    let dir = Dir::open_ambient_dir(&path, cap_std::ambient_authority())
+        .checked("WORKSPACE_UNAVAILABLE", "cannot open remote directory")?;
+    let root = directory_identity(&dir)
+        .checked("WORKSPACE_UNAVAILABLE", "cannot identify remote directory")?;
+    Ok((path, root))
+}
+
+pub(crate) fn directory_identity(dir: &Dir) -> std::io::Result<RootIdentity> {
+    let metadata = dir.dir_metadata()?;
+    Ok(RootIdentity {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    })
 }

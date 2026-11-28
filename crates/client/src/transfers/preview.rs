@@ -1,13 +1,18 @@
 use super::peer::Peer;
 use crate::progress::{PrepareEvent, TransferKind, TransferProgress};
 use crate::{ClientError, Result, remote::Remote};
-use remote_codex_protocol::transfer::{Command, Kind, Reply};
+use remote_codex_protocol::transfer::{Command, Kind, Reply, RootIdentity};
 
 const MAX_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 
 /// A bounded, read-only use of the existing transfer wire, without a saved job.
-pub(crate) async fn read(remote: &Remote, root: &str, path: &str) -> Result<Vec<u8>> {
-    let mut peer = Peer::open(remote, root, None).await?;
+pub(crate) async fn read(
+    remote: &Remote,
+    root: &str,
+    expected_root: Option<RootIdentity>,
+    path: &str,
+) -> Result<Vec<u8>> {
+    let mut peer = Peer::open(remote, root, expected_root).await?;
     let (reply, _) = peer.call(Command::Stat { path: path.into() }, &[]).await?;
     let Reply::Stat { stamp: Some(stamp) } = reply else {
         return Err(ClientError::Argument("This file no longer exists."));

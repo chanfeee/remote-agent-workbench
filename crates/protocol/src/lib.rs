@@ -38,10 +38,13 @@ pub enum Request {
     },
     WorkspaceFiles {
         workspace: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_root: Option<transfer::RootIdentity>,
         operation: FileRequest,
     },
     Hello,
     PrepareUpdate,
+    StopForUpdate,
     Configure(RemoteConfig),
     Workspace {
         path: String,

@@ -32,13 +32,14 @@ impl Store {
     pub async fn create_channel(&self, id: &str, profile: &str, revision: i64) -> Result<()> {
         self.retire_closed_evidence().await?;
         sqlx::query(
-            "INSERT INTO execution_channels(id,profile,revision,state,service_instance,boot_id) VALUES(?,?,?,'running',?,?)",
+            "INSERT INTO execution_channels(id,profile,revision,state,service_instance,boot_id,host_id) VALUES(?,?,?,'running',?,?,?)",
         )
         .bind(id)
         .bind(profile)
         .bind(revision)
         .bind(&self.instance)
         .bind(&self.boot_id)
+        .bind(&self.host_id)
         .execute(&self.pool)
         .await
         .checked("EXECUTION_CONFLICT", "execution channel already exists")?;
@@ -52,13 +53,24 @@ impl Store {
             .checked("STORAGE_ERROR", "cannot read execution owner")
     }
     pub async fn mark_channel_lost(&self, id: &str) -> Result<()> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .checked("STORAGE_ERROR", "cannot begin execution retirement")?;
         sqlx::query("UPDATE execution_channels SET state='lost',lost_reason=coalesce(lost_reason,'executor_stopped') WHERE id=?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
             .checked("STORAGE_ERROR", "cannot close execution")?;
-        sqlx::query("UPDATE jobs SET state='unknown',updated_at=unixepoch() WHERE channel=? AND state IN ('starting','running')").bind(id).execute(&self.pool).await.checked("STORAGE_ERROR","cannot reconcile execution")?;
-        Ok(())
+        sqlx::query("UPDATE jobs SET state='unknown',updated_at=unixepoch() WHERE channel=? AND state IN ('starting','running')")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .checked("STORAGE_ERROR", "cannot reconcile execution")?;
+        tx.commit()
+            .await
+            .checked("STORAGE_ERROR", "cannot commit execution retirement")
     }
     pub async fn append_event(&self, channel: &str, value: &Value) -> Result<i64> {
         let mut tx = self

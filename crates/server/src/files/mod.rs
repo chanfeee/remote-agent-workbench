@@ -8,9 +8,9 @@ mod search_paths;
 mod staging;
 #[cfg(test)]
 mod tests;
-use crate::{Checked, Result};
+use crate::{Checked, Result, config::directory_identity};
 use cap_std::fs::Dir;
-use remote_codex_protocol::{Fault, FileRequest};
+use remote_codex_protocol::{Fault, FileRequest, transfer::RootIdentity};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Instant};
 
@@ -25,6 +25,7 @@ impl Files {
         &mut self,
         owner: &str,
         workspace: &str,
+        expected_root: Option<&RootIdentity>,
         operation: &FileRequest,
     ) -> Result<Value> {
         self.stages
@@ -37,6 +38,14 @@ impl Files {
         }
         let dir = Dir::open_ambient_dir(workspace, cap_std::ambient_authority())
             .checked("FILE_PATH", "Cannot open this workspace.")?;
+        let actual_root =
+            directory_identity(&dir).checked("FILE_PATH", "Cannot identify this workspace.")?;
+        if expected_root.is_some_and(|expected| expected != &actual_root) {
+            return Err(Fault::new(
+                "FILE_ROOT_CHANGED",
+                "Workspace directory changed. Select the workspace again.",
+            ));
+        }
         match operation {
             FileRequest::FindFiles {
                 query,

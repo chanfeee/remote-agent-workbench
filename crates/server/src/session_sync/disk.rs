@@ -128,7 +128,7 @@ impl Paths {
             return Err(invalid());
         }
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(SessionLock::File { _file: file }),
+            Ok(()) => Ok(SessionLock::File { file }),
             Err(Errno::NOSYS | Errno::OPNOTSUPP | Errno::NOLCK) => self.lock_directory(dir),
             Err(error) if io::Error::from(error).kind() == io::ErrorKind::WouldBlock => {
                 Err(sync_busy())
@@ -150,14 +150,20 @@ impl Paths {
 }
 
 pub(super) enum SessionLock<'a> {
-    File { _file: File },
+    File { file: File },
     Directory { dir: &'a Dir, path: String },
 }
 
 impl Drop for SessionLock<'_> {
     fn drop(&mut self) {
-        if let Self::Directory { dir, path } = self {
-            let _ = dir.remove_dir(path);
+        match self {
+            Self::File { file } => {
+                // A concurrently spawned child can briefly inherit the descriptor before exec.
+                let _ = flock(file, FlockOperation::Unlock);
+            }
+            Self::Directory { dir, path } => {
+                let _ = dir.remove_dir(path);
+            }
         }
     }
 }
@@ -244,9 +250,15 @@ pub(super) fn integrity() -> Fault {
     )
 }
 
-// Reconcile interrupted replacements while holding the same lock used for publishing.
+// Reconcile interrupted publishes while holding the lock used for publishing.
 pub(super) fn reconcile(dir: &Dir, paths: &Paths) -> Result<()> {
     let Some(mut backup) = regular_file(dir, &paths.backup)? else {
+        let manifest = paths.manifest(dir)?;
+        let rollout = regular_file(dir, &paths.rollout)?;
+        if manifest.is_none() && rollout.is_some() {
+            dir.remove_file(&paths.rollout)
+                .checked("SYNC_IO", "cannot remove uncommitted synced rollout")?;
+        }
         return Ok(());
     };
     if let Some(manifest) = paths.manifest(dir)? {

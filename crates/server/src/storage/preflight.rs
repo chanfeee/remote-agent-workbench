@@ -245,6 +245,7 @@ mod tests {
             sqlite_options_for_fs(true),
             true,
             "fixture-boot".into(),
+            "fixture-host".into(),
         )
         .await
         .err()
@@ -266,9 +267,14 @@ mod tests {
     async fn cluster_startup_waits_for_the_legacy_wal_supervisor() -> Result<()> {
         let fixture = tempfile::tempdir().checked("TEST_ERROR", "cannot create fixture")?;
         let root = fixture.path();
-        let legacy =
-            Store::open_with_options(root, sqlite_options_for_fs(false), false, "old-boot".into())
-                .await?;
+        let legacy = Store::open_with_options(
+            root,
+            sqlite_options_for_fs(false),
+            false,
+            "old-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
         let lock = Flock::lock(
             paths::file(&root.join("service.lock"))?,
             FlockArg::LockSharedNonblock,
@@ -276,13 +282,26 @@ mod tests {
         .checked("TEST_ERROR", "cannot lock legacy installation")?;
         legacy.pool.close().await;
         let options = sqlite_options_for_fs(true);
-        let error = Store::open_with_options(root, options.clone(), true, "new-boot".into())
-            .await
-            .err()
-            .ok_or_else(|| Fault::new("TEST_ERROR", "startup should wait for the legacy lock"))?;
+        let error = Store::open_with_options(
+            root,
+            options.clone(),
+            true,
+            "new-boot".into(),
+            "fixture-host".into(),
+        )
+        .await
+        .err()
+        .ok_or_else(|| Fault::new("TEST_ERROR", "startup should wait for the legacy lock"))?;
         assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
         drop(lock);
-        let current = Store::open_with_options(root, options, true, "new-boot".into()).await?;
+        let current = Store::open_with_options(
+            root,
+            options,
+            true,
+            "new-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
         assert_eq!(current.identity, legacy.identity);
         current.pool.close().await;
         Ok(())

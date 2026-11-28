@@ -289,6 +289,21 @@ fn reconciles_uncommitted_rollout_from_backup() -> TestResult {
 }
 
 #[test]
+fn recovers_an_interrupted_first_publish_on_read_or_push() -> TestResult {
+    let mut fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let paths = disk::Paths::new("thread-1")?;
+    dir.write(&paths.rollout, b"uncommitted")?;
+    assert_fault(fixture.read(0, None), "SYNC_NOT_FOUND");
+    assert!(!dir.exists(&paths.rollout));
+
+    dir.write(&paths.rollout, b"uncommitted")?;
+    assert_eq!(fixture.push(b"committed", None)?.revision, 1);
+    assert_eq!(fixture.read(0, Some(1))?.bytes, b"committed");
+    Ok(())
+}
+
+#[test]
 fn leaves_unrecoverable_rollouts_in_place() -> TestResult {
     let mut fixture = Fixture::new()?;
     fixture.push(b"committed", None)?;
