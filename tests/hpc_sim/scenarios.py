@@ -1,0 +1,115 @@
+"""Exercise the packaged execution service over real SSH."""
+
+import hashlib
+import shlex
+import uuid
+
+from linux_service_vm import DEFAULT_ARTIFACT, DEPLOY, Service, command, require
+
+from . import fixture
+from .cluster import BALANCER, Cluster, NODES, STATE_ROOT
+
+
+def deploy(cluster, artifact):
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    incoming = f"{fixture.INSTALL}/.service-{uuid.uuid4().hex}"
+    node = NODES[0]
+    ssh = cluster.ssh(node)
+    command([*ssh, f"umask 077; mkdir -p {shlex.quote(fixture.INSTALL)}"])
+    command(["scp", "-F", str(cluster.root / "ssh/config"), str(artifact), f"{node}:{incoming}"])
+    bindings = "\n".join([
+        f"RC_ROOT={shlex.quote(fixture.INSTALL)}",
+        f"RC_INCOMING={shlex.quote(incoming)}",
+        f"RC_HASH={digest}",
+        "",
+    ])
+    require(
+        command([*ssh, "sh -s"], bindings + DEPLOY.read_text()),
+        "REMOTE_CODEX_SERVICE_INSTALLED_V1", "SSH package deployment",
+    )
+    return f"{fixture.INSTALL}/runtimes/service/{digest}/remote-codex-server"
+
+
+def exercise(cluster, artifact):
+    for node in NODES:
+        require(
+            command([*cluster.ssh(BALANCER), "cat /proc/sys/kernel/hostname"]),
+            node, "SSH proxy rotation",
+        )
+    program = deploy(cluster, artifact)
+    login_one, login_two = [
+        Service(cluster.ssh(node), fixture.EXECUTION, program) for node in NODES
+    ]
+    login_one.start()
+    hello = login_one.call("hello")
+    identity = hello["identity"]
+    require(bool(identity), True, "initial service identity")
+    require(hello["hostname"], NODES[0], "service on first login node")
+    require(cluster.identity(NODES[0]), identity, "initial persisted identity")
+    login_one.identity = identity
+
+    require(
+        login_one.call("remote_user_config"),
+        {"path": fixture.HOME, "config": fixture.CONFIG}, "external Codex config",
+    )
+    catalog = login_one.call("list_remote_skills", {"workspace": fixture.WORKSPACE})
+    skills = [(skill["name"], skill["scope"], skill["path"]) for skill in catalog["skills"]]
+    require(
+        skills, [("cluster-demo", "remote_user", f"{fixture.CODEX}/skills/cluster-demo/SKILL.md")],
+        "external Codex skill",
+    )
+    print("PASS external Codex symlink exposes config and skill", flush=True)
+
+    config = cluster.root / "shared/work/.codex/config.toml"
+    saved = config.with_suffix(".saved")
+    config.rename(saved)
+    try:
+        config.symlink_to(f"{fixture.CODEX}/missing-config.toml")
+        require(
+            login_one.call("remote_user_config"),
+            {"path": fixture.HOME, "config": None}, "dangling config symlink",
+        )
+    finally:
+        saved.replace(config)
+    print("PASS dangling config symlink returns null", flush=True)
+
+    for node in NODES:
+        command([*cluster.ssh(node), 'touch "${XDG_RUNTIME_DIR:?}/hpc-sim-marker"'])
+    cluster.fault("wipe-run")
+    command([*cluster.ssh(NODES[0]), 'test ! -e "$XDG_RUNTIME_DIR/hpc-sim-marker"'])
+    command([*cluster.ssh(NODES[1]), 'test -f "$XDG_RUNTIME_DIR/hpc-sim-marker"'])
+    login_one.start()
+    resumed = login_one.call("hello")
+    require(resumed["identity"], identity, "identity after logind runtime wipe")
+    print("PASS runtime wipe on login-1 preserves service identity", flush=True)
+
+    login_two.start()
+    other = login_two.call("hello")
+    require(other["hostname"], NODES[1], "service on second login node")
+    require(other["identity"], identity, "identity on second login node")
+    require(cluster.identity(NODES[1]), identity, "shared persisted identity on login-2")
+    require(other["service_instance"] != resumed["service_instance"], True, "distinct supervisors")
+    require(
+        login_one.call("hello")["service_instance"], resumed["service_instance"],
+        "login-1 supervisor survived login-2 startup",
+    )
+    print("PASS both login nodes run concurrently with the same persisted identity", flush=True)
+
+    cluster.fault("reset-identity")
+    login_two.start()
+    new_identity = login_two.call("hello")["identity"]
+    require(bool(new_identity) and new_identity != identity, True, "new service identity")
+    require(cluster.identity(NODES[1]), new_identity, "persisted reset identity")
+    login_two.identity = identity
+    login_two.call("remote_user_config", fault="REMOTE_IDENTITY_CHANGED")
+    print("PASS identity reset rejects calls carrying the old identity", flush=True)
+
+
+def run():
+    artifact = DEFAULT_ARTIFACT.resolve(strict=True)
+    cluster = Cluster(STATE_ROOT / f"test-{uuid.uuid4().hex}", ephemeral=True)
+    try:
+        cluster.up()
+        exercise(cluster, artifact)
+    finally:
+        cluster.down()
