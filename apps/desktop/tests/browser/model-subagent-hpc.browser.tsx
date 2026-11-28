@@ -174,7 +174,7 @@ it('saves the selected HPC preset, execution mode and environment passthrough', 
   });
 });
 
-it('loads saved HPC settings and describes bubblewrap when selecting Sandboxed mode', async () => {
+it('loads saved HPC settings and allows switching to Sandboxed mode', async () => {
   const config: ConfigReport = {
     saved_revision: 7,
     applied_revision: 7,
@@ -198,6 +198,4 @@ it('loads saved HPC settings and describes bubblewrap when selecting Sandboxed m
   await expect.element(mode).toHaveValue('unrestricted');
   await mode.selectOptions('Sandboxed');
   await expect.element(mode).toHaveValue('sandboxed');
-  await expect.element(mode).toHaveAccessibleDescription(/bwrap --unshare-user.*Choose Full Access/);
-  await expect.element(page.getByText('bwrap --unshare-user', { exact: true })).toBeVisible();
 });

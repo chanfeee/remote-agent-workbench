@@ -199,17 +199,11 @@ export function ServerDialog({
           <span>Default execution mode</span>
           <select
             value={executionMode}
-            aria-describedby="execution-mode-hint"
             onChange={(event) => setExecutionMode(event.target.value === 'unrestricted' ? 'unrestricted' : 'sandboxed')}
           >
             <option value="sandboxed">Sandboxed</option>
             <option value="unrestricted">Full Access</option>
           </select>
-          <small id="execution-mode-hint">
-            Linux workspace sandboxing uses <code>bwrap --unshare-user</code>, which can map supplementary groups to
-            65534 (nobody) and break HTCondor’s <code>hep_q -g</code> or Kerberos/EOS group access. Choose Full Access
-            on trusted HPC clusters.
-          </small>
         </label>
         <label className="field">
           <span>Remote environment preset</span>
