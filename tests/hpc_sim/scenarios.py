@@ -30,7 +30,7 @@ def deploy(cluster, artifact, root=fixture.INSTALL):
     return f"{root}/runtimes/service/{digest}/remote-codex-server"
 
 
-def exercise_install_fallbacks(cluster, artifact):
+def exercise_install_faults(cluster, artifact):
     key = cluster.root / "ssh/install-fallback-key"
     command(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "hpc-sim", "-f", str(key)])
     public = key.with_suffix(".pub").read_text().strip()
@@ -39,16 +39,19 @@ def exercise_install_fallbacks(cluster, artifact):
     ssh = cluster.ssh(NODES[1])
     cluster.fault("break-flock")
     try:
-        # A fresh install exercises both sync calls in the deployment's staging path.
+        # A fresh install exercises both scoped sync attempts with the legacy sync stub.
         deploy(cluster, artifact, root=f"{fixture.INSTALL}/flock-fallback")
         for revoke in (0, 1):
             command([*ssh, "PATH=/usr/local/bin:/usr/bin:/bin sh -s"],
                     f"RC_PUBLIC={shlex.quote(public)}\nRC_REVOKE={revoke}\n" + key_script)
             authorized_keys = command([*ssh, 'cat "$HOME/.ssh/authorized_keys"']).splitlines()
             require(public in authorized_keys, revoke == 0, "SSH key presence after add or revoke")
+        cluster.exec(NODES[0], "sh", "-eu", "-c",
+                     "printf '#!/bin/sh\\nexit 1\\n' > /usr/local/bin/flock")
+        deploy(cluster, artifact, root=f"{fixture.INSTALL}/silent-flock")
     finally:
         cluster.fault("restore-flock")
-    print("PASS deployment and SSH key add/revoke with failing flock and legacy sync", flush=True)
+    print("PASS deployment with failing or silent flock and legacy sync, plus SSH key lock fallback", flush=True)
 
 
 def dotfile_query(cluster, node, query):
@@ -152,7 +155,7 @@ def exercise(cluster, artifact):
     login_two.call("remote_user_config", fault="REMOTE_IDENTITY_CHANGED")
     print("PASS identity reset rejects calls carrying the old identity", flush=True)
 
-    exercise_install_fallbacks(cluster, artifact)
+    exercise_install_faults(cluster, artifact)
 
 
 def run():

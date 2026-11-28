@@ -1,6 +1,7 @@
 """Exercise the shipped Linux service in a disposable, offline Docker guest."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import json
@@ -11,8 +12,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT_SOURCE = ROOT / "crates/client/src"
-DEPLOY_SCRIPT = ((CLIENT_SOURCE / "ssh/install_lock.sh").read_text()
-                 + (CLIENT_SOURCE / "servers/deploy.sh").read_text())
+DEPLOY_SCRIPT = (CLIENT_SOURCE / "servers/deploy.sh").read_text()
 DEFAULT_ARTIFACT = ROOT / "target/x86_64-unknown-linux-musl/release/remote-codex-server"
 DEFAULT_IMAGES = ("ubuntu:24.04", "almalinux:9")
 MOUNT = "/fixture-service"
@@ -54,7 +54,7 @@ def disposable_guest(docker, image, binary):
 
 
 def deploy(guest, root, digest, replacement=False):
-    incoming = f"{root}/incoming"
+    incoming = f"{root}/.service-{uuid.uuid4().hex}"
     script = "\n".join([
         "set -eu",
         f"RC_ROOT={shlex.quote(root)}",
@@ -117,7 +117,11 @@ def exercise(guest, digest, replacement_digest):
     state = f"{root}/execution-v3"
     command([*guest, "sh", "-c", 'umask 077; mkdir "$1"; printf original > "$1/note.txt"', "fixture", workspace])
 
-    binary = deploy(guest, root, digest)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_deploy = pool.submit(deploy, guest, root, digest)
+        second_deploy = pool.submit(deploy, guest, root, digest)
+        binary = first_deploy.result()
+        require(second_deploy.result(), binary, "concurrent package deployment")
     require(deploy(guest, root, digest), binary, "cached package deployment")
     service = Service(guest, state, binary)
     service.start()
@@ -129,7 +133,7 @@ def exercise(guest, digest, replacement_digest):
     require("workspace-files-v1" in first["capabilities"], True, "workspace file capability")
     service.start()
     require(service.call("hello")["service_instance"], first["service_instance"], "same-build startup is idempotent")
-    print("PASS package deployment, handshake and same-build startup", flush=True)
+    print("PASS concurrent and cached package deployment, handshake and same-build startup", flush=True)
 
     require(service.call("workspace", {"path": workspace})["path"], workspace, "workspace path")
     original = service.file(workspace, "read", path="note.txt", offset=0, revision=None)

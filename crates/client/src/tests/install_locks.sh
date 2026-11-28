@@ -21,29 +21,50 @@ if test "$RC_TEST_OS" = macos; then
         fi
     }
     xargs() { command xargs -0 shasum -a 256; }
-    mv() {
-        # The fixture installs to a destination that does not exist.
-        if test "$1" = -T; then shift; fi
-        command mv "$@"
-    }
+    find() (
+        RC_FIND_ROOT=$1
+        shift
+        if test "$1" = -ignore_readdir_race; then shift; fi
+        command find "$RC_FIND_ROOT" "$@"
+    )
 fi
+
+mv() {
+    if test "$1" = -T; then
+        if test "$RC_TEST_RACE" = 1; then
+            # Publish an identical candidate after the target existence check.
+            cp -R -- "$2" "$2-winner" || return
+            command mv "$2-winner" "$3" || return
+            : > "$HOME/race-published"
+        fi
+        if test "$RC_TEST_OS" = macos; then
+            shift
+            # BSD mv would move the source inside the winning directory.
+            if test -d "$2"; then return 1; fi
+        fi
+    fi
+    command mv "$@"
+}
 
 flock() {
     if test "$*" != "-w 15 9"; then exit 2; fi
     : > "$HOME/flock-called"
-    if test -n "$RC_TEST_FLOCK_ERROR"; then
+    if test "$RC_TEST_FLOCK_ERROR" = hang; then
+        sleep 15
+    elif test -n "$RC_TEST_FLOCK_ERROR"; then
         printf 'flock: %s\n' "$RC_TEST_FLOCK_ERROR" >&2
     fi
     return 1
 }
 
 sync() {
-    test -d "$RC_TEST_LOCK" || return 2
-    if test "$#" -ne 0; then
-        printf 'sync: invalid option\n' >&2
-        return 1
+    if test "$#" -ne 2 || test "$1" != -f; then
+        : > "$HOME/global-sync-called"
+        return 2
     fi
-    printf 'sync\n' >> "$HOME/sync-calls"
+    printf '%s\n' "$2" >> "$HOME/sync-calls"
+    printf 'sync: invalid option\n' >&2
+    return 1
 }
 
 touch() {
@@ -79,3 +100,9 @@ case "$RC_TEST_FIXTURE" in
         RC_REVOKE=0
         ;;
 esac
+
+if test "$RC_TEST_FIXTURE" != key; then
+    RC_FIXTURE_PARENT="$HOME/$RC_TEST_TARGET_PARENT"
+    mkdir -p "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-active" "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+    command touch -t 200001010000 "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+fi
