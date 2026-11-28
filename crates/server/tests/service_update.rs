@@ -1,6 +1,7 @@
 use nix::fcntl::{Flock, FlockArg};
 use remote_codex_protocol::{
-    CLUSTER_STORAGE_CAPABILITY, Fault, Frame, Hello, IDLE_RETIREMENT_CAPABILITY, VERSION,
+    CLUSTER_STORAGE_CAPABILITY, Fault, Frame, Hello, IDLE_RETIREMENT_CAPABILITY, ServiceStart,
+    VERSION,
 };
 use remote_codex_server::{installation, paths};
 use serde_json::json;
@@ -213,6 +214,55 @@ async fn readiness_requires_protocol_identity_and_build() -> TestResult {
         child.kill().await?;
         std::fs::remove_file(socket)?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ensure_surfaces_the_fault_from_a_failing_serve_startup() -> TestResult {
+    let root = private_directory()?;
+    let root = root.path();
+    legacy_database(
+        root,
+        SqliteConnectOptions::new().journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+    )
+    .await?
+    .close()
+    .await?;
+    let _legacy = hold_transfer(&root.join("service.lock"))?;
+    let log = root.join("service.log");
+    paths::file(&log)?;
+    let old = format!(
+        "{}\nremote-codex-server: stale failure [STORAGE_ERROR]\n",
+        "fixture history\n".repeat(600)
+    );
+    std::fs::write(&log, &old)?;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_remote-codex-server"))
+        .arg("--state")
+        .arg(root)
+        .args(["ensure", "--json"])
+        .env(VFS, "unix-dotfile")
+        .env_remove("XDG_RUNTIME_DIR")
+        .output()
+        .await?;
+    assert_eq!(output.status.code(), Some(7));
+    let ServiceStart::Failed(error) = serde_json::from_slice(&output.stdout)? else {
+        return Err("expected ensure to report a startup fault".into());
+    };
+    assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
+    assert_eq!(
+        error.message,
+        "another node is still running a legacy service on this shared installation; stop it before upgrading"
+    );
+    let contents = std::fs::read_to_string(log)?;
+    let new = contents
+        .strip_prefix(&old)
+        .ok_or("service log history was overwritten")?;
+    assert!(new.contains(&format!(
+        "remote-codex-server: {} [{}]",
+        error.message, error.code
+    )));
+    std::fs::remove_file(paths::host_lock(&paths::socket(root)?))?;
     Ok(())
 }
 

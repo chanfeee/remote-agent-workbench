@@ -5,12 +5,19 @@ use crate::{
     ssh::{
         credentials::Credentials,
         interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
+        test_executable,
     },
     store::LocalStore,
 };
 use std::{
-    process::Output,
-    sync::{Arc, mpsc},
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt,
+    process::{Output, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::Duration,
 };
 use tokio::process::Command;
@@ -27,7 +34,7 @@ fn target() -> Target {
     }
 }
 
-async fn invoke(askpass: &Askpass, message: &str, hint: &str) -> Result<Output> {
+async fn invoke(askpass: &Askpass, message: impl AsRef<OsStr>, hint: &str) -> Result<Output> {
     Ok(tokio::time::timeout(
         Duration::from_secs(10),
         Command::new(askpass.directory.path().join("askpass"))
@@ -104,23 +111,32 @@ fn graphical_fixture(
 }
 
 #[tokio::test]
-async fn graphical_only_pins_password_authentication_for_pending_credentials() -> Result<()> {
+async fn graphical_limits_password_attempts_only_with_credentials() -> Result<()> {
     let root = tempfile::tempdir()?;
     let store = LocalStore::open(&root.path().join("state")).await?;
     for (credentials, pending) in [
-        (Credentials::saved(&store, "fixture"), false),
+        (None, false),
+        (Some(Credentials::saved(&store, "fixture")), false),
         (
-            Credentials::pending(&store, "fixture", SecretRef::new("fixture-candidate")?),
+            Some(Credentials::pending(
+                &store,
+                "fixture",
+                SecretRef::new("fixture-candidate")?,
+            )),
             true,
         ),
     ] {
         let mut command = Command::new("ssh");
-        let _askpass = graphical_fixture(Some(&credentials), None, &mut command)?;
+        let _askpass = graphical_fixture(credentials.as_ref(), None, &mut command)?;
         let args: Vec<_> = command
             .as_std()
             .get_args()
             .map(|arg| arg.to_string_lossy())
             .collect();
+        assert_eq!(
+            args.iter().any(|arg| arg == "NumberOfPasswordPrompts=1"),
+            credentials.is_some()
+        );
         let preferred = args
             .iter()
             .find(|arg| arg.starts_with("PreferredAuthentications="));
@@ -192,6 +208,97 @@ async fn graphical_empty_answer_is_accepted_and_cancellation_fails() -> Result<(
         let prompt = received.try_recv().map_err(std::io::Error::other)?;
         assert!(matches!(prompt.kind, AuthenticationKind::Challenge));
         assert!(!askpass.saved_password_used());
+        if answer.is_none() {
+            let second = tokio::time::timeout(
+                Duration::from_secs(2),
+                invoke(&askpass, PASSWORD_PROMPT, ""),
+            )
+            .await
+            .map_err(|_| ClientError::Timeout)??;
+            assert!(!second.status.success());
+            assert!(second.stdout.is_empty());
+            assert!(received.try_recv().is_err());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn graphical_decodes_non_utf8_prompts_lossily() -> Result<()> {
+    let (askpass, received) =
+        graphical_fixture(None, Some("fixture-answer"), &mut Command::new("ssh"))?;
+    let message = OsStr::from_bytes(b"Fixture\xff verification code: ");
+    let response = invoke(&askpass, message, "").await?;
+    assert!(response.status.success());
+    assert_eq!(response.stdout, b"fixture-answer\n");
+    let prompt = received.try_recv().map_err(std::io::Error::other)?;
+    assert_eq!(prompt.message, "Fixture\u{fffd} verification code: ");
+    assert!(matches!(prompt.kind, AuthenticationKind::Challenge));
+    Ok(())
+}
+
+#[tokio::test]
+async fn graphical_ssh_retries_a_rejected_password_and_stops_on_cancel() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let program = root.path().join("fake-ssh");
+    test_executable(
+        &program,
+        r#"#!/bin/sh
+set -eu
+limit=3
+for option in "$@"; do
+    case "$option" in
+        NumberOfPasswordPrompts=*) limit=${option#*=} ;;
+    esac
+done
+attempt=1
+while test "$attempt" -le "$limit"; do
+    printf '%s\n' "$attempt"
+    "$SSH_ASKPASS" "$RC_TEST_PROMPT" > "$RC_TEST_ANSWER" || exit 13
+    IFS= read -r answer < "$RC_TEST_ANSWER"
+    if test "$answer" = fixture-correct; then
+        exit 0
+    fi
+    attempt=$((attempt + 1))
+done
+exit 255
+"#,
+    )?;
+
+    for first_answer in [Some("fixture-typo"), None] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let prompts = calls.clone();
+        let handler: AuthenticationHandler = Arc::new(move |prompt| {
+            assert!(matches!(prompt.kind, AuthenticationKind::Password));
+            let attempt = prompts.fetch_add(1, Ordering::Relaxed);
+            let answer = if attempt == 0 {
+                first_answer
+            } else {
+                Some("fixture-correct")
+            };
+            Box::pin(async move { Ok(answer.map(|value| Zeroizing::new(value.to_owned()))) })
+        });
+        let mut command = Command::new(&program);
+        let askpass = graphical::install(&target(), None, &mut command, handler)?;
+        let child = command
+            .env("RC_TEST_PROMPT", PASSWORD_PROMPT)
+            .env("RC_TEST_ANSWER", root.path().join("reply"))
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        askpass.bind(child.id().ok_or(ClientError::RemoteResponse)?)?;
+        let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+            .await
+            .map_err(|_| ClientError::Timeout)??;
+        if first_answer.is_some() {
+            assert_eq!(output.status.code(), Some(0));
+            assert_eq!(output.stdout, b"1\n2\n");
+            assert_eq!(calls.load(Ordering::Relaxed), 2);
+        } else {
+            assert_eq!(output.status.code(), Some(13));
+            assert_eq!(output.stdout, b"1\n");
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+        }
     }
     Ok(())
 }

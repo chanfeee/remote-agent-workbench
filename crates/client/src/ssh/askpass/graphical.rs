@@ -33,6 +33,7 @@ pub(super) fn install(
         .as_ref()
         .is_some_and(|(credentials, _)| credentials.is_pending());
     let mut saved = credential.map(|(_, password)| password);
+    let has_saved_password = saved.is_some();
     let directory = tempfile::Builder::new()
         .prefix("rc-gui-auth-")
         .tempdir_in("/tmp")?;
@@ -48,13 +49,13 @@ pub(super) fn install(
             let attempt = async {
                 let (mut stream, _) = listener.accept().await?;
                 if stream.peer_cred()?.uid() != nix::unistd::geteuid().as_raw() {
-                    return std::io::Result::Ok(());
+                    return std::io::Result::Ok(None);
                 }
                 let mut request = String::new();
                 let mut reader = BufReader::new((&mut stream).take(16384));
                 reader.read_line(&mut request).await?;
                 if request.trim_end() != broker_token {
-                    return Ok(());
+                    return Ok(None);
                 }
                 request.clear();
                 reader.read_line(&mut request).await?;
@@ -62,9 +63,9 @@ pub(super) fn install(
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(request.trim())
                     .map_err(std::io::Error::other)?;
-                let message = String::from_utf8(bytes).map_err(std::io::Error::other)?;
+                let message = String::from_utf8_lossy(&bytes).into_owned();
                 if message.is_empty() {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let kind = if message.ends_with(
                     "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
@@ -95,24 +96,29 @@ pub(super) fn install(
                         answer
                     }
                 };
-                if let Some(answer) = answer {
-                    if answer.contains(['\n', '\r', '\0']) || answer.len() > 4096 {
-                        return Ok(());
-                    }
-                    stream.write_all(b"OK\n").await?;
-                    stream.write_all(answer.as_bytes()).await?;
-                    stream.write_all(b"\n").await?;
-                    if use_saved {
-                        delivered.store(true, Ordering::Release);
-                    }
+                let Some(answer) = answer else {
+                    return Ok(Some(stream));
+                };
+                if answer.contains(['\n', '\r', '\0']) || answer.len() > 4096 {
+                    return Ok(None);
                 }
-                stream.shutdown().await
+                stream.write_all(b"OK\n").await?;
+                stream.write_all(answer.as_bytes()).await?;
+                stream.write_all(b"\n").await?;
+                if use_saved {
+                    delivered.store(true, Ordering::Release);
+                }
+                stream.shutdown().await?;
+                Ok(None)
             };
-            if tokio::time::timeout(std::time::Duration::from_secs(180), attempt)
-                .await
-                .is_err()
-            {
-                break;
+            match tokio::time::timeout(std::time::Duration::from_secs(180), attempt).await {
+                Ok(Ok(Some(mut stream))) => {
+                    drop(listener);
+                    let _ = stream.shutdown().await;
+                    break;
+                }
+                Err(_) => break,
+                Ok(_) => {}
             }
         }
     }));
@@ -134,7 +140,10 @@ pub(super) fn install(
         .env("SSH_ASKPASS", path)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env_remove("SSH_ASKPASS_PROMPT")
-        .args(["-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1"]);
+        .args(["-o", "BatchMode=no"]);
+    if has_saved_password {
+        command.args(["-o", "NumberOfPasswordPrompts=1"]);
+    }
     if password_only {
         command.args([
             "-o",

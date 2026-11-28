@@ -6,8 +6,8 @@ use nix::{
 use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
-    fs::File,
-    io::ErrorKind,
+    fs::{File, OpenOptions},
+    io::{self, ErrorKind, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -118,7 +118,15 @@ async fn run(args: Args) -> Result<()> {
                 }
                 Preparation::Start(identity) => identity,
             };
-            let log = paths::file(&root.join("service.log"))?;
+            let log_path = root.join("service.log");
+            paths::file(&log_path)?;
+            let mut log = OpenOptions::new()
+                .append(true)
+                .open(&log_path)
+                .map_err(|_| fault("cannot open service log for appending"))?;
+            let offset = log
+                .seek(SeekFrom::End(0))
+                .map_err(|_| fault("cannot seek to the end of the service log"))?;
             let executable =
                 std::env::current_exe().map_err(|_| fault("cannot locate service executable"))?;
             let mut child = Command::new(executable)
@@ -144,7 +152,11 @@ async fn run(args: Args) -> Result<()> {
                     .map_err(|_| fault("cannot inspect service process"))?
                     .is_some()
                 {
-                    return Err(fault("remote service failed to start"));
+                    return Err(startup_fault(&log_path, offset).unwrap_or_else(|error| {
+                        fault(&format!(
+                            "remote service failed to start (cannot read service log: {error})"
+                        ))
+                    }));
                 }
                 if tokio::time::Instant::now() >= deadline {
                     return Err(fault("remote service startup timed out"));
@@ -171,6 +183,42 @@ async fn run(args: Args) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn startup_fault(log_path: &Path, offset: u64) -> io::Result<Fault> {
+    let mut log = File::open(log_path)?;
+    let start = offset.min(log.metadata()?.len());
+    log.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    log.take(8192).read_to_end(&mut bytes)?;
+    let detail = String::from_utf8_lossy(&bytes);
+    for line in detail.lines().rev() {
+        if let Some(body) = line.strip_prefix("remote-codex-server: ")
+            && let Some((message, code)) = body
+                .strip_suffix(']')
+                .and_then(|body| body.rsplit_once(" ["))
+            && !message.is_empty()
+            && !code.is_empty()
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Ok(Fault::new(code, message));
+        }
+    }
+    let snippet: String = detail
+        .split(|character: char| character.is_whitespace() || character.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(240)
+        .collect();
+    Ok(if snippet.is_empty() {
+        fault("remote service failed to start")
+    } else {
+        fault(&format!("remote service failed to start ({snippet})"))
+    })
 }
 
 async fn relay_stream(
@@ -211,6 +259,51 @@ fn print_status(status: &remote_codex_protocol::ServiceStart) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_fault_uses_only_bounded_new_log_content()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let log = root.path().join("service.log");
+        let old = "remote-codex-server: stale failure [SERVICE_UPDATE_BUSY]\n";
+        let offset = old.len() as u64;
+
+        std::fs::write(&log, old)?;
+        assert_eq!(
+            startup_fault(&log, offset)?.message,
+            "remote service failed to start"
+        );
+        std::fs::write(&log, b"log truncated")?;
+        assert_eq!(
+            startup_fault(&log, offset)?.message,
+            "remote service failed to start"
+        );
+
+        std::fs::write(
+            &log,
+            format!(
+                "{old}\tfixture diagnostic\n\x07second line\x00\n{}remote-codex-server: outside read limit [STORAGE_ERROR]\n",
+                " ".repeat(8192)
+            ),
+        )?;
+        let error = startup_fault(&log, offset)?;
+        assert_eq!(error.code, "SERVICE_ERROR");
+        assert_eq!(
+            error.message,
+            "remote service failed to start (fixture diagnostic second line)"
+        );
+
+        std::fs::write(
+            &log,
+            format!(
+                "{old}remote-codex-server: first [STORAGE_ERROR]\nremote-codex-server: last [detail] [SERVICE_UPDATE_BUSY]\ntrailing diagnostic\n"
+            ),
+        )?;
+        let error = startup_fault(&log, offset)?;
+        assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
+        assert_eq!(error.message, "last [detail]");
+        Ok(())
+    }
 
     #[tokio::test]
     async fn relay_connects_to_legacy_socket_when_primary_is_stale()

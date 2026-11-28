@@ -3,6 +3,30 @@ pub(super) fn failure_message(status: i32, detail: &str) -> String {
     truncate(&format!("SSH connection failed: {summary}"), 240)
 }
 
+pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
+    let detail = strip_terminal_controls(detail);
+    let mut failures = Vec::new();
+    for line in detail.lines() {
+        let lower = line.to_ascii_lowercase();
+        if [
+            "permission denied",
+            "too many authentication failures",
+            "authentication failed",
+            "authentication failure",
+            "no supported authentication methods",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+        {
+            let line = redact_credentials(line);
+            if !failures.contains(&line) {
+                failures.push(line);
+            }
+        }
+    }
+    (!failures.is_empty()).then(|| truncate(&failures.join(" "), 180))
+}
+
 fn summarize(status: i32, detail: &str) -> String {
     let detail = strip_terminal_controls(detail);
     let lower = detail
