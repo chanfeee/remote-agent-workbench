@@ -6,12 +6,21 @@ import { ChangeView } from './ChangeView';
 import { useWorkspacePages } from './useWorkspacePages';
 
 interface Selection {
-  path: string;
+  file: GitStatusEntry;
   staged: boolean;
 }
 
-function GitPatch({ context, selection }: { context: string; selection: Selection }) {
-  const { path, staged } = selection;
+function GitPatch({
+  context,
+  selection,
+  onOpen,
+}: {
+  context: string;
+  selection: Selection;
+  onOpen: (path: string) => void;
+}) {
+  const { file, staged } = selection;
+  const { path, status } = file;
   const load = useCallback(
     async (cursor?: number) => {
       const page = await call('file_git_diff', { context, path, staged, cursor });
@@ -22,6 +31,7 @@ function GitPatch({ context, selection }: { context: string; selection: Selectio
   const page = useWorkspacePages(load);
   return (
     <div className="workspace-git-patch">
+      {!status.includes('D') && <button onClick={() => onOpen(path)}>Open file</button>}
       <ErrorText message={page.error} />
       {page.items.length > 0 && <ChangeView diff={page.items.join('')} />}
       {page.loading && <p role="status">Loading Git diff…</p>}
@@ -72,8 +82,8 @@ export function GitChanges({
   const entry = (file: GitStatusEntry, staged: boolean) => (
     <li key={file.path}>
       <button
-        aria-pressed={selected?.path === file.path && selected.staged === staged}
-        onClick={() => (file.status === '??' ? onOpen(file.path) : setSelected({ path: file.path, staged }))}
+        aria-pressed={selected?.file.path === file.path && selected.staged === staged}
+        onClick={() => (file.status === '??' ? onOpen(file.path) : setSelected({ file, staged }))}
       >
         <span className="git-status-code">{file.status.trim()}</span> {file.path}
       </button>
@@ -105,7 +115,7 @@ export function GitChanges({
               );
             })}
           </div>
-          {selected && <GitPatch context={context} selection={selected} />}
+          {selected && <GitPatch context={context} selection={selected} onOpen={onOpen} />}
         </div>
       )}
     </Modal>

@@ -113,7 +113,15 @@ export function TerminalPanel({
       className="terminal-panel"
       aria-label="Remote terminal"
       onKeyDownCapture={(event) => {
-        if (!panelVisible || !active || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'f') return;
+        if (
+          !panelVisible ||
+          !active ||
+          !(event.metaKey || event.ctrlKey) ||
+          event.shiftKey ||
+          event.altKey ||
+          event.key.toLowerCase() !== 'f'
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         showSearch();
@@ -314,7 +322,8 @@ function TerminalView({
   }, [dark]);
   useEffect(() => {
     if (terminal.current) terminal.current.options.fontSize = fontSize;
-    if (active) fit.current?.fit();
+    if (active && element.current && element.current.clientWidth > 0 && element.current.clientHeight > 0)
+      fit.current?.fit();
   }, [active, fontSize]);
   useEffect(() => {
     if (active && !searchInput) terminal.current?.focus();

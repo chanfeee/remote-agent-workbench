@@ -67,7 +67,10 @@ function mountTerminal(initialTabs: TerminalTab[], server: string | null = 'fixt
               onNew={create}
               onClose={close}
               onReconnect={reconnect}
-              onRename={rename}
+              onRename={(id, title) => {
+                rename(id, title);
+                setTabs((previous) => previous.map((tab) => (tab.id === id ? { ...tab, title } : tab)));
+              }}
               onHide={() => {
                 hide();
                 setVisible(false);
@@ -81,7 +84,7 @@ function mountTerminal(initialTabs: TerminalTab[], server: string | null = 'fixt
     );
   }
   render(<Fixture />);
-  return { select, close, create, hide, ended, report };
+  return { select, close, create, reconnect, rename, hide, ended, report };
 }
 
 it('filters terminal tabs by server and routes select, close, new and minimize controls', async () => {
@@ -103,7 +106,8 @@ it('filters terminal tabs by server and routes select, close, new and minimize c
 });
 
 it('encodes terminal keyboard input for the selected fixture tab and handles an end event', async () => {
-  const { ended, report } = mountTerminal([tab('fake-shell')]);
+  const shell = tab('fake-shell');
+  const { ended, reconnect, report } = mountTerminal([shell]);
   const input = page.getByLabelText('Terminal input');
   await expect.element(input).toHaveFocus();
   await userEvent.keyboard('a');
@@ -118,5 +122,89 @@ it('encodes terminal keyboard input for the selected fixture tab and handles an 
     await listener({ kind: 'terminal', id: 'fake-shell', event: { type: 'closed', code: 0 } });
   await expect.element(page.getByText('Disconnected', { exact: true })).toBeVisible();
   expect(ended).toHaveBeenCalledExactlyOnceWith('fake-shell');
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  expect(reconnect).toHaveBeenCalledExactlyOnceWith({ ...shell, closed: true });
   expect(report).not.toHaveBeenCalled();
+});
+
+it('finds and highlights terminal output without capturing workspace search', async () => {
+  const shell = tab('Search shell');
+  mountTerminal([shell]);
+  const terminal = page.getByLabelText('Terminal input');
+  const search = page.getByRole('search', { name: 'Terminal output' });
+  const query = search.getByRole('textbox', { name: 'Find in terminal' });
+  await expect.element(terminal).toHaveFocus();
+  await userEvent.keyboard('{Meta>}{Shift>}F{/Shift}{/Meta}');
+  await expect.element(search).not.toBeInTheDocument();
+  await userEvent.keyboard('{Meta>}f{/Meta}');
+  await expect.element(query).toHaveFocus();
+
+  for (const listener of bridge.listeners)
+    await listener({
+      kind: 'terminal',
+      id: shell.id,
+      event: { type: 'output', bytes: [...new TextEncoder().encode('needle first\r\nunrelated\r\nneedle second')] },
+    });
+  await query.fill('needle');
+  const status = search.getByRole('status');
+  const highlight = () => document.querySelector<HTMLElement>('.xterm-selection > div');
+  const highlightTop = () => Number.parseFloat(highlight()?.style.top ?? '');
+  await expect.element(status).toHaveTextContent('1 of 2');
+  await expect.poll(highlightTop).toBeGreaterThanOrEqual(0);
+  const firstRow = highlightTop();
+  await search.getByRole('button', { name: 'Next match' }).click();
+  await expect.element(status).toHaveTextContent('2 of 2');
+  await expect.poll(highlightTop).toBeGreaterThan(firstRow);
+  await search.getByRole('button', { name: 'Previous match' }).click();
+  await expect.element(status).toHaveTextContent('1 of 2');
+  await expect.poll(highlightTop).toBe(firstRow);
+
+  await userEvent.keyboard('{Escape}');
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.poll(highlight).toBeNull();
+  await expect.element(terminal).toHaveFocus();
+  await page.getByRole('button', { name: 'Find in terminal' }).click();
+  await expect.element(query).toHaveFocus();
+});
+
+it('renames a terminal with F2 and cancels a double-click rename with Escape', async () => {
+  const { rename } = mountTerminal([tab('Shell')]);
+  await page.getByRole('button', { name: 'Shell', exact: true }).click();
+  await userEvent.keyboard('{F2}');
+  const name = page.getByRole('textbox', { name: 'Terminal tab name' });
+  await expect.element(name).toHaveValue('Shell');
+  await name.fill('Build shell');
+  await userEvent.keyboard('{Enter}');
+  expect(rename).toHaveBeenCalledExactlyOnceWith('Shell', 'Build shell');
+
+  const renamed = page.getByRole('button', { name: 'Build shell', exact: true });
+  await renamed.dblClick();
+  await expect.element(name).toHaveValue('Build shell');
+  await name.fill('Discarded title');
+  await userEvent.keyboard('{Escape}');
+  await expect.element(renamed).toBeVisible();
+  expect(rename).toHaveBeenCalledOnce();
+});
+
+it('increases, decreases and resets terminal font size within 10–22 px', async () => {
+  mountTerminal([tab('Font shell')]);
+  const decrease = page.getByRole('button', { name: 'Decrease terminal font size' });
+  const increase = page.getByRole('button', { name: 'Increase terminal font size' });
+  const reset = (size: number) => page.getByRole('button', { name: `Reset terminal font size (${size} px)` });
+  await expect.element(reset(12)).toBeVisible();
+  await decrease.click();
+  await expect.element(reset(11)).toBeVisible();
+  await decrease.click();
+  await expect.element(reset(10)).toBeVisible();
+  await expect.element(decrease).toBeDisabled();
+
+  await reset(10).click();
+  await expect.element(reset(12)).toBeVisible();
+  await increase.click();
+  await expect.element(reset(13)).toBeVisible();
+  for (let size = 13; size < 22; size++) await increase.click();
+  await expect.element(reset(22)).toBeVisible();
+  await expect.element(increase).toBeDisabled();
+  await reset(22).click();
+  await expect.element(reset(12)).toBeVisible();
 });
