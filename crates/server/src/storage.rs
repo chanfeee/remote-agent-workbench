@@ -17,6 +17,45 @@ use sqlx::{
 };
 use std::{path::Path, time::Duration};
 
+const DOTFILE_VFS: &str = "unix-dotfile";
+
+pub(crate) fn sqlite_options(root: &Path) -> (SqliteConnectOptions, bool) {
+    let is_cluster_fs = std::env::var_os("REMOTE_CODEX_SQLITE_VFS")
+        .is_some_and(|vfs| vfs == DOTFILE_VFS)
+        || cluster_filesystem(root);
+    (sqlite_options_for_fs(is_cluster_fs), is_cluster_fs)
+}
+
+fn sqlite_options_for_fs(is_cluster_fs: bool) -> SqliteConnectOptions {
+    let options = SqliteConnectOptions::new().busy_timeout(Duration::from_secs(10));
+    if is_cluster_fs {
+        // One-off connections can inspect old WAL databases without shared memory.
+        options
+            .vfs(DOTFILE_VFS)
+            .locking_mode(SqliteLockingMode::Exclusive)
+    } else {
+        options
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn cluster_filesystem(root: &Path) -> bool {
+    nix::sys::statfs::statfs(root).is_ok_and(|stats| {
+        matches!(
+            stats.filesystem_type().0 as u32,
+            0x5346_414f | 0x6b41_4653 // OpenAFS and AFS
+                | 0x0bd0_0bd0 | 0x6969 | 0x6573_5546 // Lustre, NFS, FUSE
+                | 0x517b | 0xfe53_4d42 | 0xff53_4d42 // SMB, SMB2, CIFS
+                | 0x00c3_6400 | 0x4750_4653 | 0x0102_1997 // Ceph, GPFS, 9P
+        )
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn cluster_filesystem(_root: &Path) -> bool {
+    false
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
@@ -27,28 +66,33 @@ pub struct Store {
 
 impl Store {
     pub async fn open(root: &Path) -> Result<Self> {
-        Self::open_with_options(root, SqliteConnectOptions::new(), recovery::boot_id()?).await
+        paths::private(root)?;
+        let (options, is_cluster_fs) = sqlite_options(root);
+        Self::open_with_options(root, options, is_cluster_fs, recovery::boot_id()?).await
     }
 
     async fn open_with_options(
         root: &Path,
         options: SqliteConnectOptions,
+        is_cluster_fs: bool,
         boot_id: String,
     ) -> Result<Self> {
-        paths::private(root)?;
         let path = root.join("execution.sqlite3");
         paths::file(&path)?;
-        preflight::check(&path).await?;
+        preflight::check(&path, &options).await?;
         let options = options
             .filename(path)
             .synchronous(SqliteSynchronous::Full)
-            .foreign_keys(true)
-            .busy_timeout(Duration::from_secs(3));
-        let (pool, mut tx) = match begin_database(options.clone(), SqliteJournalMode::Wal).await {
-            Ok(Some(database)) => database,
-            Ok(None) => begin_delete(options).await?,
-            Err(error) if wal_unavailable(&error) => begin_delete(options).await?,
-            Err(error) => return Err(database_start_error(error)),
+            .foreign_keys(true);
+        let (pool, mut tx) = if is_cluster_fs {
+            begin_delete(options, 1).await?
+        } else {
+            match begin_database(options.clone(), SqliteJournalMode::Wal, 4).await {
+                Ok(Some(database)) => database,
+                Ok(None) => begin_delete(options, 1).await?,
+                Err(error) if wal_unavailable(&error) => begin_delete(options, 1).await?,
+                Err(error) => return Err(database_start_error(error)),
+            }
         };
         let version: i64 = sqlx::query_scalar("PRAGMA user_version")
             .fetch_one(&mut *tx)
@@ -147,7 +191,8 @@ impl Store {
         let encoded = serde_json::to_string(config)
             .checked("INVALID_CONFIG", "invalid remote configuration")?;
         let changed = sqlx::query("INSERT INTO profiles(id,config,revision) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config,revision=excluded.revision WHERE excluded.revision>profiles.revision OR (excluded.revision=profiles.revision AND excluded.config=profiles.config)")
-            .bind(profile).bind(encoded).bind(config.revision).execute(&self.pool).await.checked("STORAGE_ERROR", "cannot persist remote configuration")?;
+            .bind(profile).bind(encoded).bind(config.revision).execute(&self.pool).await
+            .map_err(|error| storage_error("cannot persist remote configuration", error))?;
         if changed.rows_affected() != 1 {
             return Err(Fault::new(
                 "REVISION_CONFLICT",
@@ -162,7 +207,7 @@ impl Store {
             .bind(profile)
             .fetch_optional(&self.pool)
             .await
-            .checked("STORAGE_ERROR", "cannot read remote configuration")?;
+            .map_err(|error| storage_error("cannot read remote configuration", error))?;
         serde_json::from_str(&encoded.ok_or_else(|| {
             Fault::new(
                 "CONFIG_REQUIRED",
@@ -181,7 +226,7 @@ impl Store {
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
-            .checked("STORAGE_ERROR", "cannot record operation")?;
+            .map_err(|error| storage_error("cannot record operation", error))?;
         let existing = execution::read_operation(&mut *tx, id).await?;
         if let Some((old, result)) = existing {
             if old != digest {
@@ -202,7 +247,7 @@ impl Store {
         execution::insert_operation(&mut tx, id, digest).await?;
         tx.commit()
             .await
-            .checked("STORAGE_ERROR", "cannot persist operation intent")?;
+            .map_err(|error| storage_error("cannot persist operation intent", error))?;
         Ok(None)
     }
 
@@ -216,10 +261,15 @@ type OpenDatabase = (SqlitePool, Transaction<'static, Sqlite>);
 async fn begin_database(
     options: SqliteConnectOptions,
     journal: SqliteJournalMode,
+    max_connections: u32,
 ) -> sqlx::Result<Option<OpenDatabase>> {
     let pool = SqlitePoolOptions::new()
-        .max_connections(4)
-        .connect_with(options.journal_mode(journal))
+        .max_connections(max_connections)
+        .connect_with(
+            options
+                .locking_mode(SqliteLockingMode::Normal)
+                .journal_mode(journal),
+        )
         .await?;
     let opened = async {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -237,7 +287,7 @@ async fn begin_database(
     opened.map(|_| None)
 }
 
-async fn begin_delete(options: SqliteConnectOptions) -> Result<OpenDatabase> {
+async fn begin_delete(options: SqliteConnectOptions, max_connections: u32) -> Result<OpenDatabase> {
     // WAL may already be recorded in the database header. Switch modes with
     // one exclusive connection so SQLite can read WAL without a shared mapping.
     SqliteConnection::connect_with(
@@ -251,7 +301,7 @@ async fn begin_delete(options: SqliteConnectOptions) -> Result<OpenDatabase> {
     .close()
     .await
     .map_err(database_start_error)?;
-    begin_database(options, SqliteJournalMode::Delete)
+    begin_database(options, SqliteJournalMode::Delete, max_connections)
         .await
         .map_err(database_start_error)?
         .ok_or_else(|| Fault::new("STORAGE_ERROR", "SQLite did not enter DELETE journal mode"))
@@ -275,10 +325,11 @@ fn wal_unavailable(error: &sqlx::Error) -> bool {
 }
 
 fn database_start_error(error: sqlx::Error) -> Fault {
-    Fault::new(
-        "STORAGE_ERROR",
-        &format!("cannot initialize remote database ({error})"),
-    )
+    storage_error("cannot initialize remote database", error)
+}
+
+fn storage_error(message: &str, error: sqlx::Error) -> Fault {
+    Fault::new("STORAGE_ERROR", &format!("{message} ({error})"))
 }
 
 #[cfg(test)]
@@ -288,14 +339,16 @@ mod tests {
     #[tokio::test]
     async fn delete_fallback_preserves_identity_and_schema() -> Result<()> {
         let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
-        let root = directory.path().join("state");
+        let root = directory.path();
         // SQLite's dotfile VFS has no shared-memory methods for WAL.
-        let options = SqliteConnectOptions::new().vfs("unix-dotfile");
-        let store = Store::open_with_options(&root, options.clone(), "fixture-boot".into()).await?;
+        let options = sqlite_options_for_fs(false).vfs(DOTFILE_VFS);
+        let store =
+            Store::open_with_options(root, options.clone(), false, "fixture-boot".into()).await?;
         let identity = store.identity.clone();
         store.pool.close().await;
 
-        let reopened = Store::open_with_options(&root, options, "fixture-boot".into()).await?;
+        let reopened =
+            Store::open_with_options(root, options, false, "fixture-boot".into()).await?;
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(&reopened.pool)
             .await
@@ -312,11 +365,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cluster_nodes_share_profiles_in_delete_mode() -> Result<()> {
+        let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
+        let root = directory.path();
+        let config = RemoteConfig {
+            revision: 1,
+            values: [("background".into(), "true".into())].into(),
+        };
+        let legacy =
+            Store::open_with_options(root, sqlite_options_for_fs(false), false, "boot-one".into())
+                .await?;
+        let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(&legacy.pool)
+            .await
+            .map_err(database_start_error)?;
+        assert_eq!(mode, "wal");
+        legacy.save_config("profile", &config).await?;
+        legacy.pool.close().await;
+
+        let options = sqlite_options_for_fs(true);
+        let first =
+            Store::open_with_options(root, options.clone(), true, "boot-one".into()).await?;
+        let second = Store::open_with_options(root, options, true, "boot-two".into()).await?;
+        assert_eq!(first.identity, legacy.identity);
+        assert_eq!(second.identity, first.identity);
+        for store in [&first, &second] {
+            assert_eq!(store.pool.options().get_max_connections(), 1);
+            let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+                .fetch_one(&store.pool)
+                .await
+                .map_err(database_start_error)?;
+            assert_eq!(mode, "delete");
+            let timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+                .fetch_one(&store.pool)
+                .await
+                .map_err(database_start_error)?;
+            assert_eq!(timeout, 10_000);
+            assert!(store.config("profile").await? == config);
+        }
+
+        let tx = first
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(database_start_error)?;
+        assert!(root.join("execution.sqlite3.lock").is_dir());
+        tx.rollback().await.map_err(database_start_error)?;
+        tokio::try_join!(
+            first.save_config("first", &config),
+            second.save_config("second", &config),
+        )?;
+        let (first_read, second_read) =
+            tokio::try_join!(first.config("second"), second.config("first"))?;
+        assert!(first_read == config && second_read == config);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn reopening_on_another_node_preserves_live_channels_and_jobs() -> Result<()> {
         let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
-        let root = directory.path().join("state");
-        let options = SqliteConnectOptions::new();
-        let first = Store::open_with_options(&root, options.clone(), "boot-one".into()).await?;
+        let root = directory.path();
+        let options = sqlite_options_for_fs(false);
+        let first =
+            Store::open_with_options(root, options.clone(), false, "boot-one".into()).await?;
         first.create_channel("channel", "owner", 1).await?;
         let job = first
             .record_job(
@@ -328,7 +439,7 @@ mod tests {
             .await?;
         first.set_job_state(&job, "running", None).await?;
 
-        let second = Store::open_with_options(&root, options, "boot-two".into()).await?;
+        let second = Store::open_with_options(root, options, false, "boot-two".into()).await?;
         assert_eq!(first.identity, second.identity);
         assert_ne!(first.instance, second.instance);
         let status = second.inspect_execution("owner", "channel").await?;

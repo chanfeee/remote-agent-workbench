@@ -7,7 +7,7 @@ import uuid
 from linux_service_vm import CLIENT_SOURCE, DEFAULT_ARTIFACT, DEPLOY_SCRIPT, Service, command, require
 
 from . import fixture
-from .cluster import BALANCER, Cluster, NODES, STATE_ROOT
+from .cluster import BALANCER, Cluster, DATABASE, IDENTITY_QUERY, NODES, STATE_ROOT
 
 
 def deploy(cluster, artifact, root=fixture.INSTALL):
@@ -51,6 +51,29 @@ def exercise_install_fallbacks(cluster, artifact):
     print("PASS deployment and SSH key add/revoke with failing flock and legacy sync", flush=True)
 
 
+def dotfile_query(cluster, node, query):
+    # Inspect the live database using the same lock protocol as both supervisors.
+    return cluster.exec(
+        node, "sqlite3", "-readonly", f"file:{DATABASE}?vfs=unix-dotfile", query,
+        user=fixture.USER,
+    ).stdout.strip()
+
+
+def exercise_dotfile_storage(cluster, login_one, login_two):
+    for revision, (writer, reader, node) in enumerate(
+        [(login_one, login_two, NODES[0]), (login_two, login_one, NODES[1])], start=1,
+    ):
+        configure = {"revision": revision, "values": {"background": "true"}}
+        require(writer.call("configure", configure), {"revision": revision}, f"{node} saves configuration")
+        # The peer must load the saved configuration before rejecting the stale revision.
+        reader.call("open_execution", {
+            "channel": str(uuid.uuid4()), "runtime": {"path": "/fixture-codex"},
+            "revision": revision - 1, "mcp": [],
+        }, fault="REVISION_CONFLICT")
+        require(dotfile_query(cluster, node, "PRAGMA journal_mode"), "delete", f"{node} journal mode")
+    print("PASS both login nodes save and read shared configuration with unix-dotfile and DELETE", flush=True)
+
+
 def exercise(cluster, artifact):
     for node in NODES:
         require(
@@ -59,14 +82,15 @@ def exercise(cluster, artifact):
         )
     program = deploy(cluster, artifact)
     login_one, login_two = [
-        Service(cluster.ssh(node), fixture.EXECUTION, program) for node in NODES
+        Service([*cluster.ssh(node), "env", "REMOTE_CODEX_SQLITE_VFS=unix-dotfile"],
+                fixture.EXECUTION, program) for node in NODES
     ]
     login_one.start()
     hello = login_one.call("hello")
     identity = hello["identity"]
     require(bool(identity), True, "initial service identity")
     require(hello["hostname"], NODES[0], "service on first login node")
-    require(cluster.identity(NODES[0]), identity, "initial persisted identity")
+    require(dotfile_query(cluster, NODES[0], IDENTITY_QUERY), identity, "initial persisted identity")
     login_one.identity = identity
 
     require(
@@ -108,19 +132,22 @@ def exercise(cluster, artifact):
     other = login_two.call("hello")
     require(other["hostname"], NODES[1], "service on second login node")
     require(other["identity"], identity, "identity on second login node")
-    require(cluster.identity(NODES[1]), identity, "shared persisted identity on login-2")
+    require(dotfile_query(cluster, NODES[1], IDENTITY_QUERY), identity, "shared persisted identity on login-2")
     require(other["service_instance"] != resumed["service_instance"], True, "distinct supervisors")
     require(
         login_one.call("hello")["service_instance"], resumed["service_instance"],
         "login-1 supervisor survived login-2 startup",
     )
     print("PASS both login nodes run concurrently with the same persisted identity", flush=True)
+    login_two.identity = identity
+    exercise_dotfile_storage(cluster, login_one, login_two)
 
     cluster.fault("reset-identity")
     login_two.start()
+    login_two.identity = None
     new_identity = login_two.call("hello")["identity"]
     require(bool(new_identity) and new_identity != identity, True, "new service identity")
-    require(cluster.identity(NODES[1]), new_identity, "persisted reset identity")
+    require(dotfile_query(cluster, NODES[1], IDENTITY_QUERY), new_identity, "persisted reset identity")
     login_two.identity = identity
     login_two.call("remote_user_config", fault="REMOTE_IDENTITY_CHANGED")
     print("PASS identity reset rejects calls carrying the old identity", flush=True)

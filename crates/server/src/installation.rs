@@ -1,5 +1,5 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
-use crate::{Checked, Result, paths};
+use crate::{Checked, Result, paths, storage::sqlite_options};
 use nix::{
     errno::Errno,
     fcntl::{Flock, FlockArg},
@@ -78,15 +78,13 @@ async fn replace_idle(
     identity: Option<&str>,
     pid: i32,
 ) -> Result<Preparation> {
-    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+    use sqlx::{Connection, SqliteConnection};
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
         .checked("SERVICE_UPDATE", "cannot inspect installation database")?;
     let _database_file = paths::file(&database)?;
-    let options = SqliteConnectOptions::new()
-        .filename(database)
-        .busy_timeout(Duration::from_secs(3));
-    let mut connection = SqliteConnection::connect_with(&options)
+    let (options, _) = sqlite_options(root);
+    let mut connection = SqliteConnection::connect_with(&options.filename(database))
         .await
         .checked("SERVICE_UPDATE", "cannot inspect service activity")?;
     // No accepted operation can enter the dispatcher while this write lock is held.

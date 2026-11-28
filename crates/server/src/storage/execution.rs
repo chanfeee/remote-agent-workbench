@@ -4,6 +4,7 @@ use super::{
     Store,
     jobs::insert_job,
     retention::{append_events, prune_acknowledged},
+    storage_error,
 };
 use crate::{Checked, Result};
 use remote_codex_protocol::{CommandApproval, Fault, SessionPermissions};
@@ -230,7 +231,7 @@ pub(super) async fn read_operation<'e>(
         .bind(id)
         .fetch_optional(db)
         .await
-        .checked("STORAGE_ERROR", "cannot inspect operation")
+        .map_err(|error| storage_error("cannot inspect operation", error))
 }
 
 pub(super) async fn insert_operation(
@@ -243,7 +244,7 @@ pub(super) async fn insert_operation(
         .bind(digest)
         .execute(db)
         .await
-        .checked("STORAGE_ERROR", "cannot persist operation intent")?;
+        .map_err(|error| storage_error("cannot persist operation intent", error))?;
     Ok(())
 }
 

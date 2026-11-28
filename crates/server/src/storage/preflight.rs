@@ -1,33 +1,29 @@
-use crate::{Checked, Result};
+use super::storage_error;
+use crate::Result;
 use remote_codex_protocol::Fault;
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use std::path::Path;
 
-pub(super) async fn check(path: &Path) -> Result<()> {
+pub(super) async fn check(path: &Path, options: &SqliteConnectOptions) -> Result<()> {
     let mut connection =
-        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path).read_only(true))
+        SqliteConnection::connect_with(&options.clone().filename(path).read_only(true))
             .await
-            .map_err(|error| {
-                Fault::new(
-                    "STORAGE_ERROR",
-                    &format!("cannot inspect database ({error})"),
-                )
-            })?;
+            .map_err(|error| storage_error("cannot inspect database", error))?;
     let result = async {
         let app: i64 = sqlx::query_scalar("PRAGMA application_id")
             .fetch_one(&mut connection)
             .await
-            .checked("STORAGE_ERROR", "cannot read database identity")?;
+            .map_err(|error| storage_error("cannot read database identity", error))?;
         let version: i64 = sqlx::query_scalar("PRAGMA user_version")
             .fetch_one(&mut connection)
             .await
-            .checked("STORAGE_ERROR", "cannot read database version")?;
+            .map_err(|error| storage_error("cannot read database version", error))?;
         let tables: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
         )
         .fetch_one(&mut connection)
         .await
-        .checked("STORAGE_ERROR", "cannot inspect schema")?;
+        .map_err(|error| storage_error("cannot inspect schema", error))?;
         if (app == 0x52435356 && matches!(version, 2 | 3))
             || (app == 0 && version == 0 && tables == 0)
         {
@@ -43,6 +39,6 @@ pub(super) async fn check(path: &Path) -> Result<()> {
     connection
         .close()
         .await
-        .checked("STORAGE_ERROR", "cannot close database inspection")?;
+        .map_err(|error| storage_error("cannot close database inspection", error))?;
     result
 }
