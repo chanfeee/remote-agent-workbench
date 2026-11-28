@@ -9,10 +9,13 @@ use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
-use remote_codex_protocol::{Fault, Hello, Request, ServiceActivity};
+use remote_codex_protocol::{
+    CLUSTER_STORAGE_CAPABILITY, Fault, Hello, IDLE_RETIREMENT_CAPABILITY, Request, ServiceActivity,
+};
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
 use std::{path::Path, time::Duration};
+use tokio::time::Instant;
 
 mod handshake;
 mod process;
@@ -50,24 +53,36 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
             "automatic service replacement requires Linux peer process credentials",
         )
     })?;
-    if let Some(hello) = &hello {
-        if hello
+    let retirement_deadline = if let Some(hello) = hello.as_ref().filter(|hello| {
+        hello
             .capabilities
             .iter()
-            .any(|c| c == remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY)
-        {
-            let mut stream = handshake::connect(socket).await?.ok_or_else(|| {
-                Fault::new(
-                    "SERVICE_UPDATE",
-                    "running service stopped before idle cleanup",
-                )
-            })?;
-            handshake::call(&mut stream, Request::PrepareUpdate, Some(&hello.identity)).await?;
-        }
+            .any(|c| c == IDLE_RETIREMENT_CAPABILITY)
+    }) {
+        let mut stream = handshake::connect(socket).await?.ok_or_else(|| {
+            Fault::new(
+                "SERVICE_UPDATE",
+                "running service stopped before idle cleanup",
+            )
+        })?;
+        handshake::call(&mut stream, Request::PrepareUpdate, Some(&hello.identity)).await?;
+        Some(Instant::now() + Duration::from_secs(2))
     } else {
-        process::verify(root, pid)?;
+        if hello.is_none() {
+            process::verify(root, pid)?;
+        }
+        None
+    };
+    loop {
+        let preparation = replace_idle(root, socket, hello.as_ref(), pid).await?;
+        if !retirement_deadline.is_some_and(|deadline| Instant::now() < deadline)
+            || !matches!(&preparation, Preparation::Waiting(activity)
+                if activity.channels > 0 && activity.transfers == 0)
+        {
+            return Ok(preparation);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    replace_idle(root, socket, hello.as_ref(), pid).await
 }
 
 async fn replace_idle(
@@ -88,7 +103,7 @@ async fn replace_idle(
             Ok(mut connection) => {
                 // Hold the write lock from the activity check through supervisor shutdown.
                 let replacement = match connection.begin_with("BEGIN IMMEDIATE").await {
-                    Ok(tx) => Ok(replace_locked(root, socket, hello, pid, tx).await),
+                    Ok(tx) => Ok(replace_locked(root, socket, hello, pid, is_cluster_fs, tx).await),
                     Err(error) => Err(Fault::new(
                         "SERVICE_UPDATE_BUSY",
                         &format!("service is busy; retry after active sessions finish ({error})"),
@@ -119,6 +134,7 @@ async fn replace_locked(
     socket: &Path,
     hello: Option<&Hello>,
     pid: i32,
+    is_cluster_fs: bool,
     mut tx: Transaction<'_, Sqlite>,
 ) -> Result<Preparation> {
     let application: i64 = sqlx::query_scalar("PRAGMA application_id")
@@ -160,7 +176,11 @@ async fn replace_locked(
             (SELECT count(*) FROM jobs WHERE state IN ('starting','running')
              AND NOT EXISTS (
                  SELECT 1 FROM execution_channels
-                 WHERE id=jobs.channel AND state='running' AND service_instance<>?1
+                 WHERE id=jobs.channel
+                   AND (
+                       state<>'running'
+                       OR (?1 IS NOT NULL AND service_instance<>'' AND service_instance<>?1)
+                   )
              ))",
     )
     .bind(instance)
@@ -180,17 +200,28 @@ async fn replace_locked(
                 ));
             }
         };
+    let legacy_cluster_service = is_cluster_fs
+        && hello.is_some_and(|h| {
+            !h.capabilities
+                .iter()
+                .any(|c| c == CLUSTER_STORAGE_CAPABILITY)
+        });
     if channels != 0 || jobs != 0 || transfers != 0 {
         let activity = ServiceActivity {
             channels,
             jobs,
             transfers,
         };
-        return if hello.is_none() {
-            Err(activity.fault())
+        if legacy_cluster_service {
+            // A legacy service may be unable to persist retirement on this filesystem.
+            if transfers != 0 || (jobs != 0 && process::has_child_processes(pid)) {
+                return Err(activity.fault());
+            }
+        } else if hello.is_none() {
+            return Err(activity.fault());
         } else {
-            Ok(Preparation::Waiting(activity))
-        };
+            return Ok(Preparation::Waiting(activity));
+        }
     }
     if hello.is_none() {
         process::verify(root, pid)?;
@@ -198,7 +229,7 @@ async fn replace_locked(
     let pid = Pid::from_raw(pid);
     kill(pid, Signal::SIGTERM).checked("SERVICE_UPDATE", "cannot stop idle service")?;
     let lock_path = paths::host_lock(socket);
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(6);
+    let deadline = Instant::now() + Duration::from_secs(6);
     loop {
         // A legacy daemon may hold only the shared installation lock.
         if kill(pid, None) == Err(Errno::ESRCH) {
@@ -219,7 +250,7 @@ async fn replace_locked(
                 }
             }
         }
-        if tokio::time::Instant::now() >= deadline {
+        if Instant::now() >= deadline {
             return Err(Fault::new(
                 "SERVICE_UPDATE",
                 "idle service did not stop; retry before opening a session",

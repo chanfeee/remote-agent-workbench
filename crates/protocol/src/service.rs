@@ -2,6 +2,7 @@ use crate::Fault;
 use serde::{Deserialize, Serialize};
 
 pub const IDLE_RETIREMENT_CAPABILITY: &str = "idle-retirement-v1";
+pub const CLUSTER_STORAGE_CAPABILITY: &str = "cluster-storage-v1";
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct ServiceActivity {

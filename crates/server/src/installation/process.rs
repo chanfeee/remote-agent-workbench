@@ -58,3 +58,98 @@ pub(super) fn verify(_root: &Path, _pid: i32) -> Result<()> {
         "automatic service replacement requires Linux process information",
     ))
 }
+
+#[cfg(target_os = "linux")]
+pub(super) fn has_child_processes(pid: i32) -> bool {
+    use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
+
+    if let Some(has_children) = task_children(Path::new(&format!("/proc/{pid}/task"))) {
+        return has_children;
+    }
+
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return true;
+    };
+    let uid = nix::unistd::geteuid().as_raw();
+    let parent = format!("PPid:\t{pid}");
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return true;
+        };
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .iter()
+            .all(u8::is_ascii_digit)
+        {
+            continue;
+        }
+        match entry.metadata() {
+            Ok(metadata) if metadata.uid() == uid => {}
+            Ok(_) => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::PermissionDenied
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return true,
+        }
+        match fs::read(entry.path().join("status")) {
+            Ok(status) => {
+                if status
+                    .split(|&byte| byte == b'\n')
+                    .any(|line| line == parent.as_bytes())
+                {
+                    return true;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn task_children(task: &Path) -> Option<bool> {
+    let mut has_children = None;
+    for thread in std::fs::read_dir(task).ok()? {
+        let children = std::fs::read(thread.ok()?.path().join("children")).ok()?;
+        *has_children.get_or_insert(false) |=
+            children.iter().any(|byte| !byte.is_ascii_whitespace());
+    }
+    has_children
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn has_child_processes(_pid: i32) -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::task_children;
+    use std::fs;
+
+    #[test]
+    fn task_children_requires_a_readable_list_for_every_thread() -> std::io::Result<()> {
+        let task = tempfile::tempdir()?;
+        assert_eq!(task_children(task.path()), None);
+
+        let first = task.path().join("1");
+        let second = task.path().join("2");
+        fs::create_dir(&first)?;
+        fs::create_dir(&second)?;
+        fs::write(first.join("children"), b"\t\n ")?;
+        assert_eq!(task_children(task.path()), None);
+
+        fs::write(second.join("children"), b"")?;
+        assert_eq!(task_children(task.path()), Some(false));
+        fs::write(second.join("children"), b"3 ")?;
+        assert_eq!(task_children(task.path()), Some(true));
+        Ok(())
+    }
+}

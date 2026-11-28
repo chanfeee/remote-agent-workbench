@@ -103,6 +103,7 @@ impl Service {
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
+                    remote_codex_protocol::CLUSTER_STORAGE_CAPABILITY.into(),
                     remote_codex_protocol::EXECUTION_RECOVERY_CAPABILITY.into(),
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
                     remote_codex_protocol::BACKGROUND_JOBS_CAPABILITY.into(),

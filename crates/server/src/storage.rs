@@ -47,6 +47,9 @@ fn cluster_filesystem(root: &Path) -> bool {
                 | 0x0bd0_0bd0 | 0x6969 | 0x6573_5546 // Lustre, NFS, FUSE
                 | 0x517b | 0xfe53_4d42 | 0xff53_4d42 // SMB, SMB2, CIFS
                 | 0x00c3_6400 | 0x4750_4653 | 0x0102_1997 // Ceph, GPFS, 9P
+                | 0x1983_0326 | 0xaaad_7678 // BeeGFS, PanFS
+                | 0x7461_636f | 0x0116_1970 // OCFS2, GFS2
+                | 0x2003_0528 | 0x7375_7245 // PVFS2/OrangeFS, Coda
         )
     })
 }
@@ -90,7 +93,9 @@ impl Store {
             match begin_database(options.clone(), SqliteJournalMode::Wal, 4).await {
                 Ok(Some(database)) => database,
                 Ok(None) => begin_delete(options, 1).await?,
-                Err(error) if wal_unavailable(&error) => begin_delete(options, 1).await?,
+                Err(error) if wal_unavailable(&error) => {
+                    begin_delete(options.vfs(DOTFILE_VFS), 1).await?
+                }
                 Err(error) => return Err(database_start_error(error)),
             }
         };

@@ -37,7 +37,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::thread::sleep(std::time::Duration::from_secs(4));
             continue;
         }
-        stream.write_all(response.as_bytes())?;
+        let reply = if request.contains(r#""method":"prepare_update""#) {
+            r#"{"type":"result","data":{}}"#
+        } else {
+            &response
+        };
+        stream.write_all(reply.as_bytes())?;
         stream.write_all(b"\n")?;
     }
     Ok(())
