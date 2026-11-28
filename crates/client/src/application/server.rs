@@ -149,6 +149,38 @@ impl ServerService {
         Ok(record)
     }
 
+    pub async fn update(
+        &self,
+        name: &str,
+        next_name: &str,
+        address: &str,
+        port: Option<u16>,
+    ) -> Result<ServerSummary> {
+        let state = &self.client.0;
+        state.ensure_open()?;
+        let record = state.store.find_connection(name).await?;
+        let _lock = crate::workspace_lock::WorkspaceLock::acquire(
+            &state.directory,
+            &record.id,
+            None,
+            true,
+        )?;
+        let endpoint = SshEndpoint::parse(address, port)?;
+        let (updated, endpoint_changed) = state
+            .store
+            .update_connection(&record.id, next_name, &endpoint)
+            .await?;
+        // Cached remotes also supply the display name to new handles.
+        if endpoint_changed || record.name != updated.name {
+            let eviction = state.connections.evict_connection(&record.id).await;
+            if endpoint_changed {
+                state.cleanup_credentials().await;
+            }
+            eviction?;
+        }
+        Ok(summary(updated))
+    }
+
     pub async fn trust_identity(&self, name: &str) -> Result<TrustedIdentity> {
         let state = &self.client.0;
         state.ensure_open()?;

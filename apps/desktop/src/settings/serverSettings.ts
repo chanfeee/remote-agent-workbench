@@ -6,8 +6,6 @@ export interface ServerSettings {
   background: boolean;
   retryAttempts: string;
   executionMode: 'sandboxed' | 'unrestricted';
-  envPreset: 'none' | 'hpc';
-  envPassthrough: string;
   remoteCodexPath: string;
   syncSkills: boolean;
   serviceDataDir: string;
@@ -34,12 +32,6 @@ export function serverSettingsChanges(current: ServerSettings, saved: ConfigRepo
   }
   if (current.executionMode !== (value('execution.mode') ?? 'sandboxed')) {
     changes.push(['execution.mode', current.executionMode]);
-  }
-  if (current.envPreset !== (value('execution.env_preset') ?? 'none')) {
-    changes.push(['execution.env_preset', current.envPreset]);
-  }
-  if (current.envPassthrough !== (value('execution.env_passthrough') ?? '')) {
-    changes.push(['execution.env_passthrough', current.envPassthrough]);
   }
   const remoteCodex = current.remoteCodexPath || 'auto';
   if (remoteCodex !== (value('execution.codex_path') ?? 'auto')) {

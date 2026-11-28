@@ -8,8 +8,6 @@ const current = {
   background: true,
   retryAttempts: '10',
   executionMode: 'sandboxed',
-  envPreset: 'none',
-  envPassthrough: '',
   remoteCodexPath: '',
   syncSkills: false,
   serviceDataDir: '',
@@ -64,28 +62,20 @@ test('local Skill sync is opt-in and can be turned off', () => {
   expect(serverSettingsChanges(current, enabled)).toEqual([['skills.sync', 'false']]);
 });
 
-test('execution mode and HPC environment settings can be saved and reset', () => {
-  const hpc = {
-    ...current,
-    executionMode: 'unrestricted',
-    envPreset: 'hpc',
-    envPassthrough: 'SITE_CONFIG, EXPERIMENT_*',
-  } satisfies ServerSettings;
-  const updates = [
-    ['execution.mode', 'unrestricted'],
-    ['execution.env_preset', 'hpc'],
-    ['execution.env_passthrough', 'SITE_CONFIG, EXPERIMENT_*'],
-  ];
-  expect(serverSettingsChanges(hpc, saved)).toEqual(updates);
-  expect(serverSettingsChanges(hpc, null)).toEqual(expect.arrayContaining(updates));
+test('execution mode can change without overwriting saved environment settings', () => {
+  const unrestricted = { ...current, executionMode: 'unrestricted' } satisfies ServerSettings;
+  const mode = ['execution.mode', 'unrestricted'];
+  expect(serverSettingsChanges(unrestricted, saved)).toEqual([mode]);
+  expect(serverSettingsChanges(unrestricted, null)).toContainEqual(mode);
   const configured: ConfigReport = {
     ...saved,
-    items: [...saved.items, ...updates.map(([key, value]) => ({ key, value, application_state: 'new_sessions' }))],
+    items: [
+      ...saved.items,
+      { key: 'execution.mode', value: 'unrestricted', application_state: 'new_sessions' },
+      { key: 'execution.env_preset', value: 'hpc', application_state: 'new_sessions' },
+      { key: 'execution.env_passthrough', value: 'FIXTURE_VAR, FIXTURE_*', application_state: 'new_sessions' },
+    ],
   };
-  expect(serverSettingsChanges(hpc, configured)).toEqual([]);
-  expect(serverSettingsChanges(current, configured)).toEqual([
-    ['execution.mode', 'sandboxed'],
-    ['execution.env_preset', 'none'],
-    ['execution.env_passthrough', ''],
-  ]);
+  expect(serverSettingsChanges(unrestricted, configured)).toEqual([]);
+  expect(serverSettingsChanges(current, configured)).toEqual([['execution.mode', 'sandboxed']]);
 });

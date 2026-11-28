@@ -142,19 +142,16 @@ it('shows the Subagent badge only on subagent questions', async () => {
   expect(parent.element().closest('form')).not.toMatchTextContent('Subagent');
 });
 
-it('saves the selected HPC preset, execution mode and environment passthrough', async () => {
+it('saves the selected execution mode and omits the HPC environment controls when adding a server', async () => {
   invoke.mockResolvedValue(undefined);
   const saved = vi.fn();
   render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture HPC');
   await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
-  const preset = page.getByRole('combobox', { name: 'Remote environment preset' });
+  await expect.element(page.getByRole('combobox', { name: 'Remote environment preset' })).not.toBeInTheDocument();
+  await expect.element(page.getByRole('textbox', { name: /^Environment passthrough/ })).not.toBeInTheDocument();
   const mode = page.getByRole('combobox', { name: /^Default execution mode/ });
-  const passthrough = page.getByRole('textbox', { name: /^Environment passthrough/ });
-  await preset.selectOptions('HPC / CERN cluster');
-  await expect.element(preset).toHaveValue('hpc');
   await mode.selectOptions('Full Access');
-  await passthrough.fill('SITE_CONFIG, EXPERIMENT_*');
   await page.getByRole('button', { name: 'Add server' }).click();
   expect(saved).toHaveBeenCalledOnce();
   expect(invoke).toHaveBeenCalledExactlyOnceWith('server_save', {
@@ -165,23 +162,24 @@ it('saves the selected HPC preset, execution mode and environment passthrough', 
       port: 22,
       identity: null,
       password: null,
-      settings: expect.arrayContaining([
+      settings: [
+        ['proxy.mode', 'direct'],
+        ['background', 'true'],
+        ['reconnect.max_attempts', '10'],
         ['execution.mode', 'unrestricted'],
-        ['execution.env_preset', 'hpc'],
-        ['execution.env_passthrough', 'SITE_CONFIG, EXPERIMENT_*'],
-      ]),
+      ],
     },
   });
 });
 
-it('loads saved HPC settings and allows switching to Sandboxed mode', async () => {
+it('leaves saved HPC settings intact when switching to Sandboxed mode', async () => {
   const config: ConfigReport = {
     saved_revision: 7,
     applied_revision: 7,
     items: [
       { key: 'execution.mode', value: 'unrestricted', application_state: 'applied' },
       { key: 'execution.env_preset', value: 'hpc', application_state: 'applied' },
-      { key: 'execution.env_passthrough', value: 'SITE_CONFIG, EXPERIMENT_*', application_state: 'applied' },
+      { key: 'execution.env_passthrough', value: 'FIXTURE_VAR, FIXTURE_*', application_state: 'applied' },
     ],
   };
   invoke.mockImplementation(async (command) => {
@@ -189,13 +187,19 @@ it('loads saved HPC settings and allows switching to Sandboxed mode', async () =
     if (command === 'server_authentication') return { identity: null, password_saved: false };
     throw new Error(`Unexpected command: ${command}`);
   });
-  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={vi.fn()} />);
-  await expect.element(page.getByRole('combobox', { name: 'Remote environment preset' })).toHaveValue('hpc');
-  await expect
-    .element(page.getByRole('textbox', { name: /^Environment passthrough/ }))
-    .toHaveValue('SITE_CONFIG, EXPERIMENT_*');
+  const saved = vi.fn();
+  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
+  await expect.element(page.getByRole('combobox', { name: 'Remote environment preset' })).not.toBeInTheDocument();
+  await expect.element(page.getByRole('textbox', { name: /^Environment passthrough/ })).not.toBeInTheDocument();
   const mode = page.getByRole('combobox', { name: /^Default execution mode/ });
   await expect.element(mode).toHaveValue('unrestricted');
   await mode.selectOptions('Sandboxed');
-  await expect.element(mode).toHaveValue('sandboxed');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect.poll(() => saved.mock.calls.length).toBe(1);
+  expect(invoke).toHaveBeenLastCalledWith('server_config', {
+    name: server.name,
+    updates: [['execution.mode', 'sandboxed']],
+    revision: 7,
+  });
+  expect(invoke.mock.calls.map(([command]) => command)).not.toContain('server_update');
 });

@@ -90,6 +90,7 @@ export interface Commands {
     },
     Server
   >;
+  server_update: Command<{ name: string; nextName: string; address: string; port: number | null }, Server>;
   server_remove: Command<{ name: string }>;
   server_trust_identity: Command<Operation & { name: string }, TrustedIdentity>;
   server_config: Command<{ name: string; updates: [string, string][] | null; revision: number | null }, ConfigReport>;

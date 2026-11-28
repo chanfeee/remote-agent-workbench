@@ -5,8 +5,13 @@ import { ErrorText, Modal } from '../ui/controls';
 import { ServerAuthentication } from './ServerAuthentication';
 import { SessionSyncSection } from './SessionSyncSection';
 import { serverSettingsChanges, type ServerSettings } from './serverSettings';
+
+function sshAddress({ endpoint }: Server): string {
+  return endpoint.user ? `${endpoint.user}@${endpoint.host}` : endpoint.host;
+}
+
 export function ServerDialog({
-  server,
+  server: initialServer,
   onClose,
   onSaved,
 }: {
@@ -14,11 +19,12 @@ export function ServerDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [server, setServer] = useState(initialServer);
+  const savedAddress = server ? sshAddress(server) : '';
+  const savedPort = server?.endpoint.port ?? 22;
   const [name, setName] = useState(server?.name ?? '');
-  const [address, setAddress] = useState(
-    server ? `${server.endpoint.user ? `${server.endpoint.user}@` : ''}${server.endpoint.host}` : '',
-  );
-  const [port, setPort] = useState(String(server?.endpoint.port ?? 22));
+  const [address, setAddress] = useState(savedAddress);
+  const [port, setPort] = useState(String(savedPort));
   const [identity, setIdentity] = useState('');
   const [password, setPassword] = useState('');
   const [proxy, setProxy] = useState('');
@@ -26,8 +32,6 @@ export function ServerDialog({
   const [background, setBackground] = useState(true);
   const [retryAttempts, setRetryAttempts] = useState('10');
   const [executionMode, setExecutionMode] = useState<ServerSettings['executionMode']>('sandboxed');
-  const [envPreset, setEnvPreset] = useState<ServerSettings['envPreset']>('none');
-  const [envPassthrough, setEnvPassthrough] = useState('');
   const [remoteCodexPath, setRemoteCodexPath] = useState('');
   const [syncSkills, setSyncSkills] = useState(false);
   const [serviceDataDir, setServiceDataDir] = useState('');
@@ -39,8 +43,8 @@ export function ServerDialog({
   const [config, setConfig] = useState<ConfigReport | null>(null);
   const busy = pending !== null;
   useEffect(() => {
-    if (server)
-      void call('server_config', { name: server.name, updates: null, revision: null })
+    if (initialServer)
+      void call('server_config', { name: initialServer.name, updates: null, revision: null })
         .then((config) => {
           setConfig(config);
           const value = (key: string) => config.items.find((item) => item.key === key)?.value;
@@ -49,8 +53,6 @@ export function ServerDialog({
           setBackground(value('background') !== false);
           setRetryAttempts(String(value('reconnect.max_attempts') ?? 10));
           setExecutionMode(value('execution.mode') === 'unrestricted' ? 'unrestricted' : 'sandboxed');
-          setEnvPreset(value('execution.env_preset') === 'hpc' ? 'hpc' : 'none');
-          setEnvPassthrough(String(value('execution.env_passthrough') ?? ''));
           const path = value('execution.codex_path');
           setRemoteCodexPath(typeof path === 'string' && path !== 'auto' ? path : '');
           setSyncSkills(value('skills.sync') === true);
@@ -61,7 +63,7 @@ export function ServerDialog({
           setSessionSyncDir(typeof syncDir === 'string' && syncDir !== 'auto' ? syncDir : '');
         })
         .catch((error) => setError(failure(error).message));
-  }, [server]);
+  }, [initialServer]);
   const submit = async () => {
     if (busy || (server && !config)) return;
     setPending('save');
@@ -73,8 +75,6 @@ export function ServerDialog({
         background,
         retryAttempts,
         executionMode,
-        envPreset,
-        envPassthrough,
         remoteCodexPath,
         syncSkills,
         serviceDataDir,
@@ -84,9 +84,30 @@ export function ServerDialog({
       config,
     );
     try {
-      if (server)
-        await call('server_config', { name: server.name, updates: settings, revision: config?.saved_revision ?? null });
-      else
+      if (server) {
+        const nextName = name.trim();
+        const nextAddress = address.trim();
+        const nextPort = Number(port);
+        let updated = server;
+        if (nextName !== server.name || nextAddress !== savedAddress || nextPort !== savedPort) {
+          updated = await call('server_update', {
+            name: server.name,
+            nextName,
+            address: nextAddress,
+            port: nextPort === savedPort ? server.endpoint.port : nextPort,
+          });
+          setServer(updated);
+          setName(updated.name);
+          setAddress(sshAddress(updated));
+          setPort(String(updated.endpoint.port ?? 22));
+        }
+        if (settings.length > 0)
+          await call('server_config', {
+            name: updated.name,
+            updates: settings,
+            revision: config?.saved_revision ?? null,
+          });
+      } else {
         await call('server_save', {
           operationId: operationId(),
           input: {
@@ -98,6 +119,7 @@ export function ServerDialog({
             settings,
           },
         });
+      }
       setPassword('');
       onSaved();
     } catch (error) {
@@ -141,7 +163,6 @@ export function ServerDialog({
             autoFocus
             required
             value={name}
-            disabled={Boolean(server)}
             placeholder="development"
             onChange={(event) => setName(event.target.value)}
           />
@@ -151,7 +172,6 @@ export function ServerDialog({
             <span>SSH address</span>
             <input
               required
-              disabled={Boolean(server)}
               value={address}
               placeholder="user@hostname"
               onChange={(event) => setAddress(event.target.value)}
@@ -164,7 +184,6 @@ export function ServerDialog({
               min={1}
               max={65535}
               required
-              disabled={Boolean(server)}
               value={port}
               onChange={(event) => setPort(event.target.value)}
             />
@@ -204,26 +223,6 @@ export function ServerDialog({
             <option value="sandboxed">Sandboxed</option>
             <option value="unrestricted">Full Access</option>
           </select>
-        </label>
-        <label className="field">
-          <span>Remote environment preset</span>
-          <select value={envPreset} onChange={(event) => setEnvPreset(event.target.value === 'hpc' ? 'hpc' : 'none')}>
-            <option value="none">None</option>
-            <option value="hpc">HPC / CERN cluster</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>
-            Environment passthrough{' '}
-            <small>
-              Comma-separated remote variable names or <code>PREFIX_*</code> patterns.
-            </small>
-          </span>
-          <input
-            value={envPassthrough}
-            placeholder="SITE_CONFIG, EXPERIMENT_*"
-            onChange={(event) => setEnvPassthrough(event.target.value)}
-          />
         </label>
         <label className="field">
           <span>
@@ -316,7 +315,7 @@ export function ServerDialog({
             onChange={(event) => setRetryAttempts(event.target.value)}
           />
         </label>
-        {server && <ServerAuthentication name={server.name} />}
+        {server && <ServerAuthentication key={`${savedAddress}:${server.endpoint.port}`} name={server.name} />}
         {server && (
           <div className="field">
             <p className="muted">

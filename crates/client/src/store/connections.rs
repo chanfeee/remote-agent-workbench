@@ -94,6 +94,54 @@ impl LocalStore {
         self.connection_by_id(&id).await
     }
 
+    pub(crate) async fn update_connection(
+        &self,
+        id: &str,
+        name: &str,
+        endpoint: &SshEndpoint,
+    ) -> Result<(ConnectionRecord, bool)> {
+        endpoint.validate()?;
+        validate_name(name)?;
+        let mut tx = self.begin_write().await?;
+        let row = sqlx::query("SELECT * FROM connections WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(ClientError::NotFound)?;
+        let existing = decode(row)?;
+        let name_taken: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connections WHERE id<>? AND name=?)")
+                .bind(id)
+                .bind(name)
+                .fetch_one(&mut *tx)
+                .await?;
+        if name_taken {
+            return Err(ClientError::NameConflict);
+        }
+        let endpoint_changed = existing.endpoint != *endpoint;
+        sqlx::query("UPDATE connections SET name=?, endpoint=? WHERE id=?")
+            .bind(name)
+            .bind(serde_json::to_string(endpoint)?)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if endpoint_changed {
+            sqlx::query("UPDATE ssh_credentials SET state='retired' WHERE server=? AND state='active'")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok((
+            ConnectionRecord {
+                name: name.into(),
+                endpoint: endpoint.clone(),
+                ..existing
+            },
+            endpoint_changed,
+        ))
+    }
+
     /// Remember a verified package for offline lookup; execution is selected per channel.
     pub(crate) async fn remember_runtime(
         &self,

@@ -1,9 +1,96 @@
 use crate::{
+    ClientError,
+    config::SecretRef,
     connection::SshEndpoint,
     session::{Session, SessionBinding},
     store::LocalStore,
 };
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[tokio::test]
+async fn updating_connection_preserves_catalog_and_retires_old_password() -> crate::Result<()> {
+    let root = tempfile::tempdir()?;
+    let store = LocalStore::open(&root.path().join("state")).await?;
+    let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
+    let server = store.save_connection(&endpoint, Some("fixture")).await?;
+    store
+        .save_connection(&endpoint, Some("other-fixture"))
+        .await?;
+    let binding = SessionBinding {
+        server_id: server.id.clone(),
+        remote_identity: "fixture-installation".into(),
+        environment_id: "fixture-environment".into(),
+        codex_home: "/fixture/codex".into(),
+        codex_version: "0.153.4".into(),
+        execution_mode: "sandboxed".into(),
+        revision: 0,
+        session: Session {
+            id: "fixture-session".into(),
+            title: "Saved session".into(),
+            cwd: "/workspace".into(),
+            created_at: 1,
+            updated_at: 2,
+            archived: false,
+            state: "idle".into(),
+        },
+    };
+    store.save_session(&binding).await?;
+    store.remember_workspace(&server.id, "/workspace").await?;
+    let password = SecretRef::new("fixture-password")?;
+    store
+        .reserve_ssh_credential(&server.id, &password, "fixture-target")
+        .await?;
+    store
+        .activate_ssh_credential(&server.id, None, &password)
+        .await?;
+    let next_endpoint = SshEndpoint::parse("next-fixture.invalid", Some(2222))?;
+
+    assert!(matches!(
+        store
+            .update_connection(&server.id, "other-fixture", &next_endpoint)
+            .await,
+        Err(ClientError::NameConflict)
+    ));
+    assert_eq!(store.find_connection("fixture").await?.endpoint, endpoint);
+    let (renamed, endpoint_changed) = store
+        .update_connection(&server.id, "renamed-fixture", &endpoint)
+        .await?;
+    assert_eq!(renamed.name, "renamed-fixture");
+    assert!(!endpoint_changed);
+    assert_eq!(
+        store
+            .ssh_credential(&server.id)
+            .await?
+            .as_ref()
+            .map(SecretRef::id),
+        Some(password.id())
+    );
+
+    let (updated, endpoint_changed) = store
+        .update_connection(&server.id, &renamed.name, &next_endpoint)
+        .await?;
+    assert!(endpoint_changed);
+    assert_eq!(updated.id, server.id);
+    assert_eq!(updated.endpoint, next_endpoint);
+    assert_eq!(
+        store.find_connection(&updated.name).await?.endpoint,
+        next_endpoint
+    );
+    assert_eq!(store.workspaces(&updated.id).await?, ["/workspace"]);
+    let saved = store.session_binding(&binding.session.id).await?;
+    assert_eq!(saved.server_id, updated.id);
+    assert_eq!(saved.remote_identity, binding.remote_identity);
+    assert_eq!(saved.session.title, binding.session.title);
+    let sessions = store.cached_sessions(Some(&updated.id), false).await?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].server, updated.name);
+    assert!(store.ssh_credential(&updated.id).await?.is_none());
+    let retired = store.retired_credentials().await?;
+    assert_eq!(retired.len(), 1);
+    assert_eq!(retired[0].reference().id(), password.id());
+    store.close().await;
+    Ok(())
+}
 
 #[tokio::test]
 async fn activity_order_ignores_cache_writes_and_preserves_filters() -> TestResult {

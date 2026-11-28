@@ -102,25 +102,70 @@ it('requires a valid proxy URL and keeps server inputs after a failed connection
   ]);
 });
 
-it('loads existing server settings, locks identity fields, and saves a revision-checked patch', async () => {
-  invoke
-    .mockResolvedValueOnce({ saved_revision: 7, applied_revision: 7, items: [] })
-    .mockResolvedValueOnce({ identity: null, password_saved: false })
-    .mockResolvedValueOnce(undefined);
+it('updates the server name, address and port and retries a failed settings patch under the new name', async () => {
+  const updated = {
+    ...server,
+    name: 'Renamed fixture',
+    endpoint: { host: 'next-fixture.invalid', user: 'next-tester', port: 2222 },
+  };
+  let rejectPatch = true;
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'server_config') {
+      if (args && 'updates' in args && args.updates !== null && rejectPatch) {
+        rejectPatch = false;
+        throw new Error('Fixture settings save failed');
+      }
+      return { saved_revision: 7, applied_revision: 7, items: [] };
+    }
+    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_update') return updated;
+    throw new Error('Unexpected mock bridge command: ' + command);
+  });
   const saved = vi.fn();
   render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
-  await expect.element(page.getByRole('textbox', { name: 'Name', exact: true })).toBeDisabled();
-  await expect.element(page.getByRole('textbox', { name: 'SSH address' })).toBeDisabled();
   const save = page.getByRole('button', { name: 'Save settings' });
   await expect.element(save).toBeEnabled();
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(' Renamed fixture ');
+  await page.getByRole('textbox', { name: 'SSH address' }).fill(' next-tester@next-fixture.invalid ');
+  await page.getByRole('spinbutton', { name: 'Port' }).fill('2222');
   await page.getByRole('spinbutton', { name: /^Retry attempts/ }).fill('5');
   await save.click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Fixture settings save failed');
+  expect(saved).not.toHaveBeenCalled();
+  await save.click();
   await expect.poll(() => saved.mock.calls.length).toBe(1);
-  expect(invoke).toHaveBeenCalledWith('server_config', {
-    name: server.name,
-    updates: [['reconnect.max_attempts', '5']],
-    revision: 7,
+  expect(invoke.mock.calls.filter(([command]) => command !== 'server_authentication')).toEqual([
+    ['server_config', { name: server.name, updates: null, revision: null }],
+    [
+      'server_update',
+      { name: server.name, nextName: updated.name, address: 'next-tester@next-fixture.invalid', port: 2222 },
+    ],
+    ['server_config', { name: updated.name, updates: [['reconnect.max_attempts', '5']], revision: 7 }],
+    ['server_config', { name: updated.name, updates: [['reconnect.max_attempts', '5']], revision: 7 }],
+  ]);
+});
+
+it('renames a server with an implicit SSH port without saving an empty settings patch', async () => {
+  const original = { ...server, endpoint: { ...server.endpoint, port: null } };
+  const updated = { ...original, name: 'Renamed fixture' };
+  invoke.mockImplementation(async (command) => {
+    if (command === 'server_config') return { saved_revision: 7, applied_revision: 7, items: [] };
+    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_update') return updated;
+    throw new Error('Unexpected mock bridge command: ' + command);
   });
+  const saved = vi.fn();
+  render(<ServerDialog server={original} onClose={vi.fn()} onSaved={saved} />);
+  const save = page.getByRole('button', { name: 'Save settings' });
+  await expect.element(save).toBeEnabled();
+  await expect.element(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue(22);
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill(updated.name);
+  await save.click();
+  await expect.poll(() => saved.mock.calls.length).toBe(1);
+  expect(invoke.mock.calls.filter(([command]) => command !== 'server_authentication')).toEqual([
+    ['server_config', { name: server.name, updates: null, revision: null }],
+    ['server_update', { name: server.name, nextName: updated.name, address: 'tester@fixture.invalid', port: null }],
+  ]);
 });
 
 it('trusts the saved server and shows the session count beside the updated service data guidance', async () => {

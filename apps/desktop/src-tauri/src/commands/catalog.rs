@@ -158,13 +158,38 @@ pub(crate) async fn server_trust_identity(
     result
 }
 #[tauri::command]
+pub(crate) async fn server_update(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    name: String,
+    next_name: String,
+    address: String,
+    port: Option<u16>,
+) -> Result<ServerSummary> {
+    let context = state.window(&window)?;
+    close_server_files(&context, &name).await?;
+    let server = context
+        .client
+        .servers()
+        .update(&name, &next_name, &address, port)
+        .await?;
+    state.changed();
+    Ok(server)
+}
+#[tauri::command]
 pub(crate) async fn server_remove(
     window: WebviewWindow,
     state: State<'_, AppState>,
     name: String,
 ) -> Result<()> {
     let context = state.window(&window)?;
-    context.close_files(Some(&name), None).await?;
+    close_server_files(&context, &name).await?;
+    context.client.servers().remove(&name, false).await?;
+    state.changed();
+    Ok(())
+}
+async fn close_server_files(context: &WindowState, name: &str) -> Result<()> {
+    context.close_files(Some(name), None).await?;
     context
         .browsers
         .lock()
@@ -177,8 +202,6 @@ pub(crate) async fn server_remove(
                 true
             }
         });
-    context.client.servers().remove(&name, false).await?;
-    state.changed();
     Ok(())
 }
 #[tauri::command]
