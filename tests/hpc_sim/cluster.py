@@ -19,7 +19,10 @@ from .docker import Docker, PLATFORM, select_image
 STATE_ROOT = ROOT / ".artifacts/hpc-sim"
 NODES = ("login-1", "login-2")
 BALANCER = "hpc-sim"
-FAULTS = ("wipe-run", "reset-identity", "break-codex-link", "restore-codex-link")
+FAULTS = (
+    "wipe-run", "reset-identity", "break-codex-link", "restore-codex-link",
+    "break-flock", "restore-flock",
+)
 LABEL = "dev.remotecodex.hpc-sim"
 DATABASE = f"{fixture.EXECUTION}/execution.sqlite3"
 IDENTITY_QUERY = "SELECT id FROM identity WHERE singleton=1;"
@@ -193,6 +196,27 @@ class Cluster:
             fixture.set_codex_link(self.root, f"{fixture.CODEX}-missing")
         elif name == "restore-codex-link":
             fixture.set_codex_link(self.root, fixture.CODEX)
+        elif name == "break-flock":
+            for node in NODES:
+                self.exec(node, "sh", "-eu", "-c", """
+cat > /usr/local/bin/flock <<'EOF'
+#!/bin/sh
+echo 'flock: 9: No locks available' >&2
+exit 1
+EOF
+cat > /usr/local/bin/sync <<'EOF'
+#!/bin/sh
+if [ "${1-}" = -f ]; then
+    echo "sync: invalid option -- 'f'" >&2
+    exit 1
+fi
+exec /usr/bin/sync "$@"
+EOF
+chmod 755 /usr/local/bin/flock /usr/local/bin/sync
+""")
+        elif name == "restore-flock":
+            for node in NODES:
+                self.exec(node, "rm", "-f", "/usr/local/bin/flock", "/usr/local/bin/sync")
 
     def reset_identity(self):
         if not self.database.is_file():
