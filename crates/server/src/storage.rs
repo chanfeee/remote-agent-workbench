@@ -9,7 +9,7 @@ pub(crate) use execution::{Dispatch, Operation};
 use crate::{Checked, Result, paths};
 use remote_codex_protocol::{Fault, RemoteConfig};
 use sqlx::{
-    Connection, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    Sqlite, SqlitePool, Transaction,
     sqlite::{
         SqliteConnectOptions, SqliteJournalMode, SqliteLockingMode, SqlitePoolOptions,
         SqliteSynchronous,
@@ -81,20 +81,26 @@ impl Store {
         boot_id: String,
     ) -> Result<Self> {
         let path = root.join("execution.sqlite3");
-        paths::file(&path)?;
-        preflight::check(&path, &options).await?;
+        let file = paths::file(&path)?;
+        let _legacy_lock = if is_cluster_fs {
+            preflight::guard_legacy_wal(root, &path, &file)?
+        } else {
+            None
+        };
+        preflight::check(&path, &options, is_cluster_fs).await?;
         let options = options
             .filename(&path)
             .synchronous(SqliteSynchronous::Full)
             .foreign_keys(true);
         let (pool, mut tx) = if is_cluster_fs {
-            begin_delete(options, &path).await?
+            preflight::begin_delete(options, &path, true).await?
         } else {
             match begin_database(options.clone(), SqliteJournalMode::Wal, 4).await {
                 Ok(Some(database)) => database,
-                Ok(None) => begin_delete(options, &path).await?,
+                Ok(None) => preflight::begin_delete(options, &path, false).await?,
                 Err(error) if wal_unavailable(&error) => {
-                    begin_delete(options.vfs(DOTFILE_VFS), &path).await?
+                    let _legacy_lock = preflight::guard_legacy_wal(root, &path, &file)?;
+                    preflight::begin_delete(options.vfs(DOTFILE_VFS), &path, true).await?
                 }
                 Err(error) => return Err(preflight::database_start_error(&path, error)),
             }
@@ -304,27 +310,6 @@ async fn begin_database(
     opened.map(|_| None)
 }
 
-async fn begin_delete(options: SqliteConnectOptions, path: &Path) -> Result<OpenDatabase> {
-    let start_error = |error| preflight::database_start_error(path, error);
-    // WAL may already be recorded in the database header. Switch modes with
-    // one exclusive connection so SQLite can read WAL without a shared mapping.
-    SqliteConnection::connect_with(
-        &options
-            .clone()
-            .locking_mode(SqliteLockingMode::Exclusive)
-            .journal_mode(SqliteJournalMode::Delete),
-    )
-    .await
-    .map_err(start_error)?
-    .close()
-    .await
-    .map_err(start_error)?;
-    begin_database(options, SqliteJournalMode::Delete, 1)
-        .await
-        .map_err(start_error)?
-        .ok_or_else(|| Fault::new("STORAGE_ERROR", "SQLite did not enter DELETE journal mode"))
-}
-
 fn wal_unavailable(error: &sqlx::Error) -> bool {
     const SQLITE_PERM: i32 = 3;
     const SQLITE_READONLY: i32 = 8;
@@ -349,6 +334,7 @@ fn storage_error(message: &str, error: sqlx::Error) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::{Connection, SqliteConnection};
 
     fn database_start_error(error: sqlx::Error) -> Fault {
         storage_error("cannot initialize remote database", error)

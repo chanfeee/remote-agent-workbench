@@ -178,11 +178,27 @@ fn lock_is_exclusive_and_releases_on_drop() -> TestResult {
     let dir = disk::root(Some(&fixture.dir))?;
     let paths = disk::Paths::new("thread-1")?;
     let lock = paths.lock(&dir)?;
-    assert_eq!(lock.metadata()?.mode() & 0o777, 0o600);
+    assert_eq!(
+        dir.symlink_metadata(".thread-1.sync.lock")?.mode() & 0o777,
+        0o600
+    );
     assert_fault(paths.lock(&dir), "SYNC_BUSY");
     drop(lock);
     assert!(dir.symlink_metadata(".thread-1.sync.lock")?.is_file());
     let _lock = paths.lock(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn directory_lock_is_exclusive_and_releases_on_drop() -> TestResult {
+    let fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let paths = disk::Paths::new("thread-1")?;
+    let lock = paths.lock_directory(&dir)?;
+    assert!(dir.symlink_metadata(".thread-1.sync.lock.d")?.is_dir());
+    assert_fault(paths.lock_directory(&dir), "SYNC_BUSY");
+    drop(lock);
+    let _lock = paths.lock_directory(&dir)?;
     Ok(())
 }
 

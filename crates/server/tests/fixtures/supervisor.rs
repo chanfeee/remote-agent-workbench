@@ -5,9 +5,14 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::OpenOptionsExt, net::UnixListener},
     path::PathBuf,
+    process::{Command, Stdio},
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--fixture-executor")) {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
+        return Ok(());
+    }
     let root = PathBuf::from(env::args_os().nth(2).ok_or("state missing")?);
     let lock = OpenOptions::new()
         .create(true)
@@ -18,6 +23,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     lock.lock()?;
     let socket = env::var_os("RC_TEST_SOCKET").ok_or("socket missing")?;
     let response = env::var("RC_TEST_RESPONSE")?;
+    let _executor_stdin = if env::var("RC_TEST_EXECUTOR").as_deref() == Ok("1") {
+        Command::new(env::current_exe()?)
+            .arg("--fixture-executor")
+            .stdin(Stdio::piped())
+            .spawn()?
+            .stdin
+    } else {
+        None
+    };
     let listener = UnixListener::bind(socket)?;
     for stream in listener.incoming() {
         let mut stream = stream?;

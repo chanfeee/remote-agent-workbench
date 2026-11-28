@@ -1,4 +1,4 @@
-use crate::{Checked, Result, config::canonical_directory};
+use crate::{Checked, Result, config::canonical_directory, paths::home_path};
 use cap_std::fs::{Dir, OpenOptions, OpenOptionsExt};
 use remote_codex_protocol::{
     Fault, RemoteSkill, RemoteSkillScope, RemoteSkillsCatalog, RemoteUserConfig,
@@ -80,13 +80,6 @@ fn read_user_config(home: &Path) -> Result<RemoteUserConfig> {
     Ok(RemoteUserConfig { path, config })
 }
 
-fn home_path() -> Result<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|path| Path::new(path).is_absolute())
-        .map(PathBuf::from)
-        .ok_or_else(|| Fault::new("REMOTE_HOME", "remote HOME must be an absolute directory"))
-}
-
 // Read through the directory capability even after resolving links so a changed
 // path component cannot redirect a read outside the selected boundary.
 struct Boundary {
@@ -138,7 +131,17 @@ impl Boundary {
             return Ok(None);
         };
         match self.relative(&actual) {
-            Ok(root) => Ok(Some((None, root.join("skills")))),
+            Ok(root) => {
+                let skills = root.join("skills");
+                if scope == RemoteSkillScope::RemoteUser
+                    && self.dir.symlink_metadata(path)?.is_dir()
+                    && let Some(target) = self.canonical_entry(&skills)?
+                    && !target.starts_with(&self.path)
+                {
+                    return Ok(Some((Some(Self::open_canonical(target)?), ".".into())));
+                }
+                Ok(Some((None, skills)))
+            }
             Err(_) if scope == RemoteSkillScope::RemoteUser => {
                 Ok(Some((Some(Self::open_canonical(actual)?), "skills".into())))
             }
@@ -362,8 +365,14 @@ fn scalar(value: &str) -> String {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    fn discover(path: &Path, scope: RemoteSkillScope) -> Result<RemoteSkillsCatalog> {
+        let mut catalog = RemoteSkillsCatalog::default();
+        let mut remaining = MAX_ENTRIES;
+        scan(&Boundary::open(path)?, scope, &mut catalog, &mut remaining);
+        Ok(catalog)
+    }
 
     #[test]
     fn user_config_follows_external_directory_and_file_links() -> TestResult {
@@ -432,28 +441,28 @@ mod tests {
         let manifest = skills.join("valid/SKILL.md");
         fs::create_dir_all(skills.join("valid"))?;
         fs::write(&manifest, "---\nname: valid\n---\n")?;
-        let private = home.path().join("private");
+        let private = exterior.path().join("private");
         fs::create_dir(&private)?;
         fs::write(private.join("SKILL.md"), "---\nname: private\n---\n")?;
-        symlink(private, skills.join("escape"))?;
         for root in [".codex", ".agents"] {
             symlink(exterior.path(), home.path().join(root))?;
         }
-
-        let mut catalog = RemoteSkillsCatalog::default();
-        let boundary = Boundary::open(home.path())?;
-        let mut remaining = MAX_ENTRIES;
-        scan(
-            &boundary,
-            RemoteSkillScope::RemoteUser,
-            &mut catalog,
-            &mut remaining,
-        );
-        assert_eq!(catalog.skills.len(), 1);
-        assert_eq!(catalog.skills[0].scope, RemoteSkillScope::RemoteUser);
-        assert_eq!(Path::new(&catalog.skills[0].path), manifest.canonicalize()?);
-        assert_eq!(catalog.warnings.len(), 1);
-        Ok(())
+        let check = |warnings| -> TestResult {
+            let catalog = discover(home.path(), RemoteSkillScope::RemoteUser)?;
+            assert_eq!(catalog.skills.len(), 1);
+            assert_eq!(catalog.skills[0].scope, RemoteSkillScope::RemoteUser);
+            assert_eq!(Path::new(&catalog.skills[0].path), manifest.canonicalize()?);
+            assert_eq!(catalog.warnings.len(), warnings);
+            Ok(())
+        };
+        check(0)?;
+        for root in [".codex", ".agents"].map(|name| home.path().join(name)) {
+            fs::remove_file(&root)?;
+            fs::create_dir(&root)?;
+            symlink(&skills, root.join("skills"))?;
+        }
+        symlink(private, skills.join("escape"))?;
+        check(1)
     }
 
     #[test]
@@ -471,18 +480,11 @@ mod tests {
             "---\nname: outside\n---\n",
         )?;
         symlink(exterior.path(), root.join("outside"))?;
-        symlink(exterior.path(), workspace.path().join(".codex"))?;
+        fs::create_dir(workspace.path().join(".codex"))?;
+        symlink(exterior.path(), workspace.path().join(".codex/skills"))?;
         symlink(root.join("absent"), root.join("broken"))?;
         symlink(root.join("group/valid"), root.join("alias"))?;
-        let mut catalog = RemoteSkillsCatalog::default();
-        let boundary = Boundary::open(workspace.path())?;
-        let mut remaining = MAX_ENTRIES;
-        scan(
-            &boundary,
-            RemoteSkillScope::RemoteWorkspace,
-            &mut catalog,
-            &mut remaining,
-        );
+        let catalog = discover(workspace.path(), RemoteSkillScope::RemoteWorkspace)?;
         assert_eq!(catalog.skills.len(), 1);
         let skill = &catalog.skills[0];
         assert_eq!(skill.name, "valid");

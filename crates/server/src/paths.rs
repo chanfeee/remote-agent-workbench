@@ -72,6 +72,17 @@ pub fn host_lock(socket: &Path) -> PathBuf {
     socket.with_extension("lock")
 }
 
+pub fn host_transfer_lock(socket: &Path) -> PathBuf {
+    socket.with_extension("transfer.lock")
+}
+
+pub(crate) fn home_path() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|path| Path::new(path).is_absolute())
+        .map(PathBuf::from)
+        .ok_or_else(|| Fault::new("REMOTE_HOME", "remote HOME must be an absolute directory"))
+}
+
 fn socket_name(root: &Path) -> Result<String> {
     let root = root
         .canonicalize()

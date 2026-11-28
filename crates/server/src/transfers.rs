@@ -1,5 +1,8 @@
-use crate::{Checked, Result, service::Service};
-use nix::fcntl::{Flock, FlockArg};
+use crate::{Checked, Result, paths, service::Service};
+use nix::{
+    errno::Errno,
+    fcntl::{Flock, FlockArg},
+};
 use remote_codex_protocol::{
     Call, Fault, Frame, Request, codec,
     transfer::{Command, Reply, wire},
@@ -31,9 +34,17 @@ pub(crate) async fn serve(
                 "Invalid transfer handshake.",
             ));
         };
-        let file = crate::paths::file(&service.root.join("transfer.lock"))?;
-        let lock = Flock::lock(file, FlockArg::LockSharedNonblock)
-            .map_err(|_| Fault::new("SERVICE_UPDATE_BUSY", "Service update is in progress."))?;
+        let file = paths::file(&paths::host_transfer_lock(&paths::socket(&service.root)?))?;
+        let lock =
+            Flock::lock(file, FlockArg::LockSharedNonblock).map_err(|(_, error)| match error {
+                Errno::EAGAIN => {
+                    Fault::new("SERVICE_UPDATE_BUSY", "Service update is in progress.")
+                }
+                _ => Fault::new(
+                    "TRANSFER_SERVICE",
+                    &format!("Cannot lock file transfer ({error})."),
+                ),
+            })?;
         let endpoint = remote_codex_transfer::Endpoint::open(Path::new(workspace), &call.profile)?;
         let identity = endpoint.identity()?;
         if expected_root

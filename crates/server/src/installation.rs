@@ -2,7 +2,7 @@
 use crate::{
     Checked, Result, paths,
     storage::{
-        preflight::{dotlock_hint, sqlite_fault},
+        preflight::{dotlock_hint, guard_dotfile_journal, sqlite_fault},
         sqlite_options, sqlite_options_for_fs,
     },
 };
@@ -17,7 +17,7 @@ use remote_codex_protocol::{
 };
 use sha2::{Digest, Sha256};
 use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
-use std::{path::Path, time::Duration};
+use std::{fs::File, path::Path, time::Duration};
 use tokio::time::Instant;
 
 mod handshake;
@@ -99,6 +99,9 @@ async fn replace_idle(
         .checked("SERVICE_UPDATE", "cannot inspect installation database")?;
     let _database_file = paths::file(&database)?;
     let (options, is_cluster_fs) = sqlite_options(root);
+    if is_cluster_fs {
+        guard_dotfile_journal(&database)?;
+    }
     let mut options = options.locking_mode(SqliteLockingMode::Normal);
     let mut fallback = is_cluster_fs.then(|| sqlite_options_for_fs(false));
     loop {
@@ -179,7 +182,7 @@ async fn replace_locked(
     let instance = hello
         .map(|hello| hello.service_instance.as_str())
         .filter(|instance| !instance.is_empty());
-    let (channels, jobs): (i64, i64) = sqlx::query_as(
+    let (channels, jobs, pending_ops): (i64, i64, i64) = sqlx::query_as(
         "SELECT
             (SELECT count(*) FROM execution_channels
              WHERE state='running' AND (?1 IS NULL OR service_instance=?1)),
@@ -191,25 +194,21 @@ async fn replace_locked(
                        state<>'running'
                        OR (?1 IS NOT NULL AND service_instance<>'' AND service_instance<>?1)
                    )
+             )),
+            (SELECT count(*) FROM operations WHERE result IS NULL AND EXISTS (
+                 SELECT 1 FROM execution_channels
+                 WHERE id=substr(operations.id,1,instr(operations.id,'/')-1)
+                   AND state='running' AND (?1 IS NULL OR service_instance=?1)
              ))",
     )
     .bind(instance)
     .fetch_one(&mut *tx)
     .await
     .checked("SERVICE_UPDATE", "cannot inspect active execution")?;
-    let transfer_file = paths::file(&root.join("transfer.lock"))?;
-    let (_transfer_lock, transfers) =
-        match Flock::lock(transfer_file, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => (Some(lock), 0),
-            Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP | Errno::ENOLCK)) => (None, 0),
-            Err((_, Errno::EAGAIN)) => (None, 1),
-            Err((_, error)) => {
-                return Err(Fault::new(
-                    "SERVICE_UPDATE",
-                    &format!("cannot inspect active transfers ({error})"),
-                ));
-            }
-        };
+    let host_transfer = paths::host_transfer_lock(&paths::socket(root)?);
+    let (_host_lock, host_busy) = lock_transfer(&host_transfer, false)?;
+    let (_legacy_lock, legacy_busy) = lock_transfer(&root.join("transfer.lock"), true)?;
+    let transfers = i64::from(host_busy || legacy_busy);
     let legacy_cluster_service = is_cluster_fs
         && hello.is_some_and(|h| {
             !h.capabilities
@@ -224,7 +223,9 @@ async fn replace_locked(
         };
         if legacy_cluster_service {
             // A legacy service may be unable to persist retirement on this filesystem.
-            if transfers != 0 || (jobs != 0 && process::has_child_processes(pid)) {
+            if transfers != 0
+                || ((jobs != 0 || pending_ops != 0) && process::has_child_processes(pid))
+            {
                 return Err(activity.fault());
             }
         } else if hello.is_none() {
@@ -267,5 +268,17 @@ async fn replace_locked(
             ));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn lock_transfer(path: &Path, legacy: bool) -> Result<(Option<Flock<File>>, bool)> {
+    match Flock::lock(paths::file(path)?, FlockArg::LockExclusiveNonblock) {
+        Ok(lock) => Ok((Some(lock), false)),
+        Err((_, Errno::EAGAIN)) => Ok((None, true)),
+        Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP | Errno::ENOLCK)) if legacy => Ok((None, false)),
+        Err((_, error)) => Err(Fault::new(
+            "SERVICE_UPDATE",
+            &format!("cannot inspect active transfers ({error})"),
+        )),
     }
 }

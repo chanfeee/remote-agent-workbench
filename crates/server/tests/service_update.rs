@@ -50,10 +50,22 @@ impl Fixture {
     }
 
     async fn spawn(&self, state: &Path, socket: &Path, response: &str) -> TestResult<Child> {
+        self.spawn_with_executor(state, socket, response, false)
+            .await
+    }
+
+    async fn spawn_with_executor(
+        &self,
+        state: &Path,
+        socket: &Path,
+        response: &str,
+        executor: bool,
+    ) -> TestResult<Child> {
         paths::private(state)?;
         let mut child = supervisor(self.0.path().join("remote-codex-server"), state)
             .env("RC_TEST_SOCKET", socket)
             .env("RC_TEST_RESPONSE", response)
+            .env("RC_TEST_EXECUTOR", if executor { "1" } else { "0" })
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .spawn()?;
@@ -123,12 +135,11 @@ async fn expect_replacement(
     tokio::try_join!(prepare, reap)
 }
 
-fn hold_transfer(root: &Path) -> TestResult<Flock<File>> {
-    Ok(Flock::lock(
-        paths::file(&root.join("transfer.lock"))?,
-        FlockArg::LockExclusiveNonblock,
+fn hold_transfer(path: &Path) -> TestResult<Flock<File>> {
+    Ok(
+        Flock::lock(paths::file(path)?, FlockArg::LockExclusiveNonblock)
+            .map_err(|(_, error)| error)?,
     )
-    .map_err(|(_, error)| error)?)
 }
 
 fn assert_current_protocol(root: &Path) -> TestResult {
@@ -325,7 +336,9 @@ async fn cluster_service_updates_under_dotfile() -> TestResult {
             vec![]
         };
         let response = hello(VERSION, "preserved-identity", "old-build", capabilities)?;
-        let mut child = fixture.spawn(root, &socket, &response).await?;
+        let mut child = fixture
+            .spawn_with_executor(root, &socket, &response, !current)
+            .await?;
         if current {
             let installation::Preparation::Waiting(activity) =
                 installation::prepare(root, &socket, "new-build").await?
@@ -341,12 +354,17 @@ async fn cluster_service_updates_under_dotfile() -> TestResult {
                 .await?;
             std::fs::remove_file(&log)?;
         } else {
-            let _transfer = hold_transfer(root)?;
-            let error = installation::prepare(root, &socket, "new-build")
-                .await
-                .err()
-                .ok_or("active transfer must block the legacy update")?;
-            assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
+            {
+                let _transfer = hold_transfer(&paths::host_transfer_lock(&socket))?;
+                assert_cluster_replacement_busy(root, &socket).await?;
+            }
+            sqlx::query("INSERT INTO operations(id,digest) VALUES('active/operation','digest')")
+                .execute(&mut db)
+                .await?;
+            assert_cluster_replacement_busy(root, &socket).await?;
+            sqlx::query("UPDATE operations SET result='{}' WHERE id='active/operation'")
+                .execute(&mut db)
+                .await?;
         }
         assert!(child.try_wait()?.is_none());
 
@@ -374,123 +392,12 @@ async fn cluster_service_updates_under_dotfile() -> TestResult {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn idle_legacy_service_is_replaced_without_protocol_downgrade() -> TestResult {
-    use sha2::{Digest, Sha256};
-    let fixture = Fixture::build()?;
-    let root = private_directory()?;
-    let socket = paths::socket(root.path())?;
-    let mut db = legacy_database(root.path(), SqliteConnectOptions::new()).await?;
-    let rejected = serde_json::to_string(&Frame::Error(Fault::new(
-        "PROTOCOL_MISMATCH",
-        "old service",
-    )))?;
-    let mut old = fixture.spawn(root.path(), &socket, &rejected).await?;
-    let binary = env!("CARGO_BIN_EXE_remote-codex-server");
-    let build = format!("{:x}", Sha256::digest(std::fs::read(binary)?));
-    let (identity, _) = expect_replacement(root.path(), &socket, &build, &mut old).await?;
-    assert_eq!(identity.as_deref(), Some("preserved-identity"));
-    let mut new = supervisor(binary, root.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if installation::ready(&socket, identity.as_deref(), &build).await? {
-                break;
-            }
-            if new.try_wait()?.is_some() {
-                return Err("replacement exited".into());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-    })
-    .await??;
-    assert_eq!(
-        sqlx::query_scalar::<_, i64>("PRAGMA user_version")
-            .fetch_one(&mut db)
-            .await?,
-        3
-    );
-    let evidence: String = sqlx::query_scalar("SELECT result FROM operations WHERE id='completed'")
-        .fetch_one(&mut db)
-        .await?;
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&evidence)?,
-        json!({"preserved":true})
-    );
-    assert_current_protocol(root.path())?;
-    new.kill().await?;
-    std::fs::remove_file(socket)?;
+async fn assert_cluster_replacement_busy(root: &Path, socket: &Path) -> TestResult {
+    let result = installation::prepare(root, socket, "new-build").await;
+    assert!(matches!(result, Err(error) if error.code == "SERVICE_UPDATE_BUSY"));
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn unsafe_or_busy_legacy_installations_are_not_stopped() -> TestResult {
-    let fixture = Fixture::build()?;
-    let rejected = serde_json::to_string(&Frame::Error(Fault::new(
-        "PROTOCOL_MISMATCH",
-        "old service",
-    )))?;
-    for case in ["channel", "job", "transfer", "schema", "other-root"] {
-        let root = private_directory()?;
-        let other = private_directory()?;
-        let socket = paths::socket(root.path())?;
-        let mut db = legacy_database(root.path(), SqliteConnectOptions::new()).await?;
-        let setup = match case {
-            "channel" => Some(
-                "INSERT INTO execution_channels(id,profile,revision,state) VALUES('active','profile',7,'running')",
-            ),
-            "job" => Some(
-                "INSERT INTO jobs(id,process_id,kind,profile,channel,cwd,state) VALUES('active','1','command','profile','channel','/tmp','running')",
-            ),
-            "schema" => Some("PRAGMA user_version=99"),
-            _ => None,
-        };
-        if let Some(setup) = setup {
-            sqlx::query(setup).execute(&mut db).await?;
-        }
-        let _transfer = (case == "transfer")
-            .then(|| hold_transfer(root.path()))
-            .transpose()?;
-        let state = if case == "other-root" {
-            other.path()
-        } else {
-            root.path()
-        };
-        let mut child = fixture.spawn(state, &socket, &rejected).await?;
-        let error = installation::prepare(root.path(), &socket, "expected-build")
-            .await
-            .err()
-            .ok_or("expected rejected update")?;
-        let expected = match case {
-            "schema" => "UNSUPPORTED_SCHEMA",
-            "other-root" => "SERVICE_UPDATE",
-            _ => "SERVICE_UPDATE_BUSY",
-        };
-        assert_eq!(error.code, expected, "{case}: {}", error.message);
-        assert!(child.try_wait()?.is_none());
-        assert_eq!(
-            sqlx::query_scalar::<_, String>("SELECT id FROM identity")
-                .fetch_one(&mut db)
-                .await?,
-            "preserved-identity"
-        );
-        if matches!(case, "channel" | "job") {
-            let query = if case == "channel" {
-                "SELECT state FROM execution_channels WHERE id='active'"
-            } else {
-                "SELECT state FROM jobs WHERE id='active'"
-            };
-            let state: String = sqlx::query_scalar(query).fetch_one(&mut db).await?;
-            assert_eq!(state, "running");
-        }
-        assert_current_protocol(state)?;
-        child.kill().await?;
-        std::fs::remove_file(socket)?;
-    }
-    Ok(())
-}
+#[path = "service_update/legacy.rs"]
+mod legacy;

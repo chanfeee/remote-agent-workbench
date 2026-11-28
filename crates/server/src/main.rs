@@ -7,6 +7,7 @@ use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
     fs::File,
+    io::ErrorKind,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -150,9 +151,7 @@ async fn run(args: Args) -> Result<()> {
             }
         }
         Action::Relay => {
-            let stream = UnixStream::connect(&socket)
-                .await
-                .map_err(|_| fault("remote service is not running"))?;
+            let stream = relay_stream(&socket, || paths::xdg_runtime_socket(&root)).await?;
             let (mut read, mut write) = stream.into_split();
             let mut stdin = tokio::io::stdin();
             let mut stdout = tokio::io::stdout();
@@ -170,6 +169,23 @@ async fn run(args: Args) -> Result<()> {
             Ok(())
         }
     }
+}
+
+async fn relay_stream(
+    socket: &Path,
+    legacy_socket: impl FnOnce() -> Option<PathBuf>,
+) -> Result<UnixStream> {
+    let mut connection = UnixStream::connect(socket).await;
+    if connection.as_ref().is_err_and(|error| {
+        matches!(
+            error.kind(),
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused
+        )
+    }) && let Some(legacy) = legacy_socket()
+    {
+        connection = UnixStream::connect(legacy).await;
+    }
+    connection.map_err(|_| fault("remote service is not running"))
 }
 
 fn service_lock(socket: &Path) -> Result<Flock<File>> {
@@ -193,6 +209,20 @@ fn print_status(status: &remote_codex_protocol::ServiceStart) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn relay_connects_to_legacy_socket_when_primary_is_stale()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let runtime = tempfile::tempdir_in("/tmp")?;
+        let primary = runtime.path().join("primary.sock");
+        let legacy = runtime.path().join("legacy.sock");
+        drop(UnixListener::bind(&primary)?);
+        let listener = UnixListener::bind(&legacy)?;
+        let stream = relay_stream(&primary, || Some(legacy.clone())).await?;
+        assert_eq!(stream.peer_addr()?.as_pathname(), Some(legacy.as_path()));
+        drop(listener);
+        Ok(())
+    }
 
     #[test]
     fn host_locks_are_independent_of_the_shared_installation_lock()

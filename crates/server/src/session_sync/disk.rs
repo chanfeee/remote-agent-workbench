@@ -108,7 +108,7 @@ impl Paths {
         Ok(Some(manifest))
     }
 
-    pub(super) fn lock(&self, dir: &Dir) -> Result<File> {
+    pub(super) fn lock<'a>(&self, dir: &'a Dir) -> Result<SessionLock<'a>> {
         let invalid = || Fault::new("SYNC_INVALID_PATH", "invalid sync lock path");
         let fd = match openat(
             dir,
@@ -128,16 +128,45 @@ impl Paths {
             return Err(invalid());
         }
         match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(file),
+            Ok(()) => Ok(SessionLock::File { _file: file }),
+            Err(Errno::NOSYS | Errno::OPNOTSUPP | Errno::NOLCK) => self.lock_directory(dir),
             Err(error) if io::Error::from(error).kind() == io::ErrorKind::WouldBlock => {
-                Err(Fault::new(
-                    "SYNC_BUSY",
-                    "session sync is publishing or reading this session; retry shortly",
-                ))
+                Err(sync_busy())
             }
             Err(_) => Err(Fault::new("SYNC_IO", "cannot reserve synced session")),
         }
     }
+
+    pub(super) fn lock_directory<'a>(&self, dir: &'a Dir) -> Result<SessionLock<'a>> {
+        let path = format!("{}.d", self.lock);
+        let mut builder = DirBuilder::new();
+        builder.mode(0o700);
+        match dir.create_dir_with(&path, &builder) {
+            Ok(()) => Ok(SessionLock::Directory { dir, path }),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(sync_busy()),
+            Err(error) => Err(error).checked("SYNC_IO", "cannot reserve synced session"),
+        }
+    }
+}
+
+pub(super) enum SessionLock<'a> {
+    File { _file: File },
+    Directory { dir: &'a Dir, path: String },
+}
+
+impl Drop for SessionLock<'_> {
+    fn drop(&mut self) {
+        if let Self::Directory { dir, path } = self {
+            let _ = dir.remove_dir(path);
+        }
+    }
+}
+
+fn sync_busy() -> Fault {
+    Fault::new(
+        "SYNC_BUSY",
+        "session sync is publishing or reading this session; retry shortly",
+    )
 }
 
 pub(super) fn regular_file(dir: &Dir, name: &str) -> Result<Option<File>> {
