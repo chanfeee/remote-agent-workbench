@@ -46,18 +46,22 @@ impl Fixture {
             .stderr(Stdio::inherit())
             .kill_on_drop(true)
             .spawn()?;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !socket.exists() {
-                if child.try_wait()?.is_some() {
-                    return Err("fixture exited".into());
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-        })
-        .await??;
+        wait_for_socket(socket, &mut child).await?;
         Ok(child)
     }
+}
+
+async fn wait_for_socket(socket: &Path, child: &mut Child) -> TestResult {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !socket.exists() {
+            if child.try_wait()?.is_some() {
+                return Err("supervisor exited before opening its socket".into());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 fn response(protocol: u32, identity: &str, build: &str) -> TestResult<String> {
@@ -149,6 +153,98 @@ async fn readiness_requires_protocol_identity_and_build() -> TestResult {
         child.kill().await?;
         std::fs::remove_file(socket)?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
+    use remote_codex_server::storage::Store;
+    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+
+    const VFS: &str = "REMOTE_CODEX_SQLITE_VFS";
+    // Isolate the VFS override from the other service update tests.
+    if !std::env::var_os(VFS).is_some_and(|vfs| vfs == "unix-dotfile") {
+        let status = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "idle_wal_service_is_replaced_under_dotfile",
+                "--nocapture",
+            ])
+            .env(VFS, "unix-dotfile")
+            .status()
+            .await?;
+        assert!(status.success());
+        return Ok(());
+    }
+
+    let root = private_directory()?;
+    let socket = paths::socket(root.path())?;
+    // Start the supervisor with the legacy SQLite configuration and keep it
+    // running with its WAL connection open during replacement.
+    let mut old = Command::new(env!("CARGO_BIN_EXE_remote-codex-server"))
+        .arg("--state")
+        .arg(root.path())
+        .arg("serve")
+        .env_remove(VFS)
+        .env("HOME", root.path())
+        .env("USER", "fixture")
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    wait_for_socket(&socket, &mut old).await?;
+
+    let options = SqliteConnectOptions::new().filename(root.path().join("execution.sqlite3"));
+    let mut db = SqliteConnection::connect_with(&options).await?;
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(mode, "wal");
+    let identity: String = sqlx::query_scalar("SELECT id FROM identity")
+        .fetch_one(&mut db)
+        .await?;
+    sqlx::raw_sql(
+        "INSERT INTO execution_channels(id,profile,revision,state,service_instance,boot_id)
+         VALUES('other-channel','profile',1,'running','other-instance','other-boot');
+         INSERT INTO jobs(id,process_id,kind,profile,channel,cwd,state) VALUES
+         ('other-job','1','command','profile','other-channel','/tmp','running'),
+         ('orphan-job','2','command','profile','missing-channel','/tmp','starting');",
+    )
+    .execute(&mut db)
+    .await?;
+
+    let installation::Preparation::Waiting(activity) =
+        installation::prepare(root.path(), &socket, "replacement-build").await?
+    else {
+        return Err("a starting job without a live channel must block replacement".into());
+    };
+    assert_eq!(
+        (activity.channels, activity.jobs, activity.transfers),
+        (0, 1, 0)
+    );
+    sqlx::query("DELETE FROM jobs WHERE id='orphan-job'")
+        .execute(&mut db)
+        .await?;
+    db.close().await?;
+
+    let (preparation, exit) = tokio::join!(
+        installation::prepare(root.path(), &socket, "replacement-build"),
+        tokio::time::timeout(Duration::from_secs(8), old.wait()),
+    );
+    let installation::Preparation::Start(preserved) = preparation? else {
+        return Err("idle WAL supervisor was not replaced".into());
+    };
+    assert_eq!(preserved.as_deref(), Some(identity.as_str()));
+    assert!(exit??.success());
+
+    let store = Store::open(root.path()).await?;
+    assert_eq!(store.identity, identity);
+    let mut db =
+        SqliteConnection::connect_with(&options.vfs("unix-dotfile").read_only(true)).await?;
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+        .fetch_one(&mut db)
+        .await?;
+    assert_eq!(mode, "delete");
+    assert_eq!(store.job("profile", "other-job").await?.state, "running");
     Ok(())
 }
 

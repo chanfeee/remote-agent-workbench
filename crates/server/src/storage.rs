@@ -26,7 +26,7 @@ pub(crate) fn sqlite_options(root: &Path) -> (SqliteConnectOptions, bool) {
     (sqlite_options_for_fs(is_cluster_fs), is_cluster_fs)
 }
 
-fn sqlite_options_for_fs(is_cluster_fs: bool) -> SqliteConnectOptions {
+pub(crate) fn sqlite_options_for_fs(is_cluster_fs: bool) -> SqliteConnectOptions {
     let options = SqliteConnectOptions::new().busy_timeout(Duration::from_secs(10));
     if is_cluster_fs {
         // One-off connections can inspect old WAL databases without shared memory.

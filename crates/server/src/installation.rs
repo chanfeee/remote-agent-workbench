@@ -1,13 +1,17 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
-use crate::{Checked, Result, paths, storage::sqlite_options};
+use crate::{
+    Checked, Result, paths,
+    storage::{sqlite_options, sqlite_options_for_fs},
+};
 use nix::{
     errno::Errno,
     fcntl::{Flock, FlockArg},
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
-use remote_codex_protocol::{Fault, Request, ServiceActivity};
+use remote_codex_protocol::{Fault, Hello, Request, ServiceActivity};
 use sha2::{Digest, Sha256};
+use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
 use std::{path::Path, time::Duration};
 
 mod handshake;
@@ -63,35 +67,60 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
     } else {
         process::verify(root, pid)?;
     }
-    replace_idle(
-        root,
-        socket,
-        hello.as_ref().map(|value| value.identity.as_str()),
-        pid,
-    )
-    .await
+    replace_idle(root, socket, hello.as_ref(), pid).await
 }
 
 async fn replace_idle(
     root: &Path,
     socket: &Path,
-    identity: Option<&str>,
+    hello: Option<&Hello>,
     pid: i32,
 ) -> Result<Preparation> {
-    use sqlx::{Connection, SqliteConnection};
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
         .checked("SERVICE_UPDATE", "cannot inspect installation database")?;
     let _database_file = paths::file(&database)?;
-    let (options, _) = sqlite_options(root);
-    let mut connection = SqliteConnection::connect_with(&options.filename(database))
-        .await
-        .checked("SERVICE_UPDATE", "cannot inspect service activity")?;
-    // No accepted operation can enter the dispatcher while this write lock is held.
-    let mut tx = connection.begin_with("BEGIN IMMEDIATE").await.checked(
-        "SERVICE_UPDATE_BUSY",
-        "service is busy; retry after active sessions finish",
-    )?;
+    let (options, is_cluster_fs) = sqlite_options(root);
+    let mut options = options.locking_mode(SqliteLockingMode::Normal);
+    let mut fallback = is_cluster_fs.then(|| sqlite_options_for_fs(false));
+    loop {
+        let fault = match SqliteConnection::connect_with(&options.filename(&database)).await {
+            Ok(mut connection) => {
+                // Hold the write lock from the activity check through supervisor shutdown.
+                let replacement = match connection.begin_with("BEGIN IMMEDIATE").await {
+                    Ok(tx) => Ok(replace_locked(root, socket, hello, pid, tx).await),
+                    Err(error) => Err(Fault::new(
+                        "SERVICE_UPDATE_BUSY",
+                        &format!("service is busy; retry after active sessions finish ({error})"),
+                    )),
+                };
+                let closed = connection.close().await;
+                match replacement {
+                    Ok(result) => {
+                        let preparation = result?;
+                        closed.checked("SERVICE_UPDATE", "cannot close service inspection")?;
+                        return Ok(preparation);
+                    }
+                    Err(error) => error,
+                }
+            }
+            Err(error) => Fault::new(
+                "SERVICE_UPDATE",
+                &format!("cannot inspect service activity ({error})"),
+            ),
+        };
+        // A running legacy WAL supervisor requires the default VFS for shared memory.
+        options = fallback.take().ok_or(fault)?;
+    }
+}
+
+async fn replace_locked(
+    root: &Path,
+    socket: &Path,
+    hello: Option<&Hello>,
+    pid: i32,
+    mut tx: Transaction<'_, Sqlite>,
+) -> Result<Preparation> {
     let application: i64 = sqlx::query_scalar("PRAGMA application_id")
         .fetch_one(&mut *tx)
         .await
@@ -102,10 +131,7 @@ async fn replace_idle(
         .checked("SERVICE_UPDATE", "cannot inspect database version")?;
     // The known pre-runtime-selection installation has schema 2. A protocol
     // rejection from any other schema must not trigger an assumed downgrade.
-    if application != 0x52435356
-        || !matches!(version, 2 | 3)
-        || (identity.is_none() && version != 2)
-    {
+    if application != 0x52435356 || !matches!(version, 2 | 3) || (hello.is_none() && version != 2) {
         return Err(Fault::new(
             "UNSUPPORTED_SCHEMA",
             "running service is not a supported upgrade source",
@@ -118,19 +144,34 @@ async fn replace_idle(
             "SERVICE_UPDATE",
             "cannot inspect stored installation identity",
         )?;
-    if identity.is_some_and(|expected| stored != expected) {
+    if hello.is_some_and(|hello| stored != hello.identity) {
         return Err(Fault::new(
             "SERVICE_UPDATE",
             "installation identity changed during update",
         ));
     }
-    let (channels, jobs): (i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM execution_channels WHERE state='running'), (SELECT count(*) FROM jobs WHERE state IN ('starting','running'))")
-        .fetch_one(&mut *tx).await.checked("SERVICE_UPDATE", "cannot inspect active execution")?;
+    let instance = hello
+        .map(|hello| hello.service_instance.as_str())
+        .filter(|instance| !instance.is_empty());
+    let (channels, jobs): (i64, i64) = sqlx::query_as(
+        "SELECT
+            (SELECT count(*) FROM execution_channels
+             WHERE state='running' AND (?1 IS NULL OR service_instance=?1)),
+            (SELECT count(*) FROM jobs WHERE state IN ('starting','running')
+             AND NOT EXISTS (
+                 SELECT 1 FROM execution_channels
+                 WHERE id=jobs.channel AND state='running' AND service_instance<>?1
+             ))",
+    )
+    .bind(instance)
+    .fetch_one(&mut *tx)
+    .await
+    .checked("SERVICE_UPDATE", "cannot inspect active execution")?;
     let transfer_file = paths::file(&root.join("transfer.lock"))?;
     let (_transfer_lock, transfers) =
         match Flock::lock(transfer_file, FlockArg::LockExclusiveNonblock) {
             Ok(lock) => (Some(lock), 0),
-            Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP)) => (None, 0),
+            Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP | Errno::ENOLCK)) => (None, 0),
             Err((_, Errno::EAGAIN)) => (None, 1),
             Err((_, error)) => {
                 return Err(Fault::new(
@@ -145,13 +186,13 @@ async fn replace_idle(
             jobs,
             transfers,
         };
-        return if identity.is_none() {
+        return if hello.is_none() {
             Err(activity.fault())
         } else {
             Ok(Preparation::Waiting(activity))
         };
     }
-    if identity.is_none() {
+    if hello.is_none() {
         process::verify(root, pid)?;
     }
     let pid = Pid::from_raw(pid);
