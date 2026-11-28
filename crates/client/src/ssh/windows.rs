@@ -34,8 +34,8 @@ async fn connect(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Han
     let resolved = config::Config::load(&options, endpoint)?;
     let verifier = host_key::Verifier::new(&resolved, options.interaction.clone());
     let config = Arc::new(client::Config {
-        keepalive_interval: Some(Duration::from_secs(5)),
-        keepalive_max: 3,
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 4,
         ..Default::default()
     });
     let socket = tokio::time::timeout(
@@ -99,12 +99,7 @@ impl SshTransport {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
         if handle.is_closed() {
-            let mut options = self.options.clone();
-            options.batch = !interactive;
-            if silent {
-                options.interaction = None;
-                options.credentials = None;
-            }
+            let options = self.options.for_reconnect(interactive, silent);
             *handle = connect(&options, endpoint).await?;
         }
         Ok(())

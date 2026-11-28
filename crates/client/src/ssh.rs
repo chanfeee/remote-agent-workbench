@@ -49,6 +49,20 @@ pub(crate) struct ConnectOptions {
     pub(crate) credentials: Option<credentials::Credentials>,
 }
 
+impl ConnectOptions {
+    fn for_reconnect(&self, interactive: bool, silent: bool) -> Self {
+        let mut options = self.clone();
+        options.batch = !interactive;
+        if silent {
+            options.interaction = None;
+            options.credentials = None;
+        } else if options.interaction.is_none() {
+            options.interaction = interaction::current();
+        }
+        options
+    }
+}
+
 impl SshTransport {
     pub(crate) fn saved_credentials(&mut self, store: &crate::store::LocalStore, server: &str) {
         self.options.credentials = Some(credentials::Credentials::saved(store, server));
@@ -131,9 +145,9 @@ fn ssh_command(
         "-o",
         "ConnectTimeout=15",
         "-o",
-        "ServerAliveInterval=5",
+        "ServerAliveInterval=15",
         "-o",
-        "ServerAliveCountMax=3",
+        "ServerAliveCountMax=4",
         "-o",
         "StrictHostKeyChecking=ask",
         "-o",

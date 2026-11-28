@@ -27,10 +27,14 @@ pub struct Store {
 
 impl Store {
     pub async fn open(root: &Path) -> Result<Self> {
-        Self::open_with_options(root, SqliteConnectOptions::new()).await
+        Self::open_with_options(root, SqliteConnectOptions::new(), recovery::boot_id()?).await
     }
 
-    async fn open_with_options(root: &Path, options: SqliteConnectOptions) -> Result<Self> {
+    async fn open_with_options(
+        root: &Path,
+        options: SqliteConnectOptions,
+        boot_id: String,
+    ) -> Result<Self> {
         paths::private(root)?;
         let path = root.join("execution.sqlite3");
         paths::file(&path)?;
@@ -111,16 +115,22 @@ impl Store {
             .fetch_one(&mut *tx)
             .await
             .checked("STORAGE_ERROR", "cannot read remote identity")?;
-        let boot_id = recovery::boot_id()?;
-        sqlx::query("UPDATE execution_channels SET state='lost',lost_reason=CASE WHEN boot_id<>'' AND ?<>'' AND boot_id<>? THEN 'host_restarted' ELSE 'service_restarted' END WHERE state='running'")
-            .bind(&boot_id).bind(&boot_id)
-            .execute(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot reconcile executors")?;
-        sqlx::query("UPDATE jobs SET state='unknown' WHERE state IN ('starting','running')")
-            .execute(&mut *tx)
-            .await
-            .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
+        // A shared database can contain live channels owned by other nodes.
+        sqlx::query(
+            "UPDATE execution_channels SET state='lost',lost_reason='service_restarted'
+             WHERE state='running' AND (boot_id='' OR boot_id=?)",
+        )
+        .bind(&boot_id)
+        .execute(&mut *tx)
+        .await
+        .checked("STORAGE_ERROR", "cannot reconcile executors")?;
+        sqlx::query(
+            "UPDATE jobs SET state='unknown' WHERE state IN ('starting','running')
+             AND NOT EXISTS (SELECT 1 FROM execution_channels WHERE id=jobs.channel AND state='running')",
+        )
+        .execute(&mut *tx)
+        .await
+        .checked("STORAGE_ERROR", "cannot reconcile jobs")?;
         retention::retire_old_jobs(&mut tx).await?;
         tx.commit()
             .await
@@ -248,12 +258,20 @@ async fn begin_delete(options: SqliteConnectOptions) -> Result<OpenDatabase> {
 }
 
 fn wal_unavailable(error: &sqlx::Error) -> bool {
+    const SQLITE_PERM: i32 = 3;
+    const SQLITE_READONLY: i32 = 8;
     const SQLITE_IOERR: i32 = 10;
+    const SQLITE_CANTOPEN: i32 = 14;
     const SQLITE_PROTOCOL: i32 = 15;
     error
         .as_database_error()
         .and_then(|error| error.code()?.parse::<i32>().ok())
-        .is_some_and(|code| matches!(code & 0xff, SQLITE_IOERR | SQLITE_PROTOCOL))
+        .is_some_and(|code| {
+            matches!(
+                code & 0xff,
+                SQLITE_PERM | SQLITE_READONLY | SQLITE_IOERR | SQLITE_CANTOPEN | SQLITE_PROTOCOL
+            )
+        })
 }
 
 fn database_start_error(error: sqlx::Error) -> Fault {
@@ -273,11 +291,11 @@ mod tests {
         let root = directory.path().join("state");
         // SQLite's dotfile VFS has no shared-memory methods for WAL.
         let options = SqliteConnectOptions::new().vfs("unix-dotfile");
-        let store = Store::open_with_options(&root, options.clone()).await?;
+        let store = Store::open_with_options(&root, options.clone(), "fixture-boot".into()).await?;
         let identity = store.identity.clone();
         store.pool.close().await;
 
-        let reopened = Store::open_with_options(&root, options).await?;
+        let reopened = Store::open_with_options(&root, options, "fixture-boot".into()).await?;
         let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
             .fetch_one(&reopened.pool)
             .await
@@ -290,6 +308,36 @@ mod tests {
         assert_eq!(version, 3);
         assert_eq!(reopened.identity, identity);
         reopened.pool.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reopening_on_another_node_preserves_live_channels_and_jobs() -> Result<()> {
+        let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
+        let root = directory.path().join("state");
+        let options = SqliteConnectOptions::new();
+        let first = Store::open_with_options(&root, options.clone(), "boot-one".into()).await?;
+        first.create_channel("channel", "owner", 1).await?;
+        let job = first
+            .record_job(
+                "owner",
+                "channel",
+                &serde_json::json!({"processId":"process","cwd":"file:///workspace"}),
+                "command",
+            )
+            .await?;
+        first.set_job_state(&job, "running", None).await?;
+
+        let second = Store::open_with_options(&root, options, "boot-two".into()).await?;
+        assert_eq!(first.identity, second.identity);
+        assert_ne!(first.instance, second.instance);
+        let status = second.inspect_execution("owner", "channel").await?;
+        assert_eq!(status.state, "lost");
+        assert_eq!(status.reason.as_deref(), Some("host_restarted"));
+        let active = first.inspect_execution("owner", "channel").await?;
+        assert_eq!(active.state, "running");
+        assert_eq!(active.reason, None);
+        assert_eq!(first.job("owner", &job).await?.state, "running");
         Ok(())
     }
 }

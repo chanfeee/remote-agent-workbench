@@ -80,7 +80,7 @@ impl ConnectionPool {
         let Ok(slot) = self.slot(&server.id) else {
             return;
         };
-        let mut cached = slot.remote.lock().await;
+        let cached = slot.remote.lock().await;
         if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
             return;
         }
@@ -91,16 +91,8 @@ impl ConnectionPool {
         let Ok(remote) = Remote::connect_running(store, server, ssh_config, true).await else {
             return;
         };
-        if remote.synchronize(store).await.is_err() {
-            let _ = remote.close().await;
-            return;
-        }
-        let remote = Arc::new(remote);
-        if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
-            let _ = remote.shutdown().await;
-            return;
-        }
-        *cached = Some(remote);
+        let _ = remote.synchronize(store).await;
+        let _ = remote.close().await;
     }
 
     pub(crate) async fn synchronize_cached(
@@ -123,10 +115,9 @@ impl ConnectionPool {
         if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
             return Ok(false);
         }
-        let Some(remote) = cached.as_ref() else {
+        let Some(remote) = cached.as_ref().filter(|remote| remote.ssh.healthy()) else {
             return Ok(false);
         };
-        remote.recover(false).await?;
         remote.synchronize(store).await?;
         Ok(true)
     }
@@ -176,6 +167,11 @@ async fn close_slot(slot: Arc<ConnectionSlot>) -> Result<()> {
     Ok(())
 }
 
+// Remove the cached handle while letting active holders keep their connection.
+fn take_exclusive<T>(cached: &mut Option<Arc<T>>) -> Option<T> {
+    cached.take().and_then(Arc::into_inner)
+}
+
 impl State {
     pub(super) async fn close_connections(&self) {
         self.connections.close_connections().await;
@@ -210,8 +206,13 @@ impl State {
         {
             return Err(ClientError::Argument("application client is closed"));
         }
-        if let Some(remote) = cached.as_ref().cloned() {
-            if let Ok(hello) = remote.recover(false).await {
+        if let Some(remote) = cached.as_ref() {
+            let recovered = crate::ssh::interaction::scope(
+                self.options.authentication.clone(),
+                remote.recover(false),
+            )
+            .await;
+            if let Ok(hello) = recovered {
                 if synchronize_cached {
                     remote.synchronize(&self.store).await?;
                 }
@@ -221,10 +222,11 @@ impl State {
                 {
                     return Err(ClientError::Argument("connection was closed"));
                 }
-                return Ok((remote, hello));
+                return Ok((remote.clone(), hello));
             }
-            cached.take();
-            remote.shutdown().await?;
+            if let Some(remote) = take_exclusive(&mut cached) {
+                remote.shutdown().await?;
+            }
         }
         let remote = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
@@ -262,6 +264,19 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discarding_a_failed_cache_entry_only_returns_exclusive_connections() {
+        let active = Arc::new("shared connection");
+        let mut cached = Some(active.clone());
+        assert_eq!(take_exclusive(&mut cached), None);
+        assert!(cached.is_none());
+        assert_eq!(Arc::strong_count(&active), 1);
+
+        cached = Some(active);
+        assert_eq!(take_exclusive(&mut cached), Some("shared connection"));
+        assert!(cached.is_none());
+    }
 
     #[tokio::test]
     async fn connection_slots_are_reused_until_eviction_or_shutdown() -> Result<()> {

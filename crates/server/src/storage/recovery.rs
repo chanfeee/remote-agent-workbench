@@ -21,12 +21,23 @@ impl Store {
             "SELECT service_instance,boot_id,state,lost_reason,replay_floor FROM execution_channels WHERE id=? AND profile=?")
             .bind(channel).bind(profile).fetch_optional(&self.pool).await
             .checked("STORAGE_ERROR", "cannot inspect execution recovery")?;
-        let (service_instance, boot_id, state, reason, replay_floor) = row.ok_or_else(|| {
+        let (service_instance, boot_id, mut state, mut reason, replay_floor) = row.ok_or_else(|| {
             Fault::new(
                 "EXECUTION_NOT_FOUND",
                 "execution does not belong to this profile",
             )
         })?;
+        if state == "running" && service_instance != self.instance {
+            state = "lost".into();
+            reason = Some(
+                if !boot_id.is_empty() && !self.boot_id.is_empty() && boot_id != self.boot_id {
+                    "host_restarted"
+                } else {
+                    "service_restarted"
+                }
+                .into(),
+            );
+        }
         let unknown_operations = sqlx::query_scalar(
             "SELECT count(*) FROM operations WHERE substr(id,1,instr(id,'/')-1)=? AND result IS NULL",
         )

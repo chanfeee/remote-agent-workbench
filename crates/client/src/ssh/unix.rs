@@ -86,12 +86,7 @@ impl SshTransport {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let mut options = self.options.clone();
-        options.batch = !interactive;
-        if silent {
-            options.interaction = None;
-            options.credentials = None;
-        }
+        let options = self.options.for_reconnect(interactive, silent);
         *current = master::start(&options, endpoint, &socket, interactive).await?;
         Ok(())
     }
@@ -145,5 +140,31 @@ impl SshTransport {
         }
         command.kill_on_drop(true);
         command
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn reconnect_uses_scoped_authentication_unless_silent() {
+        let scoped: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
+        let stored: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
+        interaction::scope(Some(scoped.clone()), async {
+            let mut options = ConnectOptions::default();
+            let reconnect = options.for_reconnect(false, false);
+            assert!(reconnect.batch);
+            assert!(reconnect.interaction.is_some_and(|handler| Arc::ptr_eq(&handler, &scoped)));
+            assert!(options.for_reconnect(false, true).interaction.is_none());
+
+            options.interaction = Some(stored.clone());
+            let reconnect = options.for_reconnect(true, false);
+            assert!(!reconnect.batch);
+            assert!(reconnect.interaction.is_some_and(|handler| Arc::ptr_eq(&handler, &stored)));
+            assert!(options.for_reconnect(false, true).interaction.is_none());
+        })
+        .await;
     }
 }

@@ -5,8 +5,12 @@ pub(super) fn failure_message(status: i32, detail: &str) -> String {
 
 fn summarize(status: i32, detail: &str) -> String {
     let detail = strip_terminal_controls(detail);
-    let lower = detail.to_ascii_lowercase();
-    let summary = if lower.contains("expired")
+    let lower = detail
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if lower.contains("expired")
         && ["kerberos", "gssapi", "ticket", "credential cache", "credentials cache"]
             .iter()
             .any(|term| lower.contains(term))
@@ -33,15 +37,35 @@ fn summarize(status: i32, detail: &str) -> String {
     } else if lower.contains("connection reset") {
         "SSH connection reset".to_owned()
     } else {
-        detail
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .map(redact_credentials)
-            .filter(|line| !line.is_empty())
-            .unwrap_or_else(|| format!("SSH exited with status {status}"))
-    };
-    truncate(&summary, 240)
+        summarize_lines(status, &detail)
+    }
+}
+
+fn summarize_lines(status: i32, detail: &str) -> String {
+    let mut lines = Vec::new();
+    let mut errors = Vec::new();
+    for line in detail.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("warning: permanently added") || lower.starts_with("authenticated to ") {
+            continue;
+        }
+        if !lines.contains(&line) {
+            lines.push(line);
+            if lower.starts_with("ssh:")
+                || lower.starts_with("kex_exchange_identification:")
+                || ["error", "failed", "fatal", "denied"]
+                    .iter()
+                    .any(|term| lower.contains(term))
+            {
+                errors.push(line);
+            }
+        }
+    }
+    if lines.is_empty() {
+        return format!("SSH exited with status {status}");
+    }
+    let selected = if errors.is_empty() { lines } else { errors };
+    redact_credentials(&selected.join(" "))
 }
 
 fn strip_terminal_controls(detail: &str) -> String {
@@ -70,6 +94,8 @@ fn strip_terminal_controls(detail: &str) -> String {
                 }
                 _ => {}
             }
+        } else if matches!(character, '\n' | '\r') {
+            clean.push('\n');
         } else if character.is_control() {
             if character.is_whitespace() {
                 clean.push(' ');
@@ -78,7 +104,7 @@ fn strip_terminal_controls(detail: &str) -> String {
             clean.push(character);
         }
     }
-    clean.split_whitespace().collect::<Vec<_>>().join(" ")
+    clean
 }
 
 fn redact_credentials(line: &str) -> String {
@@ -146,5 +172,33 @@ fn truncate(value: &str, max_chars: usize) -> String {
         prefix
     } else {
         value.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_after_long_banner_and_benign_messages_is_preserved_and_redacted() {
+        let banner = "Welcome to the fixture. ".repeat(20);
+        let detail = format!(
+            "{banner}\r\nWarning: Permanently added fixture.invalid\r\nAuthenticated to fixture.invalid\n\x1b[31mssh: banner exchange: invalid format token=fixture-secret\x1b[0m"
+        );
+        assert_eq!(
+            failure_message(255, &detail),
+            "SSH connection failed: ssh: banner exchange: invalid format token=<redacted>"
+        );
+    }
+
+    #[test]
+    fn unclassified_stderr_joins_distinct_lines_within_the_message_limit() {
+        let detail = "\npeer closed\npeer closed\r\nexit without a status\n";
+        assert_eq!(
+            failure_message(255, detail),
+            "SSH connection failed: peer closed exit without a status"
+        );
+        let detail = format!("{detail}{}", "é".repeat(250));
+        assert_eq!(failure_message(255, &detail).chars().count(), 240);
     }
 }

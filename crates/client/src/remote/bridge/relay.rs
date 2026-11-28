@@ -20,7 +20,7 @@ pub(super) async fn run(
     let mut backend = attach(remote, id, cursor).await?;
     let mut outbox = BTreeMap::<String, Frame>::new();
     let mut heard = tokio::time::Instant::now();
-    let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
     loop {
         let reconnect = tokio::select! {
             _ = stopped.changed() => break,
@@ -78,7 +78,7 @@ pub(super) async fn run(
                 Ok(None) | Err(_) => true,
                 _ => return Err(ClientError::RemoteResponse),
             },
-            _ = heartbeat.tick() => !remote.ssh.healthy() || heard.elapsed() > Duration::from_secs(20) || codec::write(&mut backend.writer, &Frame::Heartbeat).await.is_err(),
+            _ = heartbeat.tick() => !remote.ssh.healthy() || heard.elapsed() > Duration::from_secs(45) || codec::write(&mut backend.writer, &Frame::Heartbeat).await.is_err(),
         };
         if reconnect {
             loop {
