@@ -1,7 +1,6 @@
 use super::State;
 use crate::{
     ClientError, Result,
-    progress::PrepareEvent,
     remote::{Remote, recovery},
     servers::start,
     store::{ConnectionRecord, LocalStore},
@@ -77,6 +76,7 @@ impl ConnectionPool {
         store: &LocalStore,
         server: ConnectionRecord,
         ssh_config: Option<std::path::PathBuf>,
+        use_saved_passwords: bool,
     ) {
         let Ok(slot) = self.slot(&server.id) else {
             return;
@@ -87,13 +87,12 @@ impl ConnectionPool {
         }
         if let Some(remote) = cached.as_ref() {
             let _ = remote.synchronize(store).await;
-            return;
+        } else if let Ok(remote) =
+            Remote::connect_running(store, server, ssh_config, true, use_saved_passwords).await
+        {
+            let _ = remote.synchronize(store).await;
+            let _ = remote.close().await;
         }
-        let Ok(remote) = Remote::connect_running(store, server, ssh_config, true).await else {
-            return;
-        };
-        let _ = remote.synchronize(store).await;
-        let _ = remote.close().await;
     }
 
     pub(crate) async fn synchronize_cached(
@@ -245,13 +244,14 @@ impl State {
                 record,
                 self.options.ssh_config.clone(),
                 self.options.interactive,
+                !self.options.disable_saved_ssh_passwords,
                 true,
                 self.bundle(),
-                |event: PrepareEvent| self.progress(event),
+                |event| self.progress(event),
             ),
         )
         .await?;
-        self.progress(PrepareEvent::Stage(
+        self.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
         remote.synchronize(&self.store).await?;

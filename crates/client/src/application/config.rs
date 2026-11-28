@@ -118,7 +118,12 @@ impl ConfigService {
         }
         state
             .connections
-            .synchronize_after_config_change(&state.store, server, state.options.ssh_config.clone())
+            .synchronize_after_config_change(
+                &state.store,
+                server,
+                state.options.ssh_config.clone(),
+                !state.options.disable_saved_ssh_passwords,
+            )
             .await;
     }
 }

@@ -20,6 +20,7 @@ pub(crate) async fn refresh(
     connections: &ConnectionPool,
     selected: Option<&str>,
     ssh_config: Option<PathBuf>,
+    use_saved_passwords: bool,
 ) -> Result<Vec<ServerStatus>> {
     let records = match selected {
         Some(name) => vec![store.find_connection(name).await?],
@@ -35,7 +36,14 @@ pub(crate) async fn refresh(
                     if connections.synchronize_cached(&server_id, store).await? {
                         return Ok::<_, ClientError>(());
                     }
-                    let remote = Remote::connect_running(store, record, ssh_config, true).await?;
+                    let remote = Remote::connect_running(
+                        store,
+                        record,
+                        ssh_config,
+                        true,
+                        use_saved_passwords,
+                    )
+                    .await?;
                     let synchronized = remote.synchronize(store).await;
                     let closed = remote.close().await;
                     synchronized?;

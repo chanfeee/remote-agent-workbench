@@ -96,6 +96,7 @@ impl WindowState {
         >::new()));
         let notice = events.clone();
         let client = Client::open(ClientOptions {
+            disable_saved_ssh_passwords: true,
             desktop_discovery: true, codex_program: program, local_extensions: Some(local_extensions),
             service: ServiceBundle { bytes: Arc::from(SERVICE), sha256: SERVICE_SHA.into() },
             authentication: Some(crate::authentication::handler(authentication.clone(), events.clone())),

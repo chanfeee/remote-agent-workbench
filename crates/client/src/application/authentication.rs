@@ -1,10 +1,21 @@
-use super::ServerService;
+use super::{ClientOptions, ServerService};
 use crate::{
     Result, servers,
     ssh::{ConnectOptions, credentials::Credentials},
 };
 use std::path::PathBuf;
 use zeroize::Zeroizing;
+
+impl ClientOptions {
+    pub(super) fn check_ssh_password_saving(&self) -> Result<()> {
+        if self.disable_saved_ssh_passwords {
+            return Err(crate::ClientError::Unsupported(
+                "saving SSH passwords is disabled in this client",
+            ));
+        }
+        Ok(())
+    }
+}
 
 #[derive(serde::Serialize)]
 pub struct ServerAuthentication {
@@ -40,7 +51,7 @@ impl ServerService {
                 config: state.options.ssh_config.clone().or(access.ssh_config),
                 identity_file: identity.clone(),
                 batch: !state.options.interactive,
-                credentials: (!verify_identity_only)
+                credentials: (!verify_identity_only && !state.options.disable_saved_ssh_passwords)
                     .then(|| Credentials::saved(&state.store, &record.id)),
                 verify_identity_only,
             },
@@ -61,6 +72,7 @@ impl ServerService {
     /// Validate and save a password without reinstalling the execution environment.
     pub async fn save_password(&self, name: &str, password: Zeroizing<String>) -> Result<()> {
         let state = &self.client.0;
+        state.options.check_ssh_password_saving()?;
         let record = state.store.find_connection(name).await?;
         let access = state.store.server_access(&record.id).await?;
         state.progress(crate::progress::PrepareEvent::Stage(
@@ -74,7 +86,7 @@ impl ServerService {
                 config: state.options.ssh_config.clone().or(access.ssh_config),
                 identity_file: access.identity_file,
                 batch: !state.options.interactive,
-                credentials: Some(Credentials::saved(&state.store, &record.id)),
+                credentials: None,
                 verify_identity_only: false,
             },
             Some(password),

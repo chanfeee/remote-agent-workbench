@@ -38,6 +38,7 @@ impl Remote {
         server: ConnectionRecord,
         config: Option<PathBuf>,
         batch: bool,
+        use_saved_passwords: bool,
     ) -> Result<Self> {
         let access = store.server_access(&server.id).await?;
         let ssh = SshTransport::connect_with(
@@ -47,9 +48,8 @@ impl Remote {
                 identity_file: access.identity_file.clone(),
                 batch,
                 verify_identity_only: false,
-                credentials: Some(crate::ssh::credentials::Credentials::saved(
-                    store, &server.id,
-                )),
+                credentials: use_saved_passwords
+                    .then(|| crate::ssh::credentials::Credentials::saved(store, &server.id)),
             },
             &server.endpoint,
         )

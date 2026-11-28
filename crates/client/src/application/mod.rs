@@ -92,6 +92,7 @@ pub struct ClientOptions {
     pub authentication: Option<AuthenticationHandler>,
     pub data_dir: Option<PathBuf>,
     pub ssh_config: Option<PathBuf>,
+    pub disable_saved_ssh_passwords: bool,
     pub interactive: bool,
     pub service: ServiceBundle,
     pub progress: Option<Progress>,

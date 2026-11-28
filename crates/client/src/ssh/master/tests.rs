@@ -137,6 +137,91 @@ exec /bin/sleep 60
 }
 
 #[tokio::test]
+async fn disabled_saved_passwords_use_interactive_authentication() -> Result<()> {
+    use crate::{
+        application::{Client, ClientOptions},
+        config::SecretRef,
+        ssh::interaction::AuthenticationKind,
+        store::LocalStore,
+    };
+    use zeroize::Zeroizing;
+
+    let root = tempfile::tempdir()?;
+    let program = root.path().join("fake-ssh");
+    test_executable(
+        &program,
+        r#"#!/bin/sh
+set -eu
+while test "$1" != --; do
+    case "$1" in
+        -G) printf '%s\n' 'hostname fixture.invalid' 'user fixture' 'port 22'; exit 0 ;;
+        -S) socket=$2; shift ;;
+    esac
+    shift
+done
+"$SSH_ASKPASS" "fixture@fixture.invalid's password: " > "$0.answer"
+IFS= read -r answer < "$0.answer"
+test "$answer" = fixture-answer
+: > "$socket"
+exec /bin/sleep 60
+"#,
+    )?;
+    let directory = root.path().join("store");
+    let endpoint = SshEndpoint::parse("fixture@fixture.invalid", None)?;
+    let ssh_config = Some("/dev/null".into());
+    let options = ConnectOptions {
+        config: ssh_config.clone(),
+        ..Default::default()
+    };
+    let target = TEST_SSH
+        .scope(
+            program.clone(),
+            crate::ssh::target::Target::resolve(&options, &endpoint),
+        )
+        .await?
+        .binding()?;
+    let store = LocalStore::open(&directory).await?;
+    let record = store.save_connection(&endpoint, Some("fixture")).await?;
+    // There is no matching vault item, so trying to resolve this row fails before SSH.
+    let reference = SecretRef::new("missing-legacy-password")?;
+    store
+        .reserve_ssh_credential(&record.id, &reference, &target)
+        .await?;
+    store
+        .activate_ssh_credential(&record.id, None, &reference)
+        .await?;
+    store.close().await;
+
+    let client = Client::open(ClientOptions {
+        data_dir: Some(directory),
+        ssh_config,
+        authentication: Some(Arc::new(|prompt| {
+            assert!(matches!(prompt.kind, AuthenticationKind::Password));
+            Box::pin(async { Ok(Some(Zeroizing::new("fixture-answer".into()))) })
+        })),
+        disable_saved_ssh_passwords: true,
+        ..Default::default()
+    })
+    .await?;
+    let servers = client.servers();
+    assert!(servers.authentication("fixture").await?.password_saved);
+    TEST_SSH
+        .scope(program, servers.save_identity("fixture", None))
+        .await?;
+    assert!(matches!(
+        servers
+            .save_password("fixture", Zeroizing::new("fixture-answer".into()))
+            .await,
+        Err(ClientError::Unsupported(
+            "saving SSH passwords is disabled in this client"
+        ))
+    ));
+    assert!(servers.authentication("fixture").await?.password_saved);
+    client.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn non_tty_master_enables_graphical_askpass_unless_silent() -> Result<()> {
     let endpoint = SshEndpoint::parse("fixture@example.invalid", None)?;
     let handler: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));

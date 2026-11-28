@@ -91,6 +91,7 @@ impl ServerService {
             &state.connections,
             selected,
             state.options.ssh_config.clone(),
+            !state.options.disable_saved_ssh_passwords,
         )
         .await?;
         let servers = match selected {
@@ -103,6 +104,9 @@ impl ServerService {
     pub async fn add(&self, request: AddServer) -> Result<ServerSummary> {
         let state = &self.client.0;
         state.ensure_open()?;
+        if request.password.is_some() {
+            state.options.check_ssh_password_saving()?;
+        }
         SshEndpoint::parse(&request.address, request.port)?;
         if request.install_key && !state.options.interactive {
             return Err(ClientError::Argument(
@@ -131,6 +135,7 @@ impl ServerService {
                     ssh_config: state.options.ssh_config.clone(),
                     install_key: request.install_key,
                     interactive: state.options.interactive,
+                    use_saved_passwords: !state.options.disable_saved_ssh_passwords,
                     password: request.password,
                 },
                 state.bundle(),
@@ -212,6 +217,7 @@ impl ServerService {
                 record,
                 state.options.ssh_config.clone(),
                 state.options.interactive,
+                !state.options.disable_saved_ssh_passwords,
                 false,
                 state.bundle(),
                 |event| state.progress(event),
@@ -255,6 +261,7 @@ impl ServerService {
                 record.clone(),
                 state.options.ssh_config.clone(),
                 !state.options.interactive,
+                !state.options.disable_saved_ssh_passwords,
             )
             .await?;
             let result = servers::keys::revoke(&remote.ssh, &record.endpoint, &remote.access).await;
@@ -304,10 +311,8 @@ impl ServerService {
                 identity_file: access.identity_file,
                 batch: false,
                 verify_identity_only: false,
-                credentials: Some(crate::ssh::credentials::Credentials::saved(
-                    &state.store,
-                    &record.id,
-                )),
+                credentials: (!state.options.disable_saved_ssh_passwords)
+                    .then(|| crate::ssh::credentials::Credentials::saved(&state.store, &record.id)),
             },
             &record.endpoint,
         )

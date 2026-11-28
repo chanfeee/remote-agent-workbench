@@ -31,15 +31,21 @@ pub(crate) struct AddServer<'a> {
     pub(crate) ssh_config: Option<PathBuf>,
     pub(crate) install_key: bool,
     pub(crate) interactive: bool,
+    pub(crate) use_saved_passwords: bool,
     pub(crate) password: Option<zeroize::Zeroizing<String>>,
 }
 
 /// Prepare a saved environment, including retries after incomplete initialization.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "SSH and identity policies are independent"
+)]
 pub(crate) async fn ensure(
     store: &LocalStore,
     record: crate::store::ConnectionRecord,
     ssh_config: Option<PathBuf>,
     interactive: bool,
+    use_saved_passwords: bool,
     verify_identity: bool,
     bundle: ServerBundle<'_>,
     progress: impl Fn(PrepareEvent),
@@ -53,9 +59,8 @@ pub(crate) async fn ensure(
             identity_file: access.identity_file,
             batch: !interactive,
             verify_identity_only: false,
-            credentials: Some(crate::ssh::credentials::Credentials::saved(
-                store, &record.id,
-            )),
+            credentials: use_saved_passwords
+                .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
         },
         &record.endpoint,
     )
@@ -113,9 +118,9 @@ pub(crate) async fn add(
             identity_file: access.identity_file.clone(),
             batch: !request.interactive,
             verify_identity_only: false,
-            credentials: Some(crate::ssh::credentials::Credentials::saved(
-                store, &record.id,
-            )),
+            credentials: request
+                .use_saved_passwords
+                .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
         },
         request.password,
     )
