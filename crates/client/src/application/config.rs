@@ -111,7 +111,6 @@ impl ConfigService {
                     ConfigKey::ReconnectMaxAttempts
                         | ConfigKey::SessionSyncEnabled
                         | ConfigKey::SessionSyncDir
-                        | ConfigKey::SshKerberos
                 ) && before.get(key) != after.effective.get(key)
             });
         if !changed {

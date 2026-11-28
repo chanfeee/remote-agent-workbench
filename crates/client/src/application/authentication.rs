@@ -1,8 +1,6 @@
 use super::ServerService;
 use crate::{
-    Result,
-    config::SshKerberos,
-    servers,
+    Result, servers,
     ssh::{ConnectOptions, credentials::Credentials},
 };
 use std::path::PathBuf;
@@ -45,16 +43,6 @@ impl ServerService {
                 credentials: (!verify_identity_only)
                     .then(|| Credentials::saved(&state.store, &record.id)),
                 verify_identity_only,
-                kerberos: if verify_identity_only {
-                    SshKerberos::Auto
-                } else {
-                    state
-                        .store
-                        .config_snapshot(&record.id)
-                        .await?
-                        .effective
-                        .ssh_kerberos()
-                },
             },
             &record.endpoint,
         )
@@ -88,7 +76,6 @@ impl ServerService {
                 batch: !state.options.interactive,
                 credentials: Some(Credentials::saved(&state.store, &record.id)),
                 verify_identity_only: false,
-                kerberos: SshKerberos::Auto,
             },
             Some(password),
         )

@@ -4,7 +4,6 @@ mod host_key;
 mod stream;
 use super::{ConnectOptions, SshProcess, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint};
-use remote_codex_core::config::SshKerberos;
 use russh::client;
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -25,11 +24,6 @@ pub(super) fn failure(error: impl std::fmt::Display) -> ClientError {
 }
 
 async fn connect(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Handle> {
-    if options.kerberos != SshKerberos::Auto {
-        return Err(ClientError::Unsupported(
-            "Kerberos (GSSAPI) SSH authentication is only supported on macOS and Linux",
-        ));
-    }
     let options = ConnectOptions {
         batch: options.batch && options.interaction.is_none(),
         ..options.clone()
@@ -102,7 +96,7 @@ impl SshTransport {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
         if handle.is_closed() {
-            let options = self.options.for_reconnect(interactive, silent).await?;
+            let options = self.options.for_reconnect(interactive, silent);
             *handle = connect(&options, endpoint).await?;
         }
         Ok(())

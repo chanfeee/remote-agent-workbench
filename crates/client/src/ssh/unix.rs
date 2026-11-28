@@ -83,7 +83,7 @@ impl SshTransport {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let options = self.options.for_reconnect(interactive, silent).await?;
+        let options = self.options.for_reconnect(interactive, silent);
         *current = master::start(&options, endpoint, &socket, interactive).await?;
         Ok(())
     }
@@ -150,29 +150,21 @@ mod tests {
     async fn reconnect_uses_scoped_authentication_unless_silent() -> Result<()> {
         let root = tempfile::tempdir()?;
         let store = crate::store::LocalStore::open(&root.path().join("state")).await?;
-        let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
-        let record = store.save_connection(&endpoint, Some("fixture")).await?;
         let scoped: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         let stored: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
-        let result = interaction::scope(Some(scoped.clone()), async {
+        interaction::scope(Some(scoped.clone()), async {
             let mut options = ConnectOptions::default();
-            let reconnect = options.for_reconnect(false, false).await?;
+            let reconnect = options.for_reconnect(false, false);
             assert!(reconnect.batch);
             assert!(
                 reconnect
                     .interaction
                     .is_some_and(|handler| Arc::ptr_eq(&handler, &scoped))
             );
-            assert!(
-                options
-                    .for_reconnect(false, true)
-                    .await?
-                    .interaction
-                    .is_none()
-            );
+            assert!(options.for_reconnect(false, true).interaction.is_none());
 
             options.interaction = Some(stored.clone());
-            let reconnect = options.for_reconnect(true, false).await?;
+            let reconnect = options.for_reconnect(true, false);
             assert!(!reconnect.batch);
             assert!(
                 reconnect
@@ -180,26 +172,15 @@ mod tests {
                     .is_some_and(|handler| Arc::ptr_eq(&handler, &stored))
             );
             options.credentials = Some(crate::ssh::credentials::Credentials::saved(
-                &store, &record.id,
+                &store, "fixture",
             ));
-            let before = store.config_snapshot(&record.id).await?;
-            store
-                .set_config(
-                    &record.id,
-                    "ssh.kerberos",
-                    crate::config::ConfigInput::Plain("delegate"),
-                    before.revision,
-                )
-                .await?;
-            let silent = options.for_reconnect(false, true).await?;
+            let silent = options.for_reconnect(false, true);
             assert!(silent.batch);
             assert!(silent.interaction.is_none());
             assert!(silent.credentials.is_some());
-            assert_eq!(silent.kerberos, crate::config::SshKerberos::Delegate);
-            Ok(())
         })
         .await;
         store.close().await;
-        result
+        Ok(())
     }
 }

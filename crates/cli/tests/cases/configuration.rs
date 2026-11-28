@@ -73,18 +73,11 @@ async fn configuration_lists_the_supported_public_settings() -> TestResult {
             "service.data_dir",
             "session_sync.enabled",
             "session_sync.dir",
-            "ssh.kerberos",
             "ssh.host",
             "ssh.user",
             "ssh.port"
         ]
     );
-    let kerberos = report["data"]["items"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["key"] == "ssh.kerberos"))
-        .ok_or("missing Kerberos setting")?;
-    assert_eq!(kerberos["value"], "auto");
-    assert_eq!(kerberos["application_state"], "next_reconnect");
     assert!(!root.path().join("ssh.log").exists());
     Ok(())
 }

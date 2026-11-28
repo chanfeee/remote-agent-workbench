@@ -304,12 +304,6 @@ impl ServerService {
                 identity_file: access.identity_file,
                 batch: false,
                 verify_identity_only: false,
-                kerberos: state
-                    .store
-                    .config_snapshot(&record.id)
-                    .await?
-                    .effective
-                    .ssh_kerberos(),
                 credentials: Some(crate::ssh::credentials::Credentials::saved(
                     &state.store,
                     &record.id,

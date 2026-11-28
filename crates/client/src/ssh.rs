@@ -1,5 +1,4 @@
 use crate::{ClientError, Result, connection::SshEndpoint};
-use remote_codex_core::config::SshKerberos;
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
@@ -63,24 +62,18 @@ pub(crate) struct ConnectOptions {
     pub(crate) batch: bool,
     pub(crate) credentials: Option<credentials::Credentials>,
     pub(crate) verify_identity_only: bool,
-    pub(crate) kerberos: SshKerberos,
 }
 
 impl ConnectOptions {
-    async fn for_reconnect(&self, interactive: bool, silent: bool) -> Result<Self> {
+    fn for_reconnect(&self, interactive: bool, silent: bool) -> Self {
         let mut options = self.clone();
-        if !options.verify_identity_only
-            && let Some(credentials) = &options.credentials
-        {
-            options.kerberos = credentials.ssh_kerberos().await?;
-        }
         options.batch = !interactive;
         if silent {
             options.interaction = None;
         } else if options.interaction.is_none() {
             options.interaction = interaction::current();
         }
-        Ok(options)
+        options
     }
 }
 
@@ -211,16 +204,6 @@ fn ssh_command(
     if options.batch && options.credentials.is_none() {
         command.args(["-o", "BatchMode=yes"]);
     }
-    if !options.verify_identity_only {
-        let delegation = match options.kerberos {
-            SshKerberos::Auto => None,
-            SshKerberos::Authenticate => Some("GSSAPIDelegateCredentials=no"),
-            SshKerberos::Delegate => Some("GSSAPIDelegateCredentials=yes"),
-        };
-        if let Some(delegation) = delegation {
-            command.args(["-o", "GSSAPIAuthentication=yes", "-o", delegation]);
-        }
-    }
     if let Some(identity) = &options.identity_file {
         if options.verify_identity_only {
             command.args([
@@ -261,46 +244,6 @@ pub(crate) fn quote(value: &str) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn kerberos_flags_match_the_mode_and_skip_identity_verification() -> Result<()> {
-        let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
-        for (kerberos, expected) in [
-            (SshKerberos::Auto, vec![]),
-            (
-                SshKerberos::Authenticate,
-                vec!["GSSAPIAuthentication=yes", "GSSAPIDelegateCredentials=no"],
-            ),
-            (
-                SshKerberos::Delegate,
-                vec!["GSSAPIAuthentication=yes", "GSSAPIDelegateCredentials=yes"],
-            ),
-        ] {
-            for verify_identity_only in [false, true] {
-                let options = ConnectOptions {
-                    identity_file: Some(PathBuf::from("candidate")),
-                    kerberos,
-                    verify_identity_only,
-                    ..Default::default()
-                };
-                let command = ssh_command(&options, &endpoint, None);
-                let flags: Vec<_> = command
-                    .as_std()
-                    .get_args()
-                    .filter_map(|arg| arg.to_str().filter(|text| text.starts_with("GSSAPI")))
-                    .collect();
-                assert_eq!(
-                    flags,
-                    if verify_identity_only {
-                        &[]
-                    } else {
-                        expected.as_slice()
-                    }
-                );
-            }
-        }
-        Ok(())
-    }
 
     #[test]
     fn candidate_identity_verification_selects_public_key_authentication() -> Result<()> {
@@ -344,11 +287,7 @@ mod tests {
             ),
         )?;
         let endpoint = SshEndpoint::parse("fixture", None)?;
-        let options = ConnectOptions {
-            kerberos: SshKerberos::Delegate,
-            ..Default::default()
-        };
-        let output = ssh_command(&options, &endpoint, Some(profile.path()))
+        let output = ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
             .args(["-G", "--", endpoint.host()])
             .output()
             .await?;
@@ -360,16 +299,6 @@ mod tests {
                 .any(|line| line == "hostname dev.example.invalid")
         );
         assert!(config.lines().any(|line| line == "identityagent none"));
-        assert!(
-            config
-                .lines()
-                .any(|line| line == "gssapiauthentication yes")
-        );
-        assert!(
-            config
-                .lines()
-                .any(|line| line == "gssapidelegatecredentials yes")
-        );
         assert!(
             config
                 .lines()

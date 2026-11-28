@@ -14,15 +14,6 @@ pub enum ProxyMode {
     Direct,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SshKerberos {
-    #[default]
-    Auto,
-    Authenticate,
-    Delegate,
-}
-
 /// An opaque credential-store handle, never the secret itself.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretRef(String);
@@ -59,7 +50,6 @@ pub enum ConfigValue {
     Integer(u16),
     Text(String),
     ProxyMode(ProxyMode),
-    SshKerberos(SshKerberos),
     Secret(SecretRef),
 }
 
@@ -80,7 +70,6 @@ pub enum VisibleValue {
     Integer(u16),
     Text(String),
     ProxyMode(ProxyMode),
-    SshKerberos(SshKerberos),
 }
 
 impl ConfigValue {
@@ -90,7 +79,6 @@ impl ConfigValue {
             Self::Integer(value) => Some(VisibleValue::Integer(*value)),
             Self::Text(value) => Some(VisibleValue::Text(value.clone())),
             Self::ProxyMode(value) => Some(VisibleValue::ProxyMode(*value)),
-            Self::SshKerberos(value) => Some(VisibleValue::SshKerberos(*value)),
             Self::Secret(_) => None,
         }
     }
@@ -175,14 +163,6 @@ pub(crate) fn parse_value(key: &ConfigKey, raw: &str) -> Result<ConfigValue, Con
             "direct" => Ok(ConfigValue::ProxyMode(ProxyMode::Direct)),
             _ => Err(ConfigError::InvalidValue(
                 "expected inherit, custom or direct",
-            )),
-        },
-        ValueKind::SshKerberos => match raw {
-            "auto" => Ok(ConfigValue::SshKerberos(SshKerberos::Auto)),
-            "authenticate" => Ok(ConfigValue::SshKerberos(SshKerberos::Authenticate)),
-            "delegate" => Ok(ConfigValue::SshKerberos(SshKerberos::Delegate)),
-            _ => Err(ConfigError::InvalidValue(
-                "expected auto, authenticate or delegate",
             )),
         },
         ValueKind::Identity => Err(ConfigError::ReadOnlySetting),

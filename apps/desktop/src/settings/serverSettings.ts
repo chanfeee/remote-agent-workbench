@@ -5,7 +5,6 @@ export interface ServerSettings {
   proxy: string;
   background: boolean;
   retryAttempts: string;
-  sshKerberos: 'auto' | 'authenticate' | 'delegate';
   executionMode: 'sandboxed' | 'unrestricted';
   remoteCodexPath: string;
   syncSkills: boolean;
@@ -30,9 +29,6 @@ export function serverSettingsChanges(current: ServerSettings, saved: ConfigRepo
   }
   if (!saved || current.retryAttempts !== String(value('reconnect.max_attempts') ?? 10)) {
     changes.push(['reconnect.max_attempts', current.retryAttempts]);
-  }
-  if (current.sshKerberos !== (value('ssh.kerberos') ?? 'auto')) {
-    changes.push(['ssh.kerberos', current.sshKerberos]);
   }
   if (current.executionMode !== (value('execution.mode') ?? 'sandboxed')) {
     changes.push(['execution.mode', current.executionMode]);

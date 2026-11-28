@@ -104,7 +104,6 @@ pub enum ConfigKey {
     SshHost,
     SshUser,
     SshPort,
-    SshKerberos,
 }
 
 impl ConfigKey {
@@ -125,7 +124,6 @@ impl ConfigKey {
             "ssh.host" => Ok(Self::SshHost),
             "ssh.user" => Ok(Self::SshUser),
             "ssh.port" => Ok(Self::SshPort),
-            "ssh.kerberos" => Ok(Self::SshKerberos),
             _ => key
                 .strip_prefix("env.")
                 .ok_or(ConfigError::UnknownKey)
@@ -152,7 +150,6 @@ impl ConfigKey {
             Self::SshHost => "ssh.host",
             Self::SshUser => "ssh.user",
             Self::SshPort => "ssh.port",
-            Self::SshKerberos => "ssh.kerberos",
         }
         .to_owned()
     }

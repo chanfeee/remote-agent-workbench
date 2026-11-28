@@ -4,8 +4,7 @@ use serde::Serialize;
 
 use super::registry::DEFAULT_KEYS;
 use super::{
-    ApplyPolicy, ConfigError, ConfigKey, ConfigLayer, ConfigValue, ProxyMode, SshKerberos,
-    VisibleValue,
+    ApplyPolicy, ConfigError, ConfigKey, ConfigLayer, ConfigValue, ProxyMode, VisibleValue,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -102,13 +101,6 @@ impl EffectiveConfig {
         match self.get(&ConfigKey::ProxyMode) {
             Some(ConfigValue::ProxyMode(mode)) => *mode,
             _ => ProxyMode::Direct,
-        }
-    }
-
-    pub fn ssh_kerberos(&self) -> SshKerberos {
-        match self.get(&ConfigKey::SshKerberos) {
-            Some(ConfigValue::SshKerberos(mode)) => *mode,
-            _ => unreachable!("effective configuration always includes a Kerberos mode"),
         }
     }
 

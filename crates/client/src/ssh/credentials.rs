@@ -1,6 +1,6 @@
 use crate::{
     Result,
-    config::{SecretRef, SshKerberos},
+    config::SecretRef,
     credentials::{CredentialVault, NativeVault},
     store::LocalStore,
 };
@@ -32,15 +32,6 @@ impl Credentials {
 
     pub(super) fn is_pending(&self) -> bool {
         self.pending.is_some()
-    }
-
-    pub(super) async fn ssh_kerberos(&self) -> Result<SshKerberos> {
-        Ok(self
-            .store
-            .config_snapshot(&self.server)
-            .await?
-            .effective
-            .ssh_kerberos())
     }
 
     pub(super) async fn resolve(

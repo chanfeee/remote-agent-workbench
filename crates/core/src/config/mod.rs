@@ -12,7 +12,7 @@ pub use key::{
 pub use layer::{ConfigInput, ConfigLayer};
 pub use registry::{ApplyPolicy, SettingSpec, ValueKind};
 pub use resolve::{EffectiveConfig, SettingView, Source, resolve};
-pub use value::{ConfigValue, ProxyMode, SecretRef, SshKerberos, VisibleValue};
+pub use value::{ConfigValue, ProxyMode, SecretRef, VisibleValue};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ConfigError {
