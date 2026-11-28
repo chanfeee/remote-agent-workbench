@@ -47,6 +47,11 @@ impl Remote {
                 identity_file: access.identity_file.clone(),
                 batch,
                 verify_identity_only: false,
+                kerberos: store
+                    .config_snapshot(&server.id)
+                    .await?
+                    .effective
+                    .ssh_kerberos(),
                 credentials: Some(crate::ssh::credentials::Credentials::saved(
                     store, &server.id,
                 )),

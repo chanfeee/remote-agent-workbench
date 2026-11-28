@@ -32,6 +32,7 @@ export function ServerDialog({
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
   const [retryAttempts, setRetryAttempts] = useState('10');
+  const [sshKerberos, setSshKerberos] = useState<ServerSettings['sshKerberos']>('auto');
   const [executionMode, setExecutionMode] = useState<ServerSettings['executionMode']>('sandboxed');
   const [remoteCodexPath, setRemoteCodexPath] = useState('');
   const [syncSkills, setSyncSkills] = useState(false);
@@ -53,6 +54,8 @@ export function ServerDialog({
           setProxy(String(value('env.https_proxy') ?? ''));
           setBackground(value('background') !== false);
           setRetryAttempts(String(value('reconnect.max_attempts') ?? 10));
+          const kerberos = value('ssh.kerberos');
+          setSshKerberos(kerberos === 'authenticate' || kerberos === 'delegate' ? kerberos : 'auto');
           setExecutionMode(value('execution.mode') === 'unrestricted' ? 'unrestricted' : 'sandboxed');
           const path = value('execution.codex_path');
           setRemoteCodexPath(typeof path === 'string' && path !== 'auto' ? path : '');
@@ -75,6 +78,7 @@ export function ServerDialog({
         proxy,
         background,
         retryAttempts,
+        sshKerberos,
         executionMode,
         remoteCodexPath,
         syncSkills,
@@ -203,6 +207,24 @@ export function ServerDialog({
             />
           </label>
         )}
+        <label className="field">
+          <span>
+            <span id="server-ssh-kerberos-label">Kerberos (GSSAPI)</span>
+            <small id="server-ssh-kerberos-note">
+              Requires an active local Kerberos ticket (kinit). Forwarding is needed for AFS/cluster storage.
+            </small>
+          </span>
+          <select
+            aria-labelledby="server-ssh-kerberos-label"
+            aria-describedby="server-ssh-kerberos-note"
+            value={sshKerberos}
+            onChange={(event) => setSshKerberos(event.target.value as ServerSettings['sshKerberos'])}
+          >
+            <option value="auto">Follow SSH config</option>
+            <option value="authenticate">Authenticate with Kerberos ticket</option>
+            <option value="delegate">Authenticate and forward ticket (ssh -K)</option>
+          </select>
+        </label>
         <label className="field">
           <span>Default execution mode</span>
           <select

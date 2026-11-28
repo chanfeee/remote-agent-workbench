@@ -53,6 +53,11 @@ pub(crate) async fn ensure(
             identity_file: access.identity_file,
             batch: !interactive,
             verify_identity_only: false,
+            kerberos: store
+                .config_snapshot(&record.id)
+                .await?
+                .effective
+                .ssh_kerberos(),
             credentials: Some(crate::ssh::credentials::Credentials::saved(
                 store, &record.id,
             )),
@@ -113,6 +118,11 @@ pub(crate) async fn add(
             identity_file: access.identity_file.clone(),
             batch: !request.interactive,
             verify_identity_only: false,
+            kerberos: store
+                .config_snapshot(&record.id)
+                .await?
+                .effective
+                .ssh_kerberos(),
             credentials: Some(crate::ssh::credentials::Credentials::saved(
                 store, &record.id,
             )),

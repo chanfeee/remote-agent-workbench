@@ -1,8 +1,34 @@
 use remote_codex_core::config::{
-    ConfigError, ConfigInput, ConfigKey, ConfigLayer, ConfigValue, ProxyMode, Source, resolve,
+    ApplyPolicy, ConfigError, ConfigInput, ConfigKey, ConfigLayer, ConfigValue, ProxyMode, Source,
+    SshKerberos, resolve,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn ssh_kerberos_resolves_valid_modes_and_defaults_to_auto() -> TestResult {
+    let mut server = ConfigLayer::new();
+    let key = ConfigKey::parse("ssh.kerberos")?;
+    assert_eq!(key, ConfigKey::SshKerberos);
+    assert_eq!(key.spec().apply, ApplyPolicy::NextReconnect);
+    assert_eq!(resolve(&server)?.ssh_kerberos(), SshKerberos::Auto);
+    for (raw, mode) in [
+        ("auto", SshKerberos::Auto),
+        ("authenticate", SshKerberos::Authenticate),
+        ("delegate", SshKerberos::Delegate),
+    ] {
+        server.set("ssh.kerberos", ConfigInput::Plain(raw))?;
+        assert_eq!(resolve(&server)?.ssh_kerberos(), mode);
+    }
+    assert!(matches!(
+        server.set("ssh.kerberos", ConfigInput::Plain("invalid")),
+        Err(ConfigError::InvalidValue(_))
+    ));
+    assert_eq!(resolve(&server)?.ssh_kerberos(), SshKerberos::Delegate);
+    assert!(server.unset("ssh.kerberos")?);
+    assert_eq!(resolve(&server)?.ssh_kerberos(), SshKerberos::Auto);
+    Ok(())
+}
 
 #[test]
 fn server_settings_preserve_false_zero_and_empty_values() -> TestResult {

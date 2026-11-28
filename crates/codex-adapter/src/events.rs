@@ -169,13 +169,23 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
         });
     }
     match event["method"].as_str()? {
-        "warning" | "error" => Some(SessionEvent::Warning {
-            message: event["params"]["message"]
+        "error" if event.pointer("/params/willRetry").and_then(Value::as_bool) == Some(true) => {
+            None
+        }
+        method @ ("warning" | "error") => {
+            let message = event["params"]["message"]
                 .as_str()
                 .or_else(|| event["params"]["error"]["message"].as_str())
-                .unwrap_or("Codex reported an error.")
-                .into(),
-        }),
+                .unwrap_or("Codex reported an error.");
+            if method == "warning"
+                && message.starts_with("Falling back from WebSockets to HTTPS transport.")
+            {
+                return None;
+            }
+            Some(SessionEvent::Warning {
+                message: message.into(),
+            })
+        }
         "serverRequest/resolved" => Some(SessionEvent::InteractionResolved {
             request_id: event["params"]["requestId"].to_string(),
         }),
@@ -327,4 +337,43 @@ fn invalid() -> Fault {
         "INVALID_NATIVE_EVENT",
         "Codex emitted an invalid session event",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_errors_only_surface_when_codex_is_not_retrying() {
+        let mut event = json!({
+            "method": "error",
+            "params": {"error": {"message": "Connection reset"}}
+        });
+        assert!(matches!(
+            public_event(&event),
+            Some(SessionEvent::Warning { message }) if message == "Connection reset"
+        ));
+
+        event["params"]["willRetry"] = json!(false);
+        assert!(matches!(
+            public_event(&event),
+            Some(SessionEvent::Warning { message }) if message == "Connection reset"
+        ));
+
+        event["params"]["willRetry"] = json!(true);
+        assert!(public_event(&event).is_none());
+    }
+
+    #[test]
+    fn native_warnings_skip_the_websocket_fallback_notice() {
+        let fallback = warning(
+            "fixture",
+            "Falling back from WebSockets to HTTPS transport. Connection reset.",
+        );
+        assert!(session_event(&fallback, "fixture").is_none());
+        assert!(matches!(
+            session_event(&warning("fixture", "Ordinary warning"), "fixture"),
+            Some(SessionEvent::Warning { message }) if message == "Ordinary warning"
+        ));
+    }
 }

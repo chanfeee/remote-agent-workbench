@@ -7,6 +7,7 @@ const current = {
   proxy: 'http://https-proxy:7890',
   background: true,
   retryAttempts: '10',
+  sshKerberos: 'auto',
   executionMode: 'sandboxed',
   remoteCodexPath: '',
   syncSkills: false,
@@ -38,6 +39,22 @@ test('explicit proxy changes still update the proxy settings', () => {
     ['env.https_proxy', 'http://new-proxy:7890'],
     ['env.http_proxy', 'http://new-proxy:7890'],
   ]);
+});
+
+test('Kerberos modes are saved only when changed and can be reset to auto', () => {
+  expect(serverSettingsChanges(current, null).map(([key]) => key)).not.toContain('ssh.kerberos');
+  for (const sshKerberos of ['authenticate', 'delegate'] as const) {
+    const selected = { ...current, sshKerberos };
+    const setting = ['ssh.kerberos', sshKerberos];
+    expect(serverSettingsChanges(selected, null)).toContainEqual(setting);
+    expect(serverSettingsChanges(selected, saved)).toEqual([setting]);
+    const configured: ConfigReport = {
+      ...saved,
+      items: [...saved.items, { key: 'ssh.kerberos', value: sshKerberos, application_state: 'next_reconnect' }],
+    };
+    expect(serverSettingsChanges(selected, configured)).toEqual([]);
+    expect(serverSettingsChanges(current, configured)).toEqual([['ssh.kerberos', 'auto']]);
+  }
 });
 
 test('a remote Codex path can be set and reset to automatic', () => {

@@ -19,6 +19,7 @@ pub(super) async fn resolve(store: &LocalStore, record: &ConnectionRecord) -> Re
                 | ConfigKey::ServiceDataDir
                 | ConfigKey::SessionSyncEnabled
                 | ConfigKey::SessionSyncDir
+                | ConfigKey::SshKerberos
         ) || (*key == ConfigKey::RemoteCodexPath
             && snapshot.effective.remote_codex_path().is_none())
         {
@@ -43,4 +44,46 @@ pub(super) async fn resolve(store: &LocalStore, record: &ConnectionRecord) -> Re
         values,
         revision: snapshot.revision.saved,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::ConfigInput, connection::SshEndpoint};
+
+    #[tokio::test]
+    async fn kerberos_is_excluded_from_remote_config() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = LocalStore::open(&root.path().join("state")).await?;
+        let record = store
+            .save_connection(
+                &SshEndpoint::parse("fixture.invalid", None)?,
+                Some("fixture"),
+            )
+            .await?;
+        assert!(
+            !resolve(&store, &record)
+                .await?
+                .values
+                .contains_key("ssh.kerberos")
+        );
+        let before = store.config_snapshot(&record.id).await?;
+        let saved = store
+            .set_config(
+                &record.id,
+                "ssh.kerberos",
+                ConfigInput::Plain("delegate"),
+                before.revision,
+            )
+            .await?;
+        let config = resolve(&store, &record).await?;
+        assert_eq!(config.revision, saved.saved);
+        assert!(!config.values.contains_key("ssh.kerberos"));
+        assert_eq!(
+            config.values.get("background").map(String::as_str),
+            Some("true")
+        );
+        store.close().await;
+        Ok(())
+    }
 }
