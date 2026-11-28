@@ -115,13 +115,7 @@ export function EditorHeader({
         {active && isText(active) && !diff && (
           <IconButton
             label={'Save file (' + modifierKey + 'S)'}
-            disabled={
-              !active.context ||
-              !!active.pendingMove ||
-              active.saving ||
-              !!active.transferring ||
-              active.text === active.original
-            }
+            disabled={!!active.pendingMove || active.saving || !!active.transferring || active.text === active.original}
             onClick={() => onSave(active.key)}
           >
             <Save size={14} />

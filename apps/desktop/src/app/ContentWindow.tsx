@@ -1,7 +1,7 @@
 import '../bridge/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'radix-ui';
-import { call, failure, operationId } from '../bridge/client';
+import { call, failure, listen, operationId } from '../bridge/client';
 import type { ContentTarget } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import { EditorSkeleton } from '../files/FileLoading';
@@ -30,6 +30,10 @@ export function ContentWindow({
   const files = useFiles();
   const dialog = useDialog();
   const [context, setContext] = useState<FileContext | null>(null);
+  const [server, setServer] = useState(target.document.server);
+  const windowServer = useRef(server);
+  const invalidation = useRef(0);
+  const selectionContext = useRef('');
   const started = useRef(false);
   const closing = useRef(false);
   const actions = useFileActions(
@@ -39,15 +43,33 @@ export function ContentWindow({
     () => {},
     () => {},
   );
-  const active = files.tabs.find((file) => file.key === files.selected[context?.id ?? '']) ?? files.tabs.at(-1);
+  const active = files.tabs.find((file) => file.key === files.selected[selectionContext.current]) ?? files.tabs.at(-1);
   const run = (task: Promise<unknown>) => void task.catch(app.report);
+  useEffect(
+    () =>
+      listen((event) => {
+        if (event.kind !== 'server_invalidated' || event.server !== windowServer.current) return;
+        const name = event.next_name ?? event.server;
+        windowServer.current = name;
+        ++invalidation.current;
+        setServer(name);
+        setContext(null);
+      }),
+    [],
+  );
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     const operation = operationId();
+    const generation = invalidation.current;
     void (async () => {
       const doc = target.document;
       const context = await call('file_context_open', { operationId: operation, server: doc.server, path: doc.root });
+      if (generation !== invalidation.current) {
+        await call('file_context_close', { id: context.id });
+        throw new Error('The file connection changed while opening.');
+      }
+      selectionContext.current = context.id;
       setContext(context);
       if (target.transfer && doc.kind === 'text') {
         files.adopt(context.id, doc);
@@ -101,6 +123,8 @@ export function ContentWindow({
     return () => document.removeEventListener('keydown', key, true);
   });
   const doc = target.document;
+  const displayContext =
+    context ?? (files.tabs.length ? { id: '', kind: 'server' as const, server, path: doc.root } : null);
   return (
     <Tooltip.Provider delayDuration={400}>
       <main className={`${styles.app} content-window`}>
@@ -109,11 +133,11 @@ export function ContentWindow({
           <div
             className="content-title"
             data-tauri-drag-region
-            title={`${doc.server} · ${doc.root}/${active?.path ?? doc.path}`}
+            title={`${server} · ${doc.root}/${active?.path ?? doc.path}`}
           >
             <strong data-tauri-drag-region>{(active?.path ?? doc.path).split('/').at(-1)}</strong>
             <small data-tauri-drag-region>
-              {doc.server} · {doc.path}
+              {server} · {doc.path}
             </small>
           </div>
           <div className={styles.dragSpace} data-tauri-drag-region />
@@ -127,16 +151,16 @@ export function ContentWindow({
             <ErrorText message={app.error} />
           </div>
         )}
-        {!context ? (
+        {!displayContext ? (
           <EditorSkeleton />
         ) : (
           <EditorPane
-            context={context}
+            context={displayContext}
             tabs={files.tabs}
-            selected={files.selected[context.id]}
+            selected={files.selected[selectionContext.current]}
             dark={app.dark}
             diff={null}
-            onSelect={(key) => files.select(context.id, key)}
+            onSelect={(key) => files.select(selectionContext.current, key)}
             onClose={(key) => run(actions.close(key))}
             onHide={() => run(close())}
             onCloseDiff={() => {}}

@@ -6,6 +6,7 @@ import { ContentWindow } from '../../src/app/ContentWindow';
 import { call } from '../../src/bridge/client';
 import type { FileDocument } from '../../src/bridge/editor';
 import type { FileContext } from '../../src/bridge/files';
+import type { AppEvent } from '../../src/bridge/types';
 import { EditorHeader } from '../../src/files/EditorHeader';
 import { FileTabs } from '../../src/files/tabs';
 import { useFileWindows } from '../../src/files/useFileWindows';
@@ -13,10 +14,16 @@ import { render } from './render';
 import '../../src/styles/controls.css';
 import '../../src/styles/editor.css';
 
+const listeners = vi.hoisted(() => new Set<(event: AppEvent) => unknown>());
 vi.mock(import('../../src/bridge/client'), async (original) => ({
   ...(await original()),
   call: vi.fn(),
-  listen: () => () => {},
+  listen: (fn: (event: AppEvent) => unknown) => {
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  },
 }));
 
 const invoke = vi.mocked(call);
@@ -136,5 +143,29 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
     .toHaveAttribute('aria-pressed', 'true');
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(['file_context_open', 'editor_window_ready']);
   expect(invoke).toHaveBeenLastCalledWith('editor_window_ready', { error: null });
+
+  const renamed = { ...context, id: 'renamed-context', server: 'renamed-fixture' };
+  invoke.mockResolvedValueOnce(renamed).mockResolvedValueOnce('saved-revision').mockResolvedValue(undefined);
+  for (const listener of listeners)
+    listener({
+      kind: 'server_invalidated',
+      server: context.server,
+      next_name: renamed.server,
+      endpoint_changed: false,
+    });
+  await expect.element(page.getByText(`${renamed.server} · ${document.path}`, { exact: true })).toBeVisible();
+  await expect.element(page.getByRole('heading', { name: 'Unsaved handoff fixture' })).toBeVisible();
+  await page.getByRole('button', { name: /^Save file/ }).click();
+  await expect
+    .poll(() => invoke.mock.calls.at(-1))
+    .toEqual([
+      'file_write',
+      { context: renamed.id, path: document.path, text: document.text, revision: document.revision },
+    ]);
+  expect(invoke).toHaveBeenCalledWith('file_context_open', {
+    operationId: expect.any(String),
+    server: renamed.server,
+    path: document.root,
+  });
   expect(report).not.toHaveBeenCalled();
 });

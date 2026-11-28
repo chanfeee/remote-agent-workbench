@@ -1,7 +1,5 @@
 use crate::{
-    ClientError, Result,
-    application::connections::ConnectionPool,
-    remote::Remote,
+    ClientError, Result, application::connections::ConnectionPool, remote::Remote,
     store::LocalStore,
 };
 use futures_util::{StreamExt, stream};
@@ -58,7 +56,10 @@ pub(crate) async fn refresh(
                     },
                     Ok(Err(error)) => ServerStatus {
                         server: name,
-                        status: if matches!(error.code(), "SSH_AUTH_REQUIRED" | "SSH_SAVED_PASSWORD_REJECTED") {
+                        status: if matches!(
+                            error.code(),
+                            "SSH_AUTH_REQUIRED" | "SSH_SAVED_PASSWORD_REJECTED"
+                        ) {
                             "auth_required".into()
                         } else {
                             "unavailable".into()

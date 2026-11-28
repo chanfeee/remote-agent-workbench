@@ -23,6 +23,24 @@ export function useFiles() {
   const update = store.update;
   const moving = useRef<{ server: string; paths: string[] } | null>(null);
   const roots = useRef(new Map<string, { server: string; task: Promise<FileContext> }>());
+  const invalidateServer = useCallback(
+    (server: string, nextName = server) => {
+      for (const [root, entry] of roots.current) {
+        if (entry.server !== server) continue;
+        roots.current.delete(root);
+        void entry.task.then(
+          (context) => call('file_context_close', { id: context.id }).catch(() => {}),
+          () => {},
+        );
+      }
+      const keys = store.invalidateServer(server, nextName);
+      if (keys.size)
+        setSelected((previous) =>
+          Object.fromEntries(Object.entries(previous).map(([id, key]) => [id, keys.get(key) ?? key])),
+        );
+    },
+    [store],
+  );
   const relocate = useCallback(
     (server: string, source: string, destination: string) => {
       const keys = store.relocate(server, source, destination);
@@ -71,6 +89,10 @@ export function useFiles() {
   useEffect(
     () =>
       listen((event) => {
+        if (event.kind === 'server_invalidated') {
+          invalidateServer(event.server, event.next_name ?? event.server);
+          return;
+        }
         if (event.kind !== 'file_relocated') return;
         const keys = relocate(event.server, event.source, event.destination);
         for (const key of keys.values())
@@ -78,7 +100,7 @@ export function useFiles() {
             /* The tab retains its retry state and unsaved text. */
           });
       }),
-    [relocate, retry],
+    [invalidateServer, relocate, retry],
   );
   useEffect(() => {
     const retained = store.retainedContexts();
@@ -158,6 +180,7 @@ export function useFiles() {
       if (transferStore.locked(buffer.server, buffer.root, buffer.path))
         throw { message: 'Wait for the upload to finish before saving this file.' };
       update(key, { saving: true });
+      const stillBound = () => store.buffer(key)?.context === buffer.context;
       try {
         const revision = await call('file_write', {
           context: buffer.context,
@@ -165,21 +188,22 @@ export function useFiles() {
           text: buffer.text,
           revision: resolve ? (buffer.conflict ?? buffer.remoteChange)?.revision : buffer.revision,
         });
-        update(key, {
-          revision,
-          original: buffer.text,
-          conflict: undefined,
-          remoteChange: undefined,
-          refreshError: undefined,
-        });
+        if (stillBound())
+          update(key, {
+            revision,
+            original: buffer.text,
+            conflict: undefined,
+            remoteChange: undefined,
+            refreshError: undefined,
+          });
       } catch (error) {
-        if (failure(error).code === 'FILE_CONFLICT') {
+        if (stillBound() && failure(error).code === 'FILE_CONFLICT') {
           const remote = await call('file_read', { context: buffer.context, path: buffer.path });
-          update(key, { conflict: remote, remoteChange: remote });
+          if (stillBound()) update(key, { conflict: remote, remoteChange: remote });
         }
         throw error;
       } finally {
-        update(key, { saving: false });
+        if (stillBound()) update(key, { saving: false });
       }
     },
     [store, update, bind],
@@ -339,17 +363,7 @@ export function useFiles() {
     close,
     select,
     retainedContexts: store.retainedContexts,
-    invalidateServer: (server: string) => {
-      for (const [root, entry] of roots.current) {
-        if (entry.server !== server) continue;
-        roots.current.delete(root);
-        void entry.task.then(
-          (context) => call('file_context_close', { id: context.id }).catch(() => {}),
-          () => {},
-        );
-      }
-      store.invalidateServer(server);
-    },
+    invalidateServer,
     setPreviewView: store.setPreviewView,
   };
 }

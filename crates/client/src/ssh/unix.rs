@@ -1,22 +1,9 @@
 use super::{ConnectOptions, SshTransport, base_command, interaction, master};
 use crate::{Result, connection::SshEndpoint};
-use std::{
-    process::Stdio,
-    sync::atomic::Ordering,
-};
+use std::{process::Stdio, sync::atomic::Ordering};
 use tokio::process::Command;
 
 impl SshTransport {
-    #[cfg(test)]
-    pub(crate) fn test_stub() -> Result<Self> {
-        Ok(Self {
-            options: ConnectOptions::default(),
-            closed: std::sync::atomic::AtomicBool::new(false),
-            socket_dir: tempfile::tempdir()?,
-            master: tokio::sync::Mutex::new(master::Master::test_stub()?),
-        })
-    }
-
     pub(crate) async fn execute(
         &self,
         endpoint: &SshEndpoint,
@@ -103,9 +90,10 @@ impl SshTransport {
 
     pub(crate) fn healthy(&self) -> bool {
         !self.closed.load(Ordering::Acquire)
-            && self.master
-            .try_lock()
-            .is_ok_and(|mut master| master.alive().unwrap_or(false))
+            && self
+                .master
+                .try_lock()
+                .is_ok_and(|mut master| master.alive().unwrap_or(false))
             && self.socket_dir.path().join("control").exists()
     }
 
@@ -168,14 +156,24 @@ mod tests {
             let mut options = ConnectOptions::default();
             let reconnect = options.for_reconnect(false, false);
             assert!(reconnect.batch);
-            assert!(reconnect.interaction.is_some_and(|handler| Arc::ptr_eq(&handler, &scoped)));
+            assert!(
+                reconnect
+                    .interaction
+                    .is_some_and(|handler| Arc::ptr_eq(&handler, &scoped))
+            );
             assert!(options.for_reconnect(false, true).interaction.is_none());
 
             options.interaction = Some(stored.clone());
             let reconnect = options.for_reconnect(true, false);
             assert!(!reconnect.batch);
-            assert!(reconnect.interaction.is_some_and(|handler| Arc::ptr_eq(&handler, &stored)));
-            options.credentials = Some(crate::ssh::credentials::Credentials::saved(&store, "fixture"));
+            assert!(
+                reconnect
+                    .interaction
+                    .is_some_and(|handler| Arc::ptr_eq(&handler, &stored))
+            );
+            options.credentials = Some(crate::ssh::credentials::Credentials::saved(
+                &store, "fixture",
+            ));
             let silent = options.for_reconnect(false, true);
             assert!(silent.batch);
             assert!(silent.interaction.is_none());

@@ -1,20 +1,29 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import App from '../../src/app/App';
 import { attach, call } from '../../src/bridge/client';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
+import type { AppEvent } from '../../src/bridge/types';
 import { GeneralSettings } from '../../src/settings/GeneralSettings';
 import { acceptPreferences } from '../../src/settings/preferences';
 import { ServerDialog } from '../../src/settings/ServerDialog';
 import { catalog, preferences, update, workspace } from './app-fixture';
-import { server } from './fixtures';
+import { entry, server } from './fixtures';
 import { render } from './render';
+import '../../src/styles/editor.css';
+import '../../src/styles/theme.css';
 
+const listeners = vi.hoisted(() => new Set<(event: AppEvent) => unknown>());
 vi.mock(import('../../src/bridge/client'), async (original) => ({
   ...(await original()),
   attach: vi.fn(),
   call: vi.fn(),
-  listen: () => () => {},
+  listen: (fn: (event: AppEvent) => unknown) => {
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  },
   onFileDrag: async () => () => {},
   watchFullscreen: () => () => {},
 }));
@@ -257,3 +266,95 @@ it('keeps the workspace handle on a rejected edit and opens a fresh handle after
   await page.getByRole('treeitem', { name: 'demo', exact: true }).dblClick();
   await expect.poll(fileLists).toContainEqual(['file_list', { context: 'fresh-workspace', path: '' }]);
 });
+
+for (const rename of ['settings', 'broadcast'] as const) {
+  it(`rebinds a dirty editor after a server rename from ${rename}`, async () => {
+    vi.mocked(attach).mockResolvedValue({ kind: 'workspace', server: server.name, path: workspace.path });
+    const next = { ...server, name: 'renamed-fixture' };
+    const file = entry('notes.txt', false);
+    let edited = false;
+    invoke.mockImplementation(async (command, args) => {
+      switch (command) {
+        case 'app_preferences':
+          return defaultAppPreferences;
+        case 'preferences':
+          return { ...preferences, editor_visible: true };
+        case 'catalog':
+          return edited ? { ...catalog, servers: [next], workspaces: [{ ...workspace, server: next.name }] } : catalog;
+        case 'update_status':
+          return update;
+        case 'workspace_open':
+          return { ...workspace, server: edited ? next.name : server.name, id: edited ? 'fresh' : 'original' };
+        case 'file_list':
+          return { entries: [file], truncated: false };
+        case 'file_read':
+          return { path: file.path, text: 'fixture text', revision: 'before-save' };
+        case 'file_context_open':
+          return { ...workspace, id: 'rebound', server: next.name, kind: 'server' };
+        case 'file_write':
+          return 'after-save';
+        case 'file_context_close':
+          return;
+        case 'transfer_list':
+          return [];
+        case 'server_authentication':
+          return { identity: null, password_saved: false };
+        case 'server_config':
+          return { saved_revision: 7, applied_revision: 7, items: [] };
+        case 'server_update':
+          expect(args).toMatchObject({ name: server.name, nextName: next.name });
+          edited = true;
+          return next;
+        default:
+          throw new Error('Unexpected mock bridge command: ' + command);
+      }
+    });
+    render(<App />);
+    const tree = page.getByRole('treeitem', { name: file.name, exact: true });
+    await tree.click();
+    const editor = page.getByRole('textbox', { name: /^Editor content/ });
+    await expect.element(editor).toBeInTheDocument();
+    editor.element().focus();
+    await userEvent.keyboard('{End}-edited');
+    await expect.element(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+
+    if (rename === 'settings') {
+      await page.getByRole('treeitem', { name: /^fixture/ }).click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Server settings…' }).click();
+      await page.getByRole('textbox', { name: 'Name', exact: true }).fill(next.name);
+      await page.getByRole('button', { name: 'Save settings' }).click();
+    } else {
+      edited = true;
+      for (const event of [
+        { kind: 'server_invalidated', server: server.name, next_name: next.name, endpoint_changed: false },
+        { kind: 'catalog_changed' },
+      ] as const) {
+        for (const listener of listeners) listener(event);
+      }
+      expect(invoke).not.toHaveBeenCalledWith('server_update', expect.anything());
+    }
+
+    const tab = page.getByRole('tab', { name: file.name });
+    await expect.element(tab).not.toBeInTheDocument();
+    await expect.element(tree).not.toBeInTheDocument();
+    await expect.element(page.getByRole('treeitem', { name: /^renamed-fixture/ })).toBeVisible();
+    await page.getByRole('treeitem', { name: 'demo', exact: true }).dblClick();
+    await expect.element(tab).toHaveAttribute('title', `${next.name} · ${workspace.path}/${file.path}`);
+    await expect
+      .poll(() => invoke.mock.calls.filter(([command]) => command === 'file_list'))
+      .toContainEqual(['file_list', { context: 'fresh', path: '' }]);
+    await page.getByRole('button', { name: /^Save file/ }).click();
+    await expect.element(page.getByText('Saved', { exact: true })).toBeVisible();
+    expect(invoke).toHaveBeenCalledWith('file_context_open', {
+      server: next.name,
+      path: workspace.path,
+      operationId: expect.any(String),
+    });
+    expect(invoke).toHaveBeenCalledWith('file_write', {
+      context: 'rebound',
+      path: file.path,
+      text: 'fixture text-edited',
+      revision: 'before-save',
+    });
+  });
+}

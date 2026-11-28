@@ -74,6 +74,7 @@ pub(super) async fn authenticate(
     if password_only {
         return Err(authentication_failure(&state));
     }
+    let mut key_partial_success = false;
     for path in &config.identities {
         if !path.is_file() {
             continue;
@@ -123,20 +124,28 @@ pub(super) async fn authenticate(
             .map_err(failure)?
         {
             russh::client::AuthResult::Success => return Ok(()),
+            russh::client::AuthResult::Failure {
+                partial_success: true,
+                ..
+            } if options.verify_identity_only => {
+                key_partial_success = true;
+                break;
+            }
             russh::client::AuthResult::Failure { .. } => {}
         }
     }
 
-    if options.verify_identity_only {
+    if options.verify_identity_only && !key_partial_success {
         return Err(authentication_failure(&state));
     }
-    if keyboard_interactive(handle, target, options).await.map_err(|error| {
-        map_prompt_error(error, &state)
-    })? {
+    if keyboard_interactive(handle, target, options)
+        .await
+        .map_err(|error| map_prompt_error(error, &state))?
+    {
         return Ok(());
     }
 
-    if !options.batch {
+    if !options.verify_identity_only && !options.batch {
         for _ in 0..3 {
             let password = match prompt(
                 options.interaction.as_ref(),
@@ -257,8 +266,7 @@ fn authentication_failure(state: &AttemptState) -> crate::ClientError {
 }
 
 fn map_prompt_error(error: crate::ClientError, state: &AttemptState) -> crate::ClientError {
-    if error.code() == "SSH_AUTH_REQUIRED"
-        && state.failure_code() == "SSH_SAVED_PASSWORD_REJECTED"
+    if error.code() == "SSH_AUTH_REQUIRED" && state.failure_code() == "SSH_SAVED_PASSWORD_REJECTED"
     {
         authentication_failure(state)
     } else {

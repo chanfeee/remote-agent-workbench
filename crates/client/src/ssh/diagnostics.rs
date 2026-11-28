@@ -11,9 +11,15 @@ fn summarize(status: i32, detail: &str) -> String {
         .join(" ")
         .to_ascii_lowercase();
     if lower.contains("expired")
-        && ["kerberos", "gssapi", "ticket", "credential cache", "credentials cache"]
-            .iter()
-            .any(|term| lower.contains(term))
+        && [
+            "kerberos",
+            "gssapi",
+            "ticket",
+            "credential cache",
+            "credentials cache",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
     {
         "Kerberos credentials expired".to_owned()
     } else if [
@@ -44,9 +50,14 @@ fn summarize(status: i32, detail: &str) -> String {
 fn summarize_lines(status: i32, detail: &str) -> String {
     let mut lines = Vec::new();
     let mut errors = Vec::new();
-    for line in detail.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    for line in detail
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         let lower = line.to_ascii_lowercase();
-        if lower.starts_with("warning: permanently added") || lower.starts_with("authenticated to ") {
+        if lower.starts_with("warning: permanently added") || lower.starts_with("authenticated to ")
+        {
             continue;
         }
         if !lines.contains(&line) {
@@ -125,9 +136,17 @@ fn redact_credentials(line: &str) -> String {
             redacted.push(format!("{token} <redacted>"));
             break;
         }
-        if ["bearer", "password", "passwd", "passphrase", "token", "secret", "credential"]
-            .iter()
-            .any(|key| lower == *key || lower == format!("{key}:"))
+        if [
+            "bearer",
+            "password",
+            "passwd",
+            "passphrase",
+            "token",
+            "secret",
+            "credential",
+        ]
+        .iter()
+        .any(|key| lower == *key || lower == format!("{key}:"))
         {
             redacted.push(token.to_owned());
             redact_next = true;
@@ -135,9 +154,18 @@ fn redact_credentials(line: &str) -> String {
         }
         let assignment = token.split_once('=').or_else(|| token.split_once(':'));
         if let Some((key, value)) = assignment
-            && ["password", "passwd", "passphrase", "token", "secret", "credential", "authorization", "bearer"]
-                .iter()
-                .any(|known| key.to_ascii_lowercase().contains(known))
+            && [
+                "password",
+                "passwd",
+                "passphrase",
+                "token",
+                "secret",
+                "credential",
+                "authorization",
+                "bearer",
+            ]
+            .iter()
+            .any(|known| key.to_ascii_lowercase().contains(known))
             && !value.is_empty()
         {
             redacted.push(format!("{key}=<redacted>"));
@@ -153,7 +181,10 @@ fn redact_url_password(token: &str) -> String {
         return token.to_owned();
     };
     let user_start = scheme + 3;
-    let Some(user_end) = token[user_start..].find('@').map(|offset| user_start + offset) else {
+    let Some(user_end) = token[user_start..]
+        .find('@')
+        .map(|offset| user_start + offset)
+    else {
         return token.to_owned();
     };
     let Some(password_start) = token[user_start..user_end]
@@ -162,7 +193,11 @@ fn redact_url_password(token: &str) -> String {
     else {
         return token.to_owned();
     };
-    format!("{}<redacted>{}", &token[..password_start], &token[user_end..])
+    format!(
+        "{}<redacted>{}",
+        &token[..password_start],
+        &token[user_end..]
+    )
 }
 
 fn truncate(value: &str, max_chars: usize) -> String {

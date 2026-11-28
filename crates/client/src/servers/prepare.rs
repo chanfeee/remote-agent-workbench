@@ -10,8 +10,13 @@ use crate::{
 use std::path::Path;
 
 pub(super) enum Environment<'a> {
-    Setup { directory: &'a Path, version: &'a str },
-    Connect { verify_identity: bool },
+    Setup {
+        directory: &'a Path,
+        version: &'a str,
+    },
+    Connect {
+        verify_identity: bool,
+    },
 }
 
 /// Server setup prepares the selected Codex; ordinary SSH connections only ensure the service.
@@ -93,9 +98,9 @@ pub(super) async fn environment(
         start_service(&access).await?
     };
     let remote = match mode {
-        Environment::Connect { verify_identity: false } => {
-            Remote::attach_with(store, record, access, ssh, false).await?
-        }
+        Environment::Connect {
+            verify_identity: false,
+        } => Remote::attach_with(store, record, access, ssh, false).await?,
         _ => Remote::attach(store, record, access, ssh).await?,
     };
     if deferred {

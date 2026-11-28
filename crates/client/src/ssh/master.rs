@@ -1,6 +1,6 @@
-use super::*;
 use super::askpass::Askpass;
 use super::credentials::Credentials;
+use super::*;
 use remote_codex_protocol::Fault;
 use std::process::Stdio;
 use std::sync::{
@@ -15,17 +15,6 @@ pub(super) struct Master {
 }
 
 impl Master {
-    #[cfg(test)]
-    pub(super) fn test_stub() -> Result<Self> {
-        Ok(Self {
-            child: tokio::process::Command::new("/bin/sh")
-                .args(["-c", ":"])
-                .kill_on_drop(true)
-                .spawn()?,
-            diagnostic: None,
-        })
-    }
-
     pub(super) fn alive(&mut self) -> Result<bool> {
         Ok(self.child.try_wait()?.is_none())
     }
@@ -152,8 +141,10 @@ pub(super) async fn start(
             if askpass.as_ref().is_some_and(Askpass::failed) {
                 return Err(ClientError::Credentials);
             }
-            if let Some(log) = &identity_log {
-                detail.push_str(&String::from_utf8_lossy(&std::fs::read(log.path())?));
+            if let Some(log) = &identity_log
+                && let Ok(bytes) = std::fs::read(log.path())
+            {
+                detail.push_str(&String::from_utf8_lossy(&bytes));
             }
             let error = classify(status.code().unwrap_or(255), &detail);
             let saved_password_used = askpass.as_ref().is_some_and(Askpass::saved_password_used);
@@ -205,10 +196,13 @@ fn verify_candidate_auth(
 fn candidate_key_used(detail: &str, identity: &Path) -> bool {
     let identity = identity.to_string_lossy();
     let mut candidate = false;
+    let mut candidate_partial = false;
     for line in detail.lines() {
         if let Some(path) = line.strip_prefix("debug1: Trying private key: ") {
             candidate = path == identity;
-        } else if line.starts_with("debug1: Offering public key: ") {
+        } else if line.starts_with("debug1: Offering public key: ")
+            || line.starts_with("debug1: Next authentication method: ")
+        {
             candidate = false;
         } else if let Some(accepted) = line.strip_prefix("debug1: Server accepts key: ") {
             // The key type and fingerprint follow the path, which may contain spaces.
@@ -221,10 +215,21 @@ fn candidate_key_used(detail: &str, identity: &Path) -> bool {
             .and_then(|signer| signer.strip_suffix("\" for certificate"))
         {
             candidate = signer == identity;
+        } else if matches!(
+            line.strip_prefix("debug1: ").unwrap_or(line),
+            "Authenticated with partial success."
+                | "Authenticated using \"publickey\" with partial success."
+        ) {
+            candidate_partial |= candidate;
         } else if line.starts_with("Authenticated to ") && line.ends_with(" using \"publickey\".")
             || line == "debug1: Authentication succeeded (publickey)."
         {
-            return candidate;
+            return candidate || candidate_partial;
+        } else if line.starts_with("Authenticated to ")
+            && line.ends_with(" using \"keyboard-interactive\".")
+            || line == "debug1: Authentication succeeded (keyboard-interactive)."
+        {
+            return candidate_partial;
         }
     }
     false
@@ -307,10 +312,108 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn key_verification_requires_candidate_proof_before_mfa_finishes() {
+        let selected = Path::new("/keys/selected key");
+        let candidate = "debug1: Trying private key: /keys/selected key";
+        let other = "debug1: Server accepts key: /keys/fallback ED25519 SHA256:other explicit";
+        let offered = "debug1: Offering public key: /keys/fallback ED25519 SHA256:other explicit";
+        let keyboard = "Authenticated to fixture.invalid using \"keyboard-interactive\".";
+        let partial = "Authenticated using \"publickey\" with partial success.";
+        let legacy = "Authenticated with partial success.";
+        let next = "debug1: Next authentication method: keyboard-interactive";
+        for (trace, verified) in [
+            (
+                format!("{candidate}\n{partial}\n{offered}\n{keyboard}"),
+                true,
+            ),
+            (
+                format!(
+                    "{candidate}\n{legacy}\ndebug1: Authentication succeeded (keyboard-interactive)."
+                ),
+                true,
+            ),
+            (
+                format!("{candidate}\n{offered}\n{other}\n{partial}\n{keyboard}"),
+                false,
+            ),
+            (format!("{candidate}\n{next}\n{legacy}\n{keyboard}"), false),
+            (keyboard.into(), false),
+            (
+                format!(
+                    "{candidate}\n{offered}\n{other}\ndebug1: Authentication succeeded (publickey)."
+                ),
+                false,
+            ),
+        ] {
+            assert_eq!(candidate_key_used(&trace, selected), verified, "{trace}");
+        }
+    }
+
+    #[tokio::test]
+    async fn save_identity_verifies_private_only_key_with_mfa() -> Result<()> {
+        use crate::application::{Client, ClientOptions};
+        let root = tempfile::tempdir()?;
+        let program = root.path().join("fake-ssh");
+        let key = root.path().join("candidate key");
+        assert!(
+            tokio::process::Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", "fixture", "-f"])
+                .arg(&key)
+                .status()
+                .await?
+                .success()
+        );
+        std::fs::remove_file(key.with_extension("pub"))?;
+        let client = Client::open(ClientOptions {
+            data_dir: Some(root.path().join("store")),
+            ssh_config: Some("/dev/null".into()),
+            ..Default::default()
+        })
+        .await?;
+        let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
+        let store = crate::store::LocalStore::open(&root.path().join("store")).await?;
+        store.save_connection(&endpoint, Some("fixture")).await?;
+        store.close().await;
+        test_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+while test "$1" != --; do
+    case "$1" in
+        -i) candidate=$2; shift ;;
+        -E) log=$2; shift ;;
+        -S) socket=$2; shift ;;
+        PreferredAuthentications=publickey,keyboard-interactive) mfa=1 ;;
+        KbdInteractiveAuthentication=no) exit 1 ;;
+    esac
+    shift
+done
+test "$mfa" = 1
+test -f "$candidate"
+test ! -e "$candidate.pub"
+printf 'debug1: Trying private key: %s\n' "$candidate" > "$log"
+printf '%s\n' 'Authenticated using "publickey" with partial success.' \
+    'Authenticated to fixture.invalid using "keyboard-interactive".' >> "$log"
+: > "$socket"
+exec /bin/sleep 60
+"#,
+        )?;
+        let key = key.canonicalize()?;
+        let servers = client.servers();
+        TEST_SSH
+            .scope(program, servers.save_identity("fixture", Some(key.clone())))
+            .await?;
+        assert_eq!(servers.authentication("fixture").await?.identity, Some(key));
+        client.close().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn non_tty_master_enables_graphical_askpass_unless_silent() -> Result<()> {
         let endpoint = SshEndpoint::parse("fixture@example.invalid", None)?;
-        let handler: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
+        let handler: interaction::AuthenticationHandler =
+            Arc::new(|_| Box::pin(async { Ok(None) }));
 
         for (interaction, expected_batch_mode) in
             [(Some(handler), "batchmode no"), (None, "batchmode yes")]
@@ -365,22 +468,31 @@ mod tests {
     #[test]
     fn non_authentication_failures_keep_retryability_and_sanitized_diagnostics() {
         for (detail, expected) in [
-            ("kinit: Kerberos ticket expired", "Kerberos credentials expired"),
-            ("ssh: Could not resolve hostname host.invalid", "SSH hostname resolution failed"),
-            ("ProxyJump host jump.invalid failed", "SSH ProxyJump connection failed"),
+            (
+                "kinit: Kerberos ticket expired",
+                "Kerberos credentials expired",
+            ),
+            (
+                "ssh: Could not resolve hostname host.invalid",
+                "SSH hostname resolution failed",
+            ),
+            (
+                "ProxyJump host jump.invalid failed",
+                "SSH ProxyJump connection failed",
+            ),
             ("connect: Connection refused", "SSH connection refused"),
-            ("ssh: connect: Operation timed out", "SSH connection timed out"),
+            (
+                "ssh: connect: Operation timed out",
+                "SSH connection timed out",
+            ),
         ] {
             let error = classify(255, detail);
             assert_eq!(error.code(), "SSH_FAILED");
             assert!(error.retryable());
             assert!(error.to_string().contains(expected));
         }
-        let sanitized = classify(
-            255,
-            "\u{1b}[31mconnection failed\u{1b}[0m password=hunter2",
-        )
-        .to_string();
+        let sanitized =
+            classify(255, "\u{1b}[31mconnection failed\u{1b}[0m password=hunter2").to_string();
         assert!(!sanitized.contains("hunter2"));
         assert!(!sanitized.contains('\u{1b}'));
     }

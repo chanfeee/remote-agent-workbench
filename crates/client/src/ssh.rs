@@ -30,6 +30,19 @@ pub(crate) use process::{Reader, SshProcess, Writer};
 pub(crate) const INSTALL_LOCK: &str = include_str!("ssh/install_lock.sh");
 pub(crate) const SYNC_PATH: &str = include_str!("ssh/sync_path.sh");
 
+#[cfg(all(test, unix))]
+tokio::task_local! {
+    pub(crate) static TEST_SSH: PathBuf;
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn test_executable(path: &Path, source: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, source)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
 pub(crate) struct SshTransport {
     options: ConnectOptions,
     closed: AtomicBool,
@@ -140,7 +153,13 @@ fn ssh_command(
     endpoint: &SshEndpoint,
     profile: Option<&Path>,
 ) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("ssh");
+    #[cfg(all(test, unix))]
+    let program = TEST_SSH
+        .try_with(PathBuf::clone)
+        .unwrap_or_else(|_| "ssh".into());
+    #[cfg(not(test))]
+    let program = "ssh";
+    let mut command = tokio::process::Command::new(program);
     command.args([
         "-T",
         "-o",
@@ -189,13 +208,11 @@ fn ssh_command(
         if options.verify_identity_only {
             command.args([
                 "-o",
-                "PreferredAuthentications=publickey",
+                "PreferredAuthentications=publickey,keyboard-interactive",
                 "-o",
                 "PubkeyAuthentication=yes",
                 "-o",
                 "PasswordAuthentication=no",
-                "-o",
-                "KbdInteractiveAuthentication=no",
                 "-o",
                 "IdentityAgent=none",
                 "-o",
@@ -240,16 +257,18 @@ mod tests {
             let command = ssh_command(&options, &endpoint, None);
             let args: Vec<_> = command.as_std().get_args().collect();
             for option in [
-                "PreferredAuthentications=publickey",
+                "PreferredAuthentications=publickey,keyboard-interactive",
                 "PubkeyAuthentication=yes",
                 "PasswordAuthentication=no",
-                "KbdInteractiveAuthentication=no",
+                "IdentityAgent=none",
+                "FingerprintHash=sha256",
             ] {
                 assert_eq!(
                     args.contains(&std::ffi::OsStr::new(option)),
                     verify_identity_only
                 );
             }
+            assert!(!args.contains(&std::ffi::OsStr::new("KbdInteractiveAuthentication=no")));
         }
         Ok(())
     }

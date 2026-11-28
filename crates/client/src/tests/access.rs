@@ -23,7 +23,12 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
         )
         .await?;
     first
-        .set_service_installation(&server, "/old-service", "/custom-root", Revision { saved: 0 })
+        .set_service_installation(
+            &server,
+            "/old-service",
+            "/custom-root",
+            Revision { saved: 0 },
+        )
         .await?;
     let second = LocalStore::open(&state).await?;
     // The first process remains alive while another changes connection and install data.
@@ -31,7 +36,12 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
         .set_managed_key(id, Path::new("/new-key"), "new-public-key")
         .await?;
     second
-        .set_service_installation(&server, "/new-service", "/default-root", Revision { saved: 0 })
+        .set_service_installation(
+            &server,
+            "/new-service",
+            "/default-root",
+            Revision { saved: 0 },
+        )
         .await?;
     second
         .acknowledge_config(id, 2, "remote-identity", "/custom-root")
@@ -193,7 +203,11 @@ async fn trusting_remote_identity_rebinds_only_the_selected_server()
         "old-identity"
     );
     assert_eq!(
-        store.server_access(&second.id).await?.remote_identity.as_deref(),
+        store
+            .server_access(&second.id)
+            .await?
+            .remote_identity
+            .as_deref(),
         Some("old-identity")
     );
     store

@@ -147,7 +147,15 @@ pub(crate) async fn server_trust_identity(
 ) -> Result<TrustedIdentity> {
     let context = state.window(&window)?;
     let result = operation(&context, operation_id, async {
-        close_server_files(&context, &name).await?;
+        let server = context.client.servers().find(&name).await?;
+        let windows = state.window_snapshot()?;
+        close_server_files(&windows, &name).await?;
+        synchronize_server_caches(&windows, None, &server.id, None).await?;
+        state.broadcast(Event::ServerInvalidated {
+            server: name.clone(),
+            next_name: Some(name.clone()),
+            endpoint_changed: true,
+        });
         Ok(context.client.servers().trust_identity(&name).await?)
     })
     .await;
@@ -164,12 +172,24 @@ pub(crate) async fn server_update(
     port: Option<u16>,
 ) -> Result<ServerSummary> {
     let context = state.window(&window)?;
-    let server = context
-        .client
-        .servers()
-        .update(&name, &next_name, &address, port)
-        .await?;
-    close_server_files(&context, &name).await?;
+    let servers = context.client.servers();
+    let previous = servers.find(&name).await?;
+    let server = servers.update(&name, &next_name, &address, port).await?;
+    let endpoint_changed = previous.endpoint != server.endpoint;
+    let windows = state.window_snapshot()?;
+    close_server_files(&windows, &name).await?;
+    synchronize_server_caches(
+        &windows,
+        Some(&context),
+        &server.id,
+        (!endpoint_changed).then_some(server.name.as_str()),
+    )
+    .await?;
+    state.broadcast(Event::ServerInvalidated {
+        server: name,
+        next_name: Some(server.name.clone()),
+        endpoint_changed,
+    });
     state.changed();
     Ok(server)
 }
@@ -180,25 +200,55 @@ pub(crate) async fn server_remove(
     name: String,
 ) -> Result<()> {
     let context = state.window(&window)?;
-    close_server_files(&context, &name).await?;
-    context.client.servers().remove(&name, false).await?;
+    let servers = context.client.servers();
+    let server = servers.find(&name).await?;
+    let windows = state.window_snapshot()?;
+    close_server_files(&windows, &name).await?;
+    servers.remove(&name, false).await?;
+    synchronize_server_caches(&windows, Some(&context), &server.id, None).await?;
+    state.broadcast(Event::ServerInvalidated {
+        server: name,
+        next_name: None,
+        endpoint_changed: true,
+    });
     state.changed();
     Ok(())
 }
-async fn close_server_files(context: &WindowState, name: &str) -> Result<()> {
-    context.close_files(Some(name), None).await?;
-    context
-        .browsers
-        .lock()
-        .map_err(|_| unavailable())?
-        .retain(|_, browser| {
-            if browser.server() == name {
+async fn close_server_files(windows: &[Arc<WindowState>], name: &str) -> Result<()> {
+    for context in windows {
+        context.close_files(Some(name), None).await?;
+        context
+            .browsers
+            .lock()
+            .map_err(|_| unavailable())?
+            .retain(|_, browser| {
+                if browser.server() != name {
+                    return true;
+                }
                 browser.close();
                 false
-            } else {
-                true
-            }
-        });
+            });
+    }
+    Ok(())
+}
+
+async fn synchronize_server_caches(
+    windows: &[Arc<WindowState>],
+    updated: Option<&Arc<WindowState>>,
+    id: &str,
+    next_name: Option<&str>,
+) -> Result<()> {
+    for context in windows {
+        if updated.is_some_and(|updated| Arc::ptr_eq(updated, context)) {
+            continue;
+        }
+        let servers = context.client.servers();
+        if let Some(name) = next_name {
+            servers.rename_cached(id, name).await;
+        } else {
+            servers.evict_cached(id).await?;
+        }
+    }
     Ok(())
 }
 #[tauri::command]

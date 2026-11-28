@@ -3,6 +3,7 @@ import type { TextFile } from '../bridge/types';
 import type { FileDocument, EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
 import type { FileContent, PreviewContent, TailContent } from './preview';
 import { movedPath, relativePath, remotePath, within } from './context';
+import { captureView } from './editorView';
 
 interface FileIdentity {
   key: string;
@@ -89,20 +90,31 @@ export class FileTabs {
     this.generations.delete(key);
     this.publish(this.tabs.filter((tab) => tab.key !== key));
   };
-  invalidateServer = (server: string) => {
-    if (!this.tabs.some((tab) => tab.server === server)) return;
+  invalidateServer = (server: string, nextName = server) => {
+    const keys = new Map<string, string>();
+    if (!this.tabs.some((tab) => tab.server === server && (tab.context || nextName !== server))) return keys;
     this.publish(
       this.tabs.map((tab) => {
-        if (tab.server !== server) return tab;
+        if (tab.server !== server || (!tab.context && nextName === server)) return tab;
         this.requests.get(this.generations.get(tab.key)!)?.controller.abort();
         this.generations.delete(tab.key);
-        const detached = { ...tab, context: '' };
+        const key = nextName === server ? tab.key : fileKey(nextName, tab.root, tab.path);
+        if (key !== tab.key) keys.set(tab.key, key);
+        const detached = { ...tab, key, server: nextName, context: '' };
         if (!protectedTab(tab)) return { ...detached, status: 'failed', error: 'Reconnect to read this file.' };
         if (isText(detached))
-          return { ...detached, conflict: undefined, remoteChange: undefined, refreshError: undefined };
+          return {
+            ...detached,
+            view: captureView(tab.key) ?? detached.view,
+            saving: false,
+            conflict: undefined,
+            remoteChange: undefined,
+            refreshError: undefined,
+          };
         return detached;
       }),
     );
+    return keys;
   };
   bind = (key: string, context: string) => {
     this.publish(

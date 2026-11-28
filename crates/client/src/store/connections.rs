@@ -130,10 +130,12 @@ impl LocalStore {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("UPDATE ssh_credentials SET state='retired' WHERE server=? AND state='active'")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
+            sqlx::query(
+                "UPDATE ssh_credentials SET state='retired' WHERE server=? AND state='active'",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok((

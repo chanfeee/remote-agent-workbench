@@ -6,10 +6,7 @@ use super::{ConnectOptions, SshProcess, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint};
 use russh::client;
 use std::{
-    sync::{
-        Arc,
-        atomic::Ordering,
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use tokio::sync::Mutex;

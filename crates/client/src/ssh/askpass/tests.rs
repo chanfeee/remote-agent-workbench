@@ -116,15 +116,28 @@ async fn graphical_only_pins_password_authentication_for_pending_credentials() -
     ] {
         let mut command = Command::new("ssh");
         let _askpass = graphical_fixture(Some(&credentials), None, &mut command)?;
-        let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
-        let preferred = args.iter().find(|arg| arg.starts_with("PreferredAuthentications="));
+        let args: Vec<_> = command
+            .as_std()
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        let preferred = args
+            .iter()
+            .find(|arg| arg.starts_with("PreferredAuthentications="));
         assert_eq!(
             preferred.map(|arg| arg.as_ref()),
             pending.then_some("PreferredAuthentications=password")
         );
-        assert_eq!(args.iter().any(|arg| arg == "PasswordAuthentication=yes"), pending);
+        assert_eq!(
+            args.iter().any(|arg| arg == "PasswordAuthentication=yes"),
+            pending
+        );
         if !pending {
-            assert!(!args.iter().any(|arg| arg == "KbdInteractiveAuthentication=no"));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg == "KbdInteractiveAuthentication=no")
+            );
         }
     }
     store.close().await;
@@ -136,8 +149,11 @@ async fn graphical_challenge_reaches_handler_without_releasing_saved_password() 
     let root = tempfile::tempdir()?;
     let store = LocalStore::open(&root.path().join("state")).await?;
     let credentials = Credentials::saved(&store, "fixture");
-    let (askpass, received) =
-        graphical_fixture(Some(&credentials), Some(" 123456 "), &mut Command::new("ssh"))?;
+    let (askpass, received) = graphical_fixture(
+        Some(&credentials),
+        Some(" 123456 "),
+        &mut Command::new("ssh"),
+    )?;
     let challenge = "user@host's password: \nDuo two-factor login\nVerification code: ";
     let response = invoke(&askpass, challenge, "").await?;
     assert!(response.status.success());
@@ -185,8 +201,11 @@ async fn graphical_display_only_notice_does_not_invoke_handler() -> Result<()> {
     let root = tempfile::tempdir()?;
     let store = LocalStore::open(&root.path().join("state")).await?;
     let credentials = Credentials::saved(&store, "fixture");
-    let (askpass, received) =
-        graphical_fixture(Some(&credentials), Some("unexpected"), &mut Command::new("ssh"))?;
+    let (askpass, received) = graphical_fixture(
+        Some(&credentials),
+        Some("unexpected"),
+        &mut Command::new("ssh"),
+    )?;
     let response = invoke(&askpass, "Duo Push sent", "none").await?;
     assert!(response.status.success());
     assert!(response.stdout.is_empty());

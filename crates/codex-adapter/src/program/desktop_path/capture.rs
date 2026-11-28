@@ -8,7 +8,10 @@ use std::{
     process::{ExitStatus, Stdio},
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::{Child, Command}};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, Command},
+};
 
 const MAX_SHELL_STDERR: usize = 4 * 1024;
 
@@ -118,7 +121,10 @@ enum ReadOutcome {
 }
 
 pub(super) fn has_sentinels(output: &[u8]) -> bool {
-    let Some(start) = output.windows(START.len()).position(|window| window == START) else {
+    let Some(start) = output
+        .windows(START.len())
+        .position(|window| window == START)
+    else {
         return false;
     };
     output[start + START.len()..]
@@ -261,7 +267,10 @@ fn redact_url_password(token: &str) -> String {
         return token.to_owned();
     };
     let user_start = scheme + 3;
-    let Some(user_end) = token[user_start..].find('@').map(|offset| user_start + offset) else {
+    let Some(user_end) = token[user_start..]
+        .find('@')
+        .map(|offset| user_start + offset)
+    else {
         return token.to_owned();
     };
     let Some(password_start) = token[user_start..user_end]
@@ -270,5 +279,9 @@ fn redact_url_password(token: &str) -> String {
     else {
         return token.to_owned();
     };
-    format!("{}<redacted>{}", &token[..password_start], &token[user_end..])
+    format!(
+        "{}<redacted>{}",
+        &token[..password_start],
+        &token[user_end..]
+    )
 }

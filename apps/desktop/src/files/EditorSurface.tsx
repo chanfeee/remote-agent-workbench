@@ -1,4 +1,4 @@
-import Editor, { DiffEditor, loader } from '@monaco-editor/react';
+import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/languages/features/json/json.worker?worker';
@@ -60,30 +60,30 @@ const options: monaco.editor.IStandaloneEditorConstructionOptions = {
 };
 
 function ConflictDiff({ original, modified, theme }: { original: string; modified: string; theme: string }) {
-  const instance = useRef<monaco.editor.IStandaloneDiffEditor | null>(null);
-  useLayoutEffect(
-    () => () => {
-      const editor = instance.current;
-      const model = editor?.getModel();
-      // Detach the models before the React wrapper disposes its editor.
-      editor?.setModel(null);
-      model?.original.dispose();
-      model?.modified.dispose();
-    },
-    [],
-  );
-  return (
-    <DiffEditor
-      loading={<EditorSkeleton />}
-      theme={theme}
-      original={original}
-      modified={modified}
-      options={{ ...options, readOnly: true, renderSideBySide: true, renderOverviewRuler: false }}
-      onMount={(editor) => {
-        instance.current = editor;
-      }}
-    />
-  );
+  const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const editor = monaco.editor.createDiffEditor(container.current!, {
+      ...options,
+      readOnly: true,
+      renderSideBySide: true,
+      renderOverviewRuler: false,
+    });
+    const models = {
+      original: monaco.editor.createModel(original),
+      modified: monaco.editor.createModel(modified),
+    };
+    const view = editor.createViewModel(models);
+    editor.setModel(view);
+    return () => {
+      editor.dispose();
+      // Cancel the worker's diff before removing the text models it reads.
+      view.dispose();
+      models.original.dispose();
+      models.modified.dispose();
+    };
+  }, [original, modified]);
+  useLayoutEffect(() => monaco.editor.setTheme(theme), [theme]);
+  return <div ref={container} style={{ width: '100%', height: '100%' }} />;
 }
 
 export default function EditorSurface({

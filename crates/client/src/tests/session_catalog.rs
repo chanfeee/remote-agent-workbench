@@ -73,7 +73,10 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
     assert_eq!(renamed.name, "renamed-fixture");
     assert!(!endpoint_changed);
     let access = store.server_access(&server.id).await?;
-    assert_eq!(access.service_executable.as_deref(), Some("/fixture/service"));
+    assert_eq!(
+        access.service_executable.as_deref(),
+        Some("/fixture/service")
+    );
     assert_eq!(access.service_root.as_deref(), Some("/fixture/state"));
     assert_eq!(
         store
@@ -140,7 +143,12 @@ async fn editing_server_catalog_allows_open_workspace_handles() -> crate::Result
     let _workspace = WorkspaceLock::acquire(&directory, &server.id, Some("/workspace"), false)?;
     let updated = client
         .servers()
-        .update(&server.name, "renamed-fixture", "next-fixture.invalid", None)
+        .update(
+            &server.name,
+            "renamed-fixture",
+            "next-fixture.invalid",
+            None,
+        )
         .await?;
     assert_eq!(updated.id, server.id);
     assert_eq!(updated.name, "renamed-fixture");

@@ -8,9 +8,9 @@ use std::{
 use tokio::{process::Command, sync::OnceCell};
 
 mod capture;
-use capture::{capture, sanitize_failure};
 #[cfg(test)]
 use capture::{ProbeGroup, has_sentinels};
+use capture::{capture, sanitize_failure};
 
 const START: &[u8] = b"\0remote-codex-path\0";
 const END: &[u8] = b"\0remote-codex-end\0";

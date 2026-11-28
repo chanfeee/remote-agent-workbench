@@ -3,9 +3,9 @@ use super::{Client, ServerStatus};
 use crate::ssh::{ConnectOptions, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint, remote::Remote, servers};
 use serde::Serialize;
+use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Stdio;
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ServerSummary {
@@ -172,14 +172,26 @@ impl ServerService {
             .update_connection(&record.id, next_name, &endpoint)
             .await?;
         // Cached remotes also supply the display name to new handles.
-        if endpoint_changed || record.name != updated.name {
+        if endpoint_changed {
             let eviction = state.connections.evict_connection(&record.id).await;
-            if endpoint_changed {
-                state.cleanup_credentials().await;
-            }
+            state.cleanup_credentials().await;
             eviction?;
+        } else if record.name != updated.name {
+            self.rename_cached(&record.id, &updated.name).await;
         }
         Ok(summary(updated))
+    }
+
+    pub async fn evict_cached(&self, server_id: &str) -> Result<()> {
+        self.client.0.connections.evict_connection(server_id).await
+    }
+
+    pub async fn rename_cached(&self, server_id: &str, next_name: &str) {
+        self.client
+            .0
+            .connections
+            .rename_cached(server_id, next_name)
+            .await;
     }
 
     pub async fn trust_identity(&self, name: &str) -> Result<TrustedIdentity> {
@@ -323,4 +335,3 @@ fn summary(record: crate::store::ConnectionRecord) -> ServerSummary {
         endpoint: record.endpoint,
     }
 }
-

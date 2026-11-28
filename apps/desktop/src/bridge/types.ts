@@ -259,6 +259,7 @@ export type AppEvent =
   | { kind: 'progress'; operation: string; event: Progress }
   | { kind: 'authentication'; id: string; prompt: AuthPrompt }
   | { kind: 'notice'; message: string }
+  | { kind: 'server_invalidated'; server: string; next_name: string | null; endpoint_changed: boolean }
   | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' };
 export interface Preferences {
   sidebar_width: number;

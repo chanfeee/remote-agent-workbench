@@ -70,6 +70,11 @@ pub(crate) enum Event {
         message: String,
     },
     CatalogChanged,
+    ServerInvalidated {
+        server: String,
+        next_name: Option<String>,
+        endpoint_changed: bool,
+    },
     UpdatesChanged,
     OperationFinished {
         id: String,

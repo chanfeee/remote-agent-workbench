@@ -69,7 +69,11 @@ sync() {
     fi
     case "$RC_TEST_SYNC_FAIL_AT" in
         all|"$RC_TEST_SYNC_PHASE")
-            printf 'sync: %s\n' "$RC_TEST_SYNC_ERROR" >&2
+            if test "$RC_TEST_SYNC_ERROR" = 'invalid option'; then
+                printf 'sync: %s\n' "$RC_TEST_SYNC_ERROR" >&2
+            else
+                printf "sync: error syncing '%s': %s\n" "$2" "$RC_TEST_SYNC_ERROR" >&2
+            fi
             return 1 ;;
     esac
 }
@@ -80,7 +84,7 @@ touch() {
 }
 
 RC_ROOT="$HOME/root"
-mkdir "$RC_ROOT"
+mkdir -p "$RC_ROOT"
 case "$RC_TEST_FIXTURE" in
     service)
         RC_INCOMING="$RC_ROOT/incoming"
@@ -98,7 +102,10 @@ case "$RC_TEST_FIXTURE" in
             printf '#!/bin/sh\nprintf "codex-cli 1.2.3\\n"\n' > "$RC_PACKAGE/$RC_PROGRAM"
             chmod 700 "$RC_PACKAGE/$RC_PROGRAM"
         done
-        tar -czf "$RC_ARCHIVE" -C "$RC_PACKAGE" bin codex-path codex-resources
+        if ! test -f "$HOME/package.tar.gz"; then
+            tar -czf "$HOME/package.tar.gz" -C "$RC_PACKAGE" bin codex-path codex-resources
+        fi
+        cp "$HOME/package.tar.gz" "$RC_ARCHIVE"
         RC_SHA256=$(sha256sum "$RC_ARCHIVE")
         RC_SHA256=${RC_SHA256%% *}
         ;;

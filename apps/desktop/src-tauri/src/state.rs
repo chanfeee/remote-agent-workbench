@@ -54,6 +54,16 @@ pub(crate) struct WindowState {
 }
 
 impl AppState {
+    pub(crate) fn window_snapshot(&self) -> Result<Vec<Arc<WindowState>>> {
+        Ok(self
+            .windows
+            .lock()
+            .map_err(|_| unavailable())?
+            .values()
+            .cloned()
+            .collect())
+    }
+
     pub(crate) fn window(&self, window: &WebviewWindow) -> Result<Arc<WindowState>> {
         self.windows
             .lock()

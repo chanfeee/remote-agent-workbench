@@ -26,6 +26,7 @@ verify_target() {
     test ! -L "$RC_TARGET"
     test -d "$RC_TARGET"
     printf '%s  %s\n' "$RC_HASH" "$RC_TARGET/remote-codex-server" | sha256sum --check --status
+    sync_path "$RC_ROOT/runtimes/service"
 }
 if test -e "$RC_TARGET" || test -L "$RC_TARGET"; then
     verify_target

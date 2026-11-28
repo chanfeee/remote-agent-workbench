@@ -151,8 +151,7 @@ fn resolution_removes_only_matching_pending_prompts() -> serde_json::Result<()> 
 }
 
 #[test]
-fn controls_evict_oldest_entries_to_fit_both_budgets_and_keep_close() -> serde_json::Result<()>
-{
+fn controls_evict_oldest_entries_to_fit_both_budgets_and_keep_close() -> serde_json::Result<()> {
     let now = Instant::now();
     let mut replay = Replay::default();
     replay.push(

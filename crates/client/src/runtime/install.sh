@@ -29,6 +29,7 @@ reuse_target() {
     test -d "$RC_TARGET"
     test "$(cat "$RC_TARGET/.archive-sha256")" = "$RC_SHA256"
     (cd "$RC_TARGET" && sha256sum --check --quiet .files-sha256)
+    sync_path "$RC_ROOT/runtimes/codex"
     printf 'REMOTE_CODEX_RUNTIME_REUSED_V1\n'
 }
 if test -e "$RC_TARGET" || test -L "$RC_TARGET"; then

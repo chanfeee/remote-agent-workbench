@@ -26,8 +26,8 @@ pub(crate) struct Remote {
     pub(crate) access: ServerAccess,
     pub(crate) identity: Hello,
     pub(crate) profile: String,
-    reconnect: tokio::sync::Mutex<()>,
-    deferred_upgrade: AtomicBool,
+    reconnect: Arc<tokio::sync::Mutex<()>>,
+    deferred_upgrade: Arc<AtomicBool>,
 }
 
 impl Remote {
@@ -119,8 +119,22 @@ impl Remote {
             access,
             identity,
             profile,
-            reconnect: tokio::sync::Mutex::new(()),
-            deferred_upgrade: AtomicBool::new(false),
+            reconnect: Arc::default(),
+            deferred_upgrade: Arc::default(),
+        }
+    }
+
+    pub(crate) fn renamed(&self, name: &str) -> Self {
+        let mut server = self.server.clone();
+        server.name = name.into();
+        Self {
+            ssh: self.ssh.clone(),
+            server,
+            access: self.access.clone(),
+            identity: self.identity.clone(),
+            profile: self.profile.clone(),
+            reconnect: self.reconnect.clone(),
+            deferred_upgrade: self.deferred_upgrade.clone(),
         }
     }
 

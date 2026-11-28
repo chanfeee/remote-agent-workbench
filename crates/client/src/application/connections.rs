@@ -123,6 +123,19 @@ impl ConnectionPool {
         Ok(true)
     }
 
+    pub(super) async fn rename_cached(&self, server_id: &str, next_name: &str) {
+        let slot = self.lock_slots().get(server_id).cloned();
+        let Some(slot) = slot else { return };
+        let mut cached = slot.remote.lock().await;
+        if !slot.closing.load(Ordering::Acquire)
+            && let Some(remote) = cached
+                .as_ref()
+                .filter(|remote| remote.server.name != next_name)
+        {
+            *cached = Some(Arc::new(remote.renamed(next_name)));
+        }
+    }
+
     pub(crate) async fn evict_connection(&self, server_id: &str) -> Result<()> {
         let slot = {
             let mut slots = self.lock_slots();
@@ -183,9 +196,7 @@ impl State {
             remote.shutdown().await?;
             return Err(error);
         }
-        self.connections
-            .cache_connection(Arc::new(remote))
-            .await
+        self.connections.cache_connection(Arc::new(remote)).await
     }
 
     pub(super) async fn connect(&self, record: ConnectionRecord) -> Result<Arc<Remote>> {
@@ -202,9 +213,7 @@ impl State {
         let slot = self.connections.slot(&server_id)?;
         let mut cached = slot.remote.lock().await;
         self.ensure_open()?;
-        if self.connections.closed.load(Ordering::Acquire)
-            || slot.closing.load(Ordering::Acquire)
-        {
+        if self.connections.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
             return Err(ClientError::Argument("application client is closed"));
         }
         let recovered = crate::ssh::interaction::scope(
@@ -295,62 +304,166 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn replacing_a_deferred_connection_keeps_ssh_and_refreshes_hello() -> Result<()> {
+    async fn deferred_upgrade_reuses_ssh_during_concurrent_opens() -> Result<()> {
+        use crate::ssh::{ConnectOptions, SshTransport, TEST_SSH, test_executable};
+        use std::{fs, time::Duration};
+
         let directory = tempfile::tempdir()?;
-        let store = LocalStore::open(&directory.path().join("state")).await?;
-        let record = store
+        let root = directory.path();
+        let client = super::super::Client::open(super::super::ClientOptions {
+            data_dir: Some(root.join("store")),
+            ..Default::default()
+        })
+        .await?;
+        let state = &client.0;
+        let record = state
+            .store
             .save_connection(
                 &crate::connection::SshEndpoint::parse("fixture.invalid", None)?,
-                None,
+                Some("before-rename"),
             )
             .await?;
-        let ssh = Arc::new(crate::ssh::SshTransport::test_stub()?);
-        let hello = |build: &str| -> Result<Hello> {
-            Ok(serde_json::from_value(serde_json::json!({
-                "protocol": remote_codex_protocol::VERSION,
-                "identity": "fixture-installation",
-                "home": "/fixture",
-                "user": "fixture",
-                "version": "fixture",
-                "build_id": build,
-                "capabilities": [build],
-            }))?)
-        };
-        let remote = |build| -> Result<Remote> {
-            Ok(Remote::new(
-                ssh.clone(),
-                record.clone(),
-                Default::default(),
-                hello(build)?,
-                "fixture".into(),
-            ))
-        };
-        let old = Arc::new(remote("old")?);
-        assert!(!old.deferred_upgrade());
-        assert!(
-            old.retry_deferred_upgrade(&store)
-                .await
-                .map_err(ClientError::from)?
-                .is_none()
-        );
-        old.mark_deferred_upgrade();
-        assert!(old.deferred_upgrade());
-        let mut cached = Some(old.clone());
 
-        let (upgraded, hello) = replace_cached(&mut cached, Arc::new(remote("new")?));
+        let program = root.join("fake-ssh");
+        test_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+while test "$1" != --; do
+    case "$1" in
+        -S) socket=$2; shift ;;
+        -M) master=1 ;;
+    esac
+    shift
+done
+shift 2
+if test "${master:-0}" = 1; then
+    printf 'master\n' >> "${0%/*}/ssh-starts"
+    : > "$socket"
+    exec /bin/sleep 60
+fi
+test -f "$socket"
+case "$1" in
+    'sh -s'|'exec '*' relay') exec /bin/sh -c "$1" ;;
+    *) exit 1 ;;
+esac
+"#,
+        )?;
+        let service = root.join("service");
+        test_executable(
+            &service,
+            &format!(
+                r#"#!/bin/sh
+set -eu
+test "$1" = --state
+case "$3" in
+    ensure)
+        if test -f "$2/waiting"; then
+            : > "$2/ready"
+            printf '%s\n' '{{"status":"ready"}}'
+        else
+            : > "$2/waiting"
+            printf '%s\n' '{{"status":"waiting","details":{{"channels":1,"jobs":0}}}}'
+        fi ;;
+    relay)
+        IFS= read -r request
+        case "$request" in *'"method":"hello"'*) ;; *) exit 1 ;; esac
+        if test -f "$2/pause"; then
+            : > "$2/entered"
+            while ! test -f "$2/release"; do /bin/sleep 0.01; done
+        fi
+        build=old
+        if test -f "$2/ready"; then build=new; fi
+        printf '{{"type":"result","data":{{"protocol":{},"identity":"fixture-installation","home":"/fixture","user":"fixture","version":"fixture","build_id":"%s","capabilities":["command-approval-v1","session-permissions-v1","execution-recovery-v1","%s"]}}}}\n' "$build" "$build" ;;
+esac
+"#,
+                remote_codex_protocol::VERSION
+            ),
+        )?;
+        let access = crate::store::ServerAccess {
+            service_executable: Some(service.to_string_lossy().into_owned()),
+            service_root: Some(root.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
 
-        assert!(
-            cached
-                .as_ref()
-                .is_some_and(|remote| Arc::ptr_eq(&upgraded, remote))
-        );
-        assert!(Arc::ptr_eq(&old.ssh, &upgraded.ssh));
-        assert_eq!(hello.build_id, "new");
-        assert_eq!(hello.capabilities, ["new"]);
-        assert!(!upgraded.deferred_upgrade());
-        assert_eq!(old.identity.build_id, "old");
-        store.close().await;
-        Ok(())
+        TEST_SSH
+            .scope(program, async {
+                let ssh = Arc::new(
+                    SshTransport::connect_with(
+                        ConnectOptions {
+                            batch: true,
+                            ..Default::default()
+                        },
+                        &record.endpoint,
+                    )
+                    .await?,
+                );
+                let original = Arc::new(
+                    Remote::attach_shared(&state.store, record.clone(), access, ssh.clone(), true)
+                        .await?,
+                );
+                original.mark_deferred_upgrade();
+                state.connections.cache_connection(original.clone()).await?;
+
+                let (waiting, hello) = state.connect_with_hello(record.clone(), false).await?;
+                assert!(Arc::ptr_eq(&waiting, &original));
+                assert_eq!(hello.build_id, "old");
+                assert!(root.join("waiting").is_file());
+
+                client
+                    .servers()
+                    .update(&record.name, "after-rename", record.endpoint.host(), None)
+                    .await?;
+                let renamed = state
+                    .connections
+                    .cached_healthy(&record.id)
+                    .ok_or(ClientError::RemoteResponse)?;
+                assert_eq!(renamed.server.name, "after-rename");
+                assert!(Arc::ptr_eq(&renamed.ssh, &ssh));
+                assert!(renamed.deferred_upgrade());
+                let updated = state.store.find_connection("after-rename").await?;
+                let (a, b) = tokio::join!(
+                    state.connect_with_hello(updated.clone(), false),
+                    state.connect_with_hello(updated.clone(), false),
+                );
+                let (upgraded, hello) = a?;
+                assert!(Arc::ptr_eq(&upgraded, &b?.0));
+                assert!(Arc::ptr_eq(&upgraded.ssh, &ssh));
+                assert_eq!(upgraded.server.name, "after-rename");
+                assert!(!upgraded.deferred_upgrade());
+                assert_eq!(hello.build_id, "new");
+                assert!(hello.capabilities.iter().any(|value| value == "new"));
+                assert_eq!(fs::read_to_string(root.join("ssh-starts"))?, "master\n");
+
+                let slot = state.connections.slot(&record.id)?;
+                fs::write(root.join("pause"), [])?;
+                let (open, (eviction, release)) =
+                    tokio::time::timeout(Duration::from_secs(5), async {
+                        tokio::join!(state.connect_with_hello(updated, false), async {
+                            while !root.join("entered").exists() {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                            tokio::join!(state.connections.evict_connection(&record.id), async {
+                                while !slot.closing.load(Ordering::Acquire) {
+                                    tokio::task::yield_now().await;
+                                }
+                                fs::write(root.join("release"), [])
+                            })
+                        })
+                    })
+                    .await
+                    .map_err(|_| ClientError::Timeout)?;
+                release?;
+                eviction?;
+                assert!(matches!(
+                    open,
+                    Err(ClientError::Argument("connection was closed"))
+                ));
+                assert!(state.connections.cached_healthy(&record.id).is_none());
+                client.close().await;
+                Ok(())
+            })
+            .await
     }
 
     #[test]

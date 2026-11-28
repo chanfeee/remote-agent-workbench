@@ -1,6 +1,6 @@
 import type { SessionOpening } from '../chat/ConversationLoading';
 import { useEffect, useRef, useState } from 'react';
-import { call, failure, operationId } from '../bridge/client';
+import { call, failure, listen, operationId } from '../bridge/client';
 import type { CurrentWorkspace } from '../bridge/files';
 import { DraftStore } from '../chat/drafts/store';
 import { submitDraft, type DraftSubmission } from '../chat/drafts/submit';
@@ -155,14 +155,29 @@ export function useNavigation(
       if (epoch === selection.current) setBusy(false);
     }
   };
-  const invalidateServer = (server: string, nextName = server) => {
+  const forgetServer = (server: string, nextName: string | null) => {
     workspaces.forget(server);
     directoryFiles.invalidateServer(server);
-    files.invalidateServer(server);
     for (const [key, entry] of sessions.current) if (entry.server === server) sessions.current.delete(key);
+    if (nextName === null) drafts.forget(server);
     const current = currentView.current;
-    if (server !== nextName && (current.target?.server === server || current.server === server)) goHome();
+    if (
+      server !== nextName &&
+      (current.target?.server === server || current.server === server || opening?.target.server === server)
+    ) {
+      currentView.current = { target: null, server: undefined };
+      goHome();
+    }
   };
+  const invalidateServer = (server: string, nextName = server) => {
+    files.invalidateServer(server, nextName);
+    forgetServer(server, nextName);
+  };
+  useEffect(() =>
+    listen((event) => {
+      if (event.kind === 'server_invalidated') forgetServer(event.server, event.next_name);
+    }),
+  );
   const trustAndRetryOpening = async () => {
     if (opening?.phase !== 'failed' || opening.errorCode !== 'REMOTE_IDENTITY_CHANGED') return;
     const epoch = ++selection.current;
