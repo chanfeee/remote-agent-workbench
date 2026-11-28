@@ -54,8 +54,7 @@ export default defineConfig(({ mode }) => ({
             {
               name: 'monaco',
               test: /\/node_modules\/(?:monaco-editor|@monaco-editor)\//,
-              maxSize: 1_700_000,
-              entriesAware: true,
+              // Monaco has circular internals that break when Rolldown splits them across chunks.
             },
             { name: 'xterm', test: /\/node_modules\/@xterm\// },
             { name: 'markdown', test: /\/node_modules\/(?:react-markdown|remark-[^/]+|rehype-[^/]+|katex)\// },
