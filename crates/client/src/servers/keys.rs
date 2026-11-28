@@ -1,7 +1,7 @@
 use crate::{
     ClientError, Result,
     connection::SshEndpoint,
-    ssh::{SshTransport, quote},
+    ssh::{INSTALL_LOCK, SshTransport, quote},
     store::{LocalStore, ServerAccess, private_directory},
 };
 use std::path::Path;
@@ -77,7 +77,7 @@ pub(crate) async fn install(
         ));
     }
     let script = format!(
-        "RC_PUBLIC={}\nRC_REVOKE=0\n{}",
+        "RC_PUBLIC={}\nRC_REVOKE=0\n{INSTALL_LOCK}{}",
         quote(&public)?,
         include_str!("key.sh")
     );
@@ -118,7 +118,7 @@ pub(crate) async fn revoke(
     ssh.script(
         endpoint,
         &format!(
-            "RC_PUBLIC={}\nRC_REVOKE=1\n{}",
+            "RC_PUBLIC={}\nRC_REVOKE=1\n{INSTALL_LOCK}{}",
             quote(public)?,
             include_str!("key.sh")
         ),

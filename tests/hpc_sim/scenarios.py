@@ -4,7 +4,7 @@ import hashlib
 import shlex
 import uuid
 
-from linux_service_vm import DEFAULT_ARTIFACT, DEPLOY, Service, command, require
+from linux_service_vm import DEFAULT_ARTIFACT, DEPLOY_SCRIPT, Service, command, require
 
 from . import fixture
 from .cluster import BALANCER, Cluster, NODES, STATE_ROOT
@@ -24,7 +24,7 @@ def deploy(cluster, artifact):
         "",
     ])
     require(
-        command([*ssh, "sh -s"], bindings + DEPLOY.read_text()),
+        command([*ssh, "sh -s"], bindings + DEPLOY_SCRIPT),
         "REMOTE_CODEX_SERVICE_INSTALLED_V1", "SSH package deployment",
     )
     return f"{fixture.INSTALL}/runtimes/service/{digest}/remote-codex-server"

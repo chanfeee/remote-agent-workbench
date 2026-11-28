@@ -27,6 +27,8 @@ mod windows;
 
 pub(crate) use process::{Reader, SshProcess, Writer};
 
+pub(crate) const INSTALL_LOCK: &str = include_str!("ssh/install_lock.sh");
+
 pub(crate) struct SshTransport {
     options: ConnectOptions,
     closed: AtomicBool,

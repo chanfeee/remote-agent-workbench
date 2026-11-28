@@ -10,7 +10,9 @@ import subprocess
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-DEPLOY = ROOT / "crates/client/src/servers/deploy.sh"
+CLIENT_SOURCE = ROOT / "crates/client/src"
+DEPLOY_SCRIPT = ((CLIENT_SOURCE / "ssh/install_lock.sh").read_text()
+                 + (CLIENT_SOURCE / "servers/deploy.sh").read_text())
 DEFAULT_ARTIFACT = ROOT / "target/x86_64-unknown-linux-musl/release/remote-codex-server"
 DEFAULT_IMAGES = ("ubuntu:24.04", "almalinux:9")
 MOUNT = "/fixture-service"
@@ -60,7 +62,7 @@ def deploy(guest, root, digest, replacement=False):
         f"RC_HASH={shlex.quote(digest)}",
         'umask 077; mkdir -p "$RC_ROOT"; cp /fixture-service "$RC_INCOMING"',
         *(["printf '\\000' >> \"$RC_INCOMING\""] if replacement else []),
-        DEPLOY.read_text(),
+        DEPLOY_SCRIPT,
     ])
     require(command([*guest, "sh", "-s"], script), "REMOTE_CODEX_SERVICE_INSTALLED_V1", "package deployment")
     return f"{root}/runtimes/service/{digest}/remote-codex-server"
