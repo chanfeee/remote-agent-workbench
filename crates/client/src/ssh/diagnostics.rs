@@ -3,6 +3,14 @@ pub(super) fn failure_message(status: i32, detail: &str) -> String {
     truncate(&format!("SSH connection failed: {summary}"), 240)
 }
 
+pub(super) fn operation_error(status: i32, stderr: &[u8]) -> crate::ClientError {
+    let detail = strip_terminal_controls(&String::from_utf8_lossy(stderr));
+    if matches!(status, 75 | 255) || detail.trim().is_empty() {
+        return crate::ClientError::Ssh(status);
+    }
+    crate::ClientError::SshOperation(status, truncate(&summarize_lines(status, &detail), 180))
+}
+
 pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
     let detail = strip_terminal_controls(detail);
     let mut failures = Vec::new();
@@ -237,6 +245,31 @@ fn truncate(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operation_error_preserves_a_sanitized_diagnostic_and_error_class() {
+        let error = operation_error(
+            1,
+            b"\x1b[31mstat: Permission denied token=fixture-secret\x1b[0m",
+        );
+        assert_eq!(
+            error.to_string(),
+            "SSH operation failed (exit 1): stat: Permission denied token=<redacted>. The saved connection is available for retry"
+        );
+        assert_eq!(error.code(), "REMOTE_OPERATION_FAILED");
+        assert!(error.outcome_is_unknown());
+        assert!(!error.retryable());
+        assert_eq!(error.exit_code(), 7);
+        assert!(matches!(
+            operation_error(1, b"\n"),
+            crate::ClientError::Ssh(1)
+        ));
+        for status in [75, 255] {
+            let error = operation_error(status, b"fixture diagnostic");
+            assert!(matches!(error, crate::ClientError::Ssh(code) if code == status));
+            assert!(error.retryable());
+        }
+    }
 
     #[test]
     fn error_after_long_banner_and_benign_messages_is_preserved_and_redacted() {

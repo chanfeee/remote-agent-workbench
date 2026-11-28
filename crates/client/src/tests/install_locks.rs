@@ -26,6 +26,34 @@ fn package_installers_fail_on_writeback_errors_before_and_after_publish() -> std
     Ok(())
 }
 
+#[test]
+fn service_installer_explains_private_directory_and_checksum_failures() -> std::io::Result<()> {
+    let script = include_str!("../servers/deploy.sh");
+    for (setup, expected) in [
+        (
+            "chmod 755 \"$RC_ROOT/runtimes\"",
+            "RAW service directory must have mode 700",
+        ),
+        (
+            "printf damaged >> \"$RC_INCOMING\"",
+            "RAW service upload checksum verification failed",
+        ),
+    ] {
+        let home = tempfile::tempdir()?;
+        let output = fixture_command(home.path(), "service")
+            .args(["-c", &format!("{FIXTURE}\n{setup}\n{script}")])
+            .env("RC_TEST_TARGET_PARENT", "root/runtimes/service")
+            .env("RC_TEST_STAGE_PREFIX", ".stage")
+            .output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert!(!home.path().join("sync-calls").exists());
+    }
+    Ok(())
+}
+
 fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std::io::Result<()> {
     for (fixture, script, target_parent, stage_prefix, success_marker) in [
         (

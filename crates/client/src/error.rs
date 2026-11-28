@@ -34,6 +34,8 @@ pub enum ClientError {
     Unsupported(&'static str),
     #[error("SSH operation failed (exit {0}); the saved connection is available for retry")]
     Ssh(i32),
+    #[error("SSH operation failed (exit {0}): {1}. The saved connection is available for retry")]
+    SshOperation(i32, String),
     #[error("operation timed out; remote outcome must be inspected before retrying")]
     Timeout,
     #[error("invalid remote response")]
@@ -84,7 +86,7 @@ impl ClientError {
             Self::Unsupported(_) => "UNSUPPORTED_CAPABILITY",
             Self::Ssh(255) => "SSH_FAILED",
             Self::Ssh(75) => "REMOTE_BUSY",
-            Self::Ssh(_) => "REMOTE_OPERATION_FAILED",
+            Self::Ssh(_) | Self::SshOperation(..) => "REMOTE_OPERATION_FAILED",
             Self::Timeout => "OPERATION_TIMEOUT",
             Self::RemoteResponse => "INVALID_REMOTE_RESPONSE",
             Self::Integrity => "INTEGRITY_MISMATCH",
@@ -113,7 +115,12 @@ impl ClientError {
         }
         matches!(
             self,
-            Self::Storage(_) | Self::Io(_) | Self::Ssh(_) | Self::Timeout | Self::RemoteResponse
+            Self::Storage(_)
+                | Self::Io(_)
+                | Self::Ssh(_)
+                | Self::SshOperation(..)
+                | Self::Timeout
+                | Self::RemoteResponse
         )
     }
 

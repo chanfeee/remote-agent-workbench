@@ -122,7 +122,7 @@ impl SshTransport {
                 tokio::try_join!(send, capture::bounded(stdout), capture::bounded(stderr))?;
             let code = process.wait().await?;
             if code != 0 {
-                return Err(ClientError::Ssh(code));
+                return Err(diagnostics::operation_error(code, &diagnostic));
             }
             if !diagnostic.is_empty() {
                 eprint!("{}", String::from_utf8_lossy(&diagnostic));

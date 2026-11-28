@@ -31,9 +31,11 @@ pub(super) async fn install(
         .script(
             endpoint,
             &format!(
-                "set -eu\numask 077; test ! -L {}; mkdir -p {}; test \"$(stat -c %u:%a {})\" = \"$(id -u):700\"; if test -f {}; then sha256sum {}; fi\n",
-                quote(root)?,
-                quote(root)?,
+                "set -eu\nRC_ROOT={}\numask 077\n\
+                 test ! -L \"$RC_ROOT\" || {{ echo 'RAW service data directory must not be a symbolic link' >&2; exit 1; }}\n\
+                 mkdir -p \"$RC_ROOT\"\n\
+                 test \"$(stat -c %u:%a \"$RC_ROOT\")\" = \"$(id -u):700\" || {{ echo 'RAW service data directory must be owned by the SSH user and have mode 700' >&2; exit 1; }}\n\
+                 if test -f {}; then sha256sum {}; fi\n",
                 quote(root)?,
                 quote(&program)?,
                 quote(&program)?
