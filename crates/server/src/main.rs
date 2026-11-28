@@ -1,7 +1,16 @@
 use clap::{Parser, Subcommand};
+use nix::{
+    errno::Errno,
+    fcntl::{Flock, FlockArg},
+};
 use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, paths, service::Service};
-use std::{path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    fs::File,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{
     net::{UnixListener, UnixStream},
     process::Command,
@@ -57,9 +66,7 @@ async fn run(args: Args) -> Result<()> {
     let socket = paths::socket(&root)?;
     match args.command {
         Action::Serve => {
-            let lock = paths::file(&root.join("service.lock"))?;
-            let _lock = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusiveNonblock)
-                .map_err(|_| fault("another remote service owns this installation"))?;
+            let _lock = service_lock(&root, &socket)?;
             if socket.exists() {
                 std::fs::remove_file(&socket)
                     .map_err(|_| fault("cannot replace stale service socket"))?;
@@ -160,6 +167,23 @@ async fn run(args: Args) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn service_lock(root: &Path, socket: &Path) -> Result<Flock<File>> {
+    let file = paths::file(&root.join("service.lock"))?;
+    let lock = match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+        Err((_, Errno::ENOSYS | Errno::EOPNOTSUPP)) => Flock::lock(
+            paths::file(&socket.with_extension("lock"))?,
+            FlockArg::LockExclusiveNonblock,
+        ),
+        result => result,
+    };
+    lock.map_err(|(_, error)| match error {
+        Errno::EAGAIN => fault("another remote service owns this installation"),
+        _ => fault(&format!(
+            "cannot lock remote service installation ({error})"
+        )),
+    })
 }
 
 fn fault(message: &str) -> Fault {

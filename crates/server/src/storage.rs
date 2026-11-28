@@ -9,8 +9,11 @@ pub(crate) use execution::{Dispatch, Operation};
 use crate::{Checked, Result, paths};
 use remote_codex_protocol::{Fault, RemoteConfig};
 use sqlx::{
-    SqlitePool,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+    Connection, Sqlite, SqliteConnection, SqlitePool, Transaction,
+    sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqliteLockingMode, SqlitePoolOptions,
+        SqliteSynchronous,
+    },
 };
 use std::{path::Path, time::Duration};
 
@@ -24,25 +27,25 @@ pub struct Store {
 
 impl Store {
     pub async fn open(root: &Path) -> Result<Self> {
+        Self::open_with_options(root, SqliteConnectOptions::new()).await
+    }
+
+    async fn open_with_options(root: &Path, options: SqliteConnectOptions) -> Result<Self> {
         paths::private(root)?;
         let path = root.join("execution.sqlite3");
         paths::file(&path)?;
         preflight::check(&path).await?;
-        let options = SqliteConnectOptions::new()
+        let options = options
             .filename(path)
-            .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
             .foreign_keys(true)
             .busy_timeout(Duration::from_secs(3));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(options)
-            .await
-            .checked("STORAGE_ERROR", "cannot open remote database")?;
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot initialize remote database")?;
+        let (pool, mut tx) = match begin_database(options.clone(), SqliteJournalMode::Wal).await {
+            Ok(Some(database)) => database,
+            Ok(None) => begin_delete(options).await?,
+            Err(error) if wal_unavailable(&error) => begin_delete(options).await?,
+            Err(error) => return Err(database_start_error(error)),
+        };
         let version: i64 = sqlx::query_scalar("PRAGMA user_version")
             .fetch_one(&mut *tx)
             .await
@@ -195,5 +198,98 @@ impl Store {
 
     pub async fn complete_operation(&self, id: &str, result: &serde_json::Value) -> Result<()> {
         execution::write_operation_result(&self.pool, id, result, None).await
+    }
+}
+
+type OpenDatabase = (SqlitePool, Transaction<'static, Sqlite>);
+
+async fn begin_database(
+    options: SqliteConnectOptions,
+    journal: SqliteJournalMode,
+) -> sqlx::Result<Option<OpenDatabase>> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(options.journal_mode(journal))
+        .await?;
+    let opened = async {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        // SQLite can decline a journal mode without returning an error.
+        let actual: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(&mut *tx)
+            .await?;
+        Ok((actual.parse::<SqliteJournalMode>()? == journal).then_some(tx))
+    }
+    .await;
+    if let Ok(Some(tx)) = opened {
+        return Ok(Some((pool, tx)));
+    }
+    pool.close().await;
+    opened.map(|_| None)
+}
+
+async fn begin_delete(options: SqliteConnectOptions) -> Result<OpenDatabase> {
+    // WAL may already be recorded in the database header. Switch modes with
+    // one exclusive connection so SQLite can read WAL without a shared mapping.
+    SqliteConnection::connect_with(
+        &options
+            .clone()
+            .locking_mode(SqliteLockingMode::Exclusive)
+            .journal_mode(SqliteJournalMode::Delete),
+    )
+    .await
+    .map_err(database_start_error)?
+    .close()
+    .await
+    .map_err(database_start_error)?;
+    begin_database(options, SqliteJournalMode::Delete)
+        .await
+        .map_err(database_start_error)?
+        .ok_or_else(|| Fault::new("STORAGE_ERROR", "SQLite did not enter DELETE journal mode"))
+}
+
+fn wal_unavailable(error: &sqlx::Error) -> bool {
+    const SQLITE_IOERR: i32 = 10;
+    const SQLITE_PROTOCOL: i32 = 15;
+    error
+        .as_database_error()
+        .and_then(|error| error.code()?.parse::<i32>().ok())
+        .is_some_and(|code| matches!(code & 0xff, SQLITE_IOERR | SQLITE_PROTOCOL))
+}
+
+fn database_start_error(error: sqlx::Error) -> Fault {
+    Fault::new(
+        "STORAGE_ERROR",
+        &format!("cannot initialize remote database ({error})"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn delete_fallback_preserves_identity_and_schema() -> Result<()> {
+        let directory = tempfile::tempdir().checked("IO_ERROR", "cannot create test directory")?;
+        let root = directory.path().join("state");
+        // SQLite's dotfile VFS has no shared-memory methods for WAL.
+        let options = SqliteConnectOptions::new().vfs("unix-dotfile");
+        let store = Store::open_with_options(&root, options.clone()).await?;
+        let identity = store.identity.clone();
+        store.pool.close().await;
+
+        let reopened = Store::open_with_options(&root, options).await?;
+        let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(&reopened.pool)
+            .await
+            .checked("STORAGE_ERROR", "cannot read journal mode")?;
+        let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+            .fetch_one(&reopened.pool)
+            .await
+            .checked("STORAGE_ERROR", "cannot read schema version")?;
+        assert_eq!(mode, "delete");
+        assert_eq!(version, 3);
+        assert_eq!(reopened.identity, identity);
+        reopened.pool.close().await;
+        Ok(())
     }
 }
