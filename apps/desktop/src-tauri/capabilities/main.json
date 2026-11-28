@@ -12,6 +12,7 @@
     "allow-server-authentication",
     "allow-catalog",
     "allow-server-save",
+    "allow-server-trust-identity",
     "allow-server-remove",
     "allow-server-config",
     "allow-workspace-open",

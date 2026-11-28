@@ -33,9 +33,11 @@ export function ServerDialog({
   const [serviceDataDir, setServiceDataDir] = useState('');
   const [sessionSyncEnabled, setSessionSyncEnabled] = useState(false);
   const [sessionSyncDir, setSessionSyncDir] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<'save' | 'trust' | null>(null);
   const [error, setError] = useState('');
+  const [reboundSessions, setReboundSessions] = useState<number | null>(null);
   const [config, setConfig] = useState<ConfigReport | null>(null);
+  const busy = pending !== null;
   useEffect(() => {
     if (server)
       void call('server_config', { name: server.name, updates: null, revision: null })
@@ -62,7 +64,7 @@ export function ServerDialog({
   }, [server]);
   const submit = async () => {
     if (busy || (server && !config)) return;
-    setBusy(true);
+    setPending('save');
     setError('');
     const settings = serverSettingsChanges(
       {
@@ -101,7 +103,21 @@ export function ServerDialog({
     } catch (error) {
       setError(failure(error).message);
     } finally {
-      setBusy(false);
+      setPending(null);
+    }
+  };
+  const trustIdentity = async () => {
+    if (!server || busy) return;
+    setPending('trust');
+    setError('');
+    setReboundSessions(null);
+    try {
+      const result = await call('server_trust_identity', { name: server.name, operationId: operationId() });
+      setReboundSessions(result.rebound_sessions);
+    } catch (error) {
+      setError(failure(error).message);
+    } finally {
+      setPending(null);
     }
   };
   const savedSyncEnabled = config?.items.find((item) => item.key === 'session_sync.enabled')?.value === true;
@@ -111,6 +127,7 @@ export function ServerDialog({
       title={server ? `Server settings · ${server.name}` : 'Add server'}
       description="Connect a remote execution environment over SSH."
       onClose={onClose}
+      closeDisabled={pending === 'trust'}
     >
       <form
         onSubmit={(event) => {
@@ -226,11 +243,15 @@ export function ServerDialog({
         </label>
         <label className="field">
           <span>
-            Remote service data directory <small>Private absolute path on the remote host’s local disk.</small>
+            Remote service data directory{' '}
+            <small>
+              Optional private absolute path. Defaults to ~/.local/share/remote-codex. Shared cluster storage is
+              supported.
+            </small>
           </span>
           <input
             value={serviceDataDir}
-            placeholder="/var/tmp/remote-codex-user"
+            placeholder="~/.local/share/remote-codex"
             onChange={(event) => setServiceDataDir(event.target.value)}
           />
         </label>
@@ -302,13 +323,28 @@ export function ServerDialog({
           />
         </label>
         {server && <ServerAuthentication name={server.name} />}
+        {server && (
+          <div className="field">
+            <p className="muted">
+              If you expected this server to change, verify it over SSH and rebind its saved sessions.
+            </p>
+            <button type="button" disabled={busy} onClick={() => void trustIdentity()}>
+              {pending === 'trust' ? 'Verifying remote identity…' : 'Trust remote identity'}
+            </button>
+            {reboundSessions !== null && (
+              <p role="status">
+                Trusted remote identity (rebound {reboundSessions} {reboundSessions === 1 ? 'session' : 'sessions'})
+              </p>
+            )}
+          </div>
+        )}
         <ErrorText message={error} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={onClose}>
             Cancel
           </button>
           <button className="primary" disabled={busy || Boolean(server && !config)}>
-            {busy ? (server ? 'Saving…' : 'Connecting…') : server ? 'Save settings' : 'Add server'}
+            {pending === 'save' ? (server ? 'Saving…' : 'Connecting…') : server ? 'Save settings' : 'Add server'}
           </button>
         </div>
       </form>

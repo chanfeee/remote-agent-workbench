@@ -21,6 +21,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "server_authentication",
     "catalog",
     "server_save",
+    "server_trust_identity",
     "server_remove",
     "server_config",
     "session_sync_list",

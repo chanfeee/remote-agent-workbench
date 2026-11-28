@@ -92,6 +92,7 @@ pub fn run() {
             commands::authentication::server_authentication,
             commands::catalog::catalog,
             commands::catalog::server_save,
+            commands::catalog::server_trust_identity,
             commands::catalog::server_remove,
             commands::catalog::server_config,
             commands::session_sync::session_sync_list,

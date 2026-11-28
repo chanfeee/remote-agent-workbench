@@ -143,6 +143,21 @@ pub(crate) async fn server_save(
     result
 }
 #[tauri::command]
+pub(crate) async fn server_trust_identity(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    operation_id: String,
+    name: String,
+) -> Result<TrustedIdentity> {
+    let context = state.window(&window)?;
+    let result = operation(&context, operation_id, async {
+        Ok(context.client.servers().trust_identity(&name).await?)
+    })
+    .await;
+    state.changed();
+    result
+}
+#[tauri::command]
 pub(crate) async fn server_remove(
     window: WebviewWindow,
     state: State<'_, AppState>,

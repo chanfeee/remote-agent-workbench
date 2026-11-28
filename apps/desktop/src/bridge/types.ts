@@ -37,6 +37,11 @@ export interface Server {
   name: string;
   endpoint: { host: string; user: string | null; port: number | null };
 }
+export interface TrustedIdentity {
+  server: string;
+  identity: string;
+  rebound_sessions: number;
+}
 export interface Workspace {
   server_id: string;
   server: string;

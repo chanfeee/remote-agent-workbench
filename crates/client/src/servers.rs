@@ -37,10 +37,10 @@ pub(crate) struct AddServer<'a> {
 /// Prepare a saved environment, including retries after incomplete initialization.
 pub(crate) async fn ensure(
     store: &LocalStore,
-    directory: &Path,
     record: crate::store::ConnectionRecord,
     ssh_config: Option<PathBuf>,
     interactive: bool,
+    verify_identity: bool,
     bundle: ServerBundle<'_>,
     progress: impl Fn(PrepareEvent),
 ) -> Result<Remote> {
@@ -59,7 +59,15 @@ pub(crate) async fn ensure(
         &record.endpoint,
     )
     .await?;
-    prepare::environment(store, directory, record, ssh, bundle, None, progress).await
+    prepare::environment(
+        store,
+        record,
+        ssh,
+        bundle,
+        prepare::Environment::Connect { verify_identity },
+        progress,
+    )
+    .await
 }
 
 pub(crate) async fn add(
@@ -121,11 +129,13 @@ pub(crate) async fn add(
     let record = store.connection_by_id(&record.id).await?;
     prepare::environment(
         store,
-        directory,
         record,
         ssh,
         bundle,
-        Some(request.codex_version),
+        prepare::Environment::Setup {
+            directory,
+            version: request.codex_version,
+        },
         progress,
     )
     .await

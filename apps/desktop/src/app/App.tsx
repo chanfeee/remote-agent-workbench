@@ -223,7 +223,12 @@ function WorkspaceApp({
                   </header>
                 )}
                 {nav.opening ? (
-                  <ConversationLoading opening={nav.opening} onRetry={nav.retryOpening} onBack={nav.backFromOpening} />
+                  <ConversationLoading
+                    opening={nav.opening}
+                    onRetry={nav.retryOpening}
+                    onTrustAndRetry={() => void nav.trustAndRetryOpening()}
+                    onBack={nav.backFromOpening}
+                  />
                 ) : nav.draftKey ? (
                   <DraftChat
                     key={nav.draftKey}

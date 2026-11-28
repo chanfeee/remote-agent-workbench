@@ -9,14 +9,18 @@ use crate::{
 };
 use std::path::Path;
 
+pub(super) enum Environment<'a> {
+    Setup { directory: &'a Path, version: &'a str },
+    Connect { verify_identity: bool },
+}
+
 /// Server setup prepares the selected Codex; ordinary SSH connections only ensure the service.
 pub(super) async fn environment(
     store: &LocalStore,
-    directory: &Path,
     mut record: ConnectionRecord,
     ssh: SshTransport,
     bundle: ServerBundle<'_>,
-    version: Option<&str>,
+    mode: Environment<'_>,
     progress: impl Fn(PrepareEvent),
 ) -> Result<Remote> {
     if bundle.bytes.is_empty() {
@@ -24,10 +28,10 @@ pub(super) async fn environment(
             "service bundle missing; use a packaged remote-codex distribution",
         ));
     }
-    let verify = version.is_some();
     let snapshot = store.config_snapshot(&record.id).await?;
     let data_dir = snapshot.effective.service_data_dir();
-    if let Some(version) = version {
+    let setup = matches!(mode, Environment::Setup { .. });
+    if let Environment::Setup { directory, version } = mode {
         if let Some(path) = snapshot.effective.remote_codex_path() {
             runtime::verify_installed(&ssh, &record.endpoint, path, version, &progress).await?;
         } else {
@@ -60,7 +64,7 @@ pub(super) async fn environment(
         start::ensure(&ssh, &record.endpoint, program, root).await
     };
     let mut access = store.server_access(&record.id).await?;
-    let needs_install = verify
+    let needs_install = setup
         || access.service_root.is_none()
         || !access
             .service_executable
@@ -88,7 +92,12 @@ pub(super) async fn environment(
         access = store.server_access(&record.id).await?;
         start_service(&access).await?
     };
-    let remote = Remote::attach(store, record, access, ssh).await?;
+    let remote = match mode {
+        Environment::Connect { verify_identity: false } => {
+            Remote::attach_with(store, record, access, ssh, false).await?
+        }
+        _ => Remote::attach(store, record, access, ssh).await?,
+    };
     if deferred {
         progress(PrepareEvent::Stage(PrepareStage::UseRunningService));
     }

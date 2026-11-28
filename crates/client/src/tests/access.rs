@@ -1,5 +1,6 @@
 use crate::{
     connection::SshEndpoint,
+    session::{Session, SessionBinding},
     store::{LocalStore, Revision},
 };
 use std::path::Path;
@@ -122,6 +123,91 @@ async fn service_data_dir_redirects_failed_setup_and_preserves_a_verified_instal
     assert_eq!(
         store.server_access(&id).await?.service_root.as_deref(),
         Some(state)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn trusting_remote_identity_rebinds_only_the_selected_server()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let store = LocalStore::open(&root.path().join("state")).await?;
+    let first = store
+        .save_connection(&SshEndpoint::parse("dev", None)?, Some("dev"))
+        .await?;
+    let second = store
+        .save_connection(&SshEndpoint::parse("test", None)?, Some("test"))
+        .await?;
+    for server in [&first, &second] {
+        store
+            .set_service_installation(&server.id, "/service", "/state", Revision { saved: 0 })
+            .await?;
+        store
+            .acknowledge_config(&server.id, 1, "old-identity", "/state")
+            .await?;
+    }
+    let mut binding = SessionBinding {
+        server_id: first.id.clone(),
+        remote_identity: "old-identity".into(),
+        environment_id: "dev".into(),
+        codex_home: "/local/.codex".into(),
+        codex_version: "0.153.4".into(),
+        execution_mode: "sandboxed".into(),
+        revision: 1,
+        session: Session {
+            id: "saved".into(),
+            title: "Saved session".into(),
+            cwd: "/workspace".into(),
+            created_at: 1,
+            updated_at: 2,
+            archived: false,
+            state: "idle".into(),
+        },
+    };
+    store.save_session(&binding).await?;
+    binding.session.id = "archived".into();
+    binding.session.archived = true;
+    store.save_session(&binding).await?;
+    binding.server_id = second.id.clone();
+    binding.session.id = "other".into();
+    store.save_session(&binding).await?;
+
+    assert_eq!(
+        store
+            .trust_remote_identity(&first.id, "new-identity", "/unused-root")
+            .await?,
+        2
+    );
+    let access = store.server_access(&first.id).await?;
+    assert_eq!(access.remote_identity.as_deref(), Some("new-identity"));
+    assert_eq!(access.service_root.as_deref(), Some("/state"));
+    assert_eq!(access.health, "ready");
+    for id in ["saved", "archived"] {
+        let rebound = store.session_binding(id).await?;
+        assert_eq!(rebound.remote_identity, "new-identity");
+        assert_eq!(rebound.session.title, "Saved session");
+        assert_eq!(rebound.session.archived, id == "archived");
+    }
+    assert_eq!(
+        store.session_binding("other").await?.remote_identity,
+        "old-identity"
+    );
+    assert_eq!(
+        store.server_access(&second.id).await?.remote_identity.as_deref(),
+        Some("old-identity")
+    );
+    store
+        .acknowledge_config(&first.id, 2, "new-identity", "/state")
+        .await?;
+    assert_eq!(
+        store.server_access(&first.id).await?.applied_revision,
+        Some(2)
+    );
+    assert_eq!(
+        store
+            .trust_remote_identity(&first.id, "new-identity", "/state")
+            .await?,
+        0
     );
     Ok(())
 }

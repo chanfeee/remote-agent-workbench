@@ -98,6 +98,36 @@ impl LocalStore {
         Ok(())
     }
 
+    pub(crate) async fn trust_remote_identity(
+        &self,
+        id: &str,
+        identity: &str,
+        root: &str,
+    ) -> Result<u64> {
+        let mut tx = self.access_write(id).await?;
+        sqlx::query(
+            "UPDATE server_access SET remote_identity=?,service_root=coalesce(service_root,?),
+             health='ready',checked_at=unixepoch() WHERE server=?",
+        )
+        .bind(identity)
+        .bind(root)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        let rebound_sessions = sqlx::query(
+            "UPDATE local_sessions SET record=json_set(record,'$.remote_identity',?),updated_at=unixepoch()
+             WHERE server=? AND coalesce(json_extract(record,'$.remote_identity'),'')<>?",
+        )
+        .bind(identity)
+        .bind(id)
+        .bind(identity)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(rebound_sessions)
+    }
+
     pub(crate) async fn acknowledge_config(
         &self,
         id: &str,

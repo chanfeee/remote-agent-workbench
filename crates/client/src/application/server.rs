@@ -14,6 +14,13 @@ pub struct ServerSummary {
     pub endpoint: SshEndpoint,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct TrustedIdentity {
+    pub server: String,
+    pub identity: String,
+    pub rebound_sessions: u64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ServerList {
     pub servers: Vec<ServerSummary>,
@@ -140,6 +147,52 @@ impl ServerService {
         let record = summary(remote.server.clone());
         state.cache_connection(remote).await?;
         Ok(record)
+    }
+
+    pub async fn trust_identity(&self, name: &str) -> Result<TrustedIdentity> {
+        let state = &self.client.0;
+        state.ensure_open()?;
+        let record = state.store.find_connection(name).await?;
+        let _lock = crate::workspace_lock::WorkspaceLock::acquire(
+            &state.directory,
+            &record.id,
+            None,
+            true,
+        )?;
+        state.connections.evict_connection(&record.id).await?;
+        let remote = crate::ssh::interaction::scope(
+            state.options.authentication.clone(),
+            servers::ensure(
+                &state.store,
+                record,
+                state.options.ssh_config.clone(),
+                state.options.interactive,
+                false,
+                state.bundle(),
+                |event| state.progress(event),
+            ),
+        )
+        .await?;
+        let root = remote
+            .access
+            .service_root
+            .as_deref()
+            .ok_or(ClientError::RemoteResponse)?;
+        let rebound_sessions = state
+            .store
+            .trust_remote_identity(&remote.server.id, &remote.identity.identity, root)
+            .await?;
+        let trusted = TrustedIdentity {
+            server: remote.server.name.clone(),
+            identity: remote.identity.identity.clone(),
+            rebound_sessions,
+        };
+        state.progress(crate::progress::PrepareEvent::Stage(
+            crate::progress::PrepareStage::Synchronize,
+        ));
+        remote.synchronize(&state.store).await?;
+        state.cache_connection(remote).await?;
+        Ok(trusted)
     }
 
     pub async fn remove(&self, name: &str, revoke_key: bool) -> Result<()> {

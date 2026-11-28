@@ -9,17 +9,21 @@ export interface SessionOpening {
   title: string;
   phase: 'opening' | 'history' | 'failed';
   error: string | null;
+  errorCode?: string | null;
 }
 export function ConversationLoading({
   opening,
   onRetry,
+  onTrustAndRetry,
   onBack,
 }: {
   opening: SessionOpening;
   onRetry: () => void;
+  onTrustAndRetry: () => void;
   onBack: () => void;
 }) {
   const failed = opening.phase === 'failed';
+  const identityChanged = opening.errorCode === 'REMOTE_IDENTITY_CHANGED';
   return (
     <section
       className={`chat ${styles.root}`}
@@ -32,10 +36,13 @@ export function ConversationLoading({
           <AlertCircle size={20} aria-hidden="true" />
           <h2>Couldn’t open this conversation</h2>
           <p>{opening.error}</p>
+          {identityChanged && (
+            <p>Trust the new identity only if you expected this server to change. This rebinds its saved sessions.</p>
+          )}
           <div className="actions">
             <button onClick={onBack}>Back</button>
-            <button className="primary" onClick={onRetry}>
-              Retry
+            <button className="primary" onClick={identityChanged ? onTrustAndRetry : onRetry}>
+              {identityChanged ? 'Trust new identity & retry' : 'Retry'}
             </button>
           </div>
         </div>

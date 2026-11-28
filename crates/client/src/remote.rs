@@ -53,6 +53,16 @@ impl Remote {
         access: ServerAccess,
         ssh: SshTransport,
     ) -> Result<Self> {
+        Self::attach_with(store, server, access, ssh, true).await
+    }
+
+    pub(crate) async fn attach_with(
+        store: &LocalStore,
+        server: ConnectionRecord,
+        access: ServerAccess,
+        ssh: SshTransport,
+        verify_identity: bool,
+    ) -> Result<Self> {
         let profile = format!("{}/{}", store.installation_id().await?, server.id);
         let identity: Hello = {
             let mut channel = Channel::open(&ssh, &server, &access).await?;
@@ -65,10 +75,11 @@ impl Remote {
             return Err(ClientError::RemoteFault("SERVICE_UPDATE_REQUIRED".into(),
                 "running service is incompatible; finish active work and reconnect to apply the prepared update".into(), false));
         }
-        if access
-            .remote_identity
-            .as_ref()
-            .is_some_and(|old| old != &identity.identity)
+        if verify_identity
+            && access
+                .remote_identity
+                .as_ref()
+                .is_some_and(|old| old != &identity.identity)
         {
             return Err(ClientError::RemoteFault("REMOTE_IDENTITY_CHANGED".into(), "remote installation identity changed; verify the server before using saved sessions".into(), false));
         }

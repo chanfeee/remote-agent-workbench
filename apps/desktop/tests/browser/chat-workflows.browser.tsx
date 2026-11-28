@@ -250,6 +250,7 @@ it('shows failed conversation-opening actions without opening another window', a
         error: 'Fixture cannot open',
       }}
       onRetry={retry}
+      onTrustAndRetry={vi.fn()}
       onBack={back}
     />,
   );

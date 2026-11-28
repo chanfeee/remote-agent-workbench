@@ -64,7 +64,7 @@ pub use notice::{ClientNotice, NoticeHandler};
 pub use remote_codex_core::session::{
     ApprovalDecision, CachedSession, HistoryPage, Session, SessionEvent, SessionSettings,
 };
-pub use server::{AddServer, ServerList, ServerService, ServerSummary};
+pub use server::{AddServer, ServerList, ServerService, ServerSummary, TrustedIdentity};
 pub use session::{OpenSession, PreparedSession, ProjectTrust, SessionService};
 pub use session_sync::{
     SessionSyncEntry, SessionSyncService, SessionSyncState, SyncedSessionManifest,

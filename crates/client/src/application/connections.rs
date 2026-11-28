@@ -230,10 +230,10 @@ impl State {
             self.options.authentication.clone(),
             crate::servers::ensure(
                 &self.store,
-                &self.directory,
                 record,
                 self.options.ssh_config.clone(),
                 self.options.interactive,
+                true,
                 self.bundle(),
                 |event: PrepareEvent| self.progress(event),
             ),

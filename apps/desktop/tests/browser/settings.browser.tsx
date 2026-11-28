@@ -46,6 +46,7 @@ it('validates required server fields and saves a direct connection without a pro
   const saved = vi.fn();
   invoke.mockResolvedValue(undefined);
   render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
+  await expect.element(page.getByRole('button', { name: 'Trust remote identity' })).not.toBeInTheDocument();
   const add = page.getByRole('button', { name: 'Add server' });
   await add.click();
   expect(invoke).not.toHaveBeenCalled();
@@ -120,4 +121,26 @@ it('loads existing server settings, locks identity fields, and saves a revision-
     updates: [['reconnect.max_attempts', '5']],
     revision: 7,
   });
+});
+
+it('trusts the saved server and shows the session count beside the updated service data guidance', async () => {
+  invoke.mockImplementation(async (command) => {
+    if (command === 'server_config') return { saved_revision: 7, applied_revision: 7, items: [] };
+    if (command === 'server_authentication') return { identity: null, password_saved: false };
+    if (command === 'server_trust_identity')
+      return { server: server.name, identity: 'new-identity', rebound_sessions: 2 };
+    throw new Error('Unexpected mock bridge command: ' + command);
+  });
+  const saved = vi.fn();
+  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
+  const dataDir = page.getByRole('textbox', { name: /^Remote service data directory/ });
+  await expect.element(dataDir).toHaveAttribute('placeholder', '~/.local/share/remote-codex');
+  await expect.element(page.getByText(/Shared cluster storage is supported/)).toBeVisible();
+  await page.getByRole('button', { name: 'Trust remote identity' }).click();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Trusted remote identity (rebound 2 sessions)');
+  expect(invoke).toHaveBeenLastCalledWith('server_trust_identity', {
+    name: server.name,
+    operationId: expect.any(String),
+  });
+  expect(saved).not.toHaveBeenCalled();
 });

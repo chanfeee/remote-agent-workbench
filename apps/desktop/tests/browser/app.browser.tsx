@@ -70,6 +70,8 @@ beforeEach(() => {
           return opened.snapshot;
         case 'workspace_open':
           return { id: 'workspace', server: server.name, path: workspace.path };
+        case 'server_trust_identity':
+          return { server: server.name, identity: 'new-identity', rebound_sessions: 1 };
         case 'file_context_open':
           return { id: 'files', server: server.name, path: args?.path ?? '/', kind: 'server' };
         case 'file_list':
@@ -319,7 +321,7 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
   expect(bridge.invoke.mock.calls.some(([name]) => name === 'new_window')).toBe(false);
 });
 
-it('activates the composer after a successful retry while history is still loading', async () => {
+it('trusts the new server identity before retrying and activates the composer while history loads', async () => {
   let rejectHistory!: (error: Error) => void;
   readHistory.mockImplementationOnce(
     () =>
@@ -327,12 +329,15 @@ it('activates the composer after a successful retry while history is still loadi
         rejectHistory = reject;
       }),
   );
-  openSession.mockRejectedValueOnce(new Error('Fixture session disconnected'));
+  openSession.mockRejectedValueOnce({ code: 'REMOTE_IDENTITY_CHANGED', message: 'Fixture identity changed' });
   await openSavedSession();
-  await expect.element(page.getByText('Fixture session disconnected', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect.element(page.getByText('Fixture identity changed', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Trust new identity & retry', exact: true }).click();
   await expect.element(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible();
-  expect(openSession).toHaveBeenCalledTimes(2);
+  const trusted = bridge.invoke.mock.calls.find(([command]) => command === 'server_trust_identity');
+  expect(trusted?.[1].name).toBe(server.name);
+  const commands = bridge.invoke.mock.calls.map(([command]) => command);
+  expect(commands.join(' ')).toContain('session_open server_trust_identity catalog session_open');
   expect(bridge.invoke).toHaveBeenCalledWith('session_history', { id: 'saved-session', cursor: null });
   await expect.element(page.getByText('Loading history…', { exact: true })).toBeVisible();
   await expect.element(page.getByText('What would you like to work on?')).not.toBeInTheDocument();

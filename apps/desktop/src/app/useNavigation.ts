@@ -1,6 +1,6 @@
 import type { SessionOpening } from '../chat/ConversationLoading';
 import { useEffect, useRef, useState } from 'react';
-import { failure } from '../bridge/client';
+import { call, failure, operationId } from '../bridge/client';
 import type { CurrentWorkspace } from '../bridge/files';
 import { DraftStore } from '../chat/drafts/store';
 import { submitDraft, type DraftSubmission } from '../chat/drafts/submit';
@@ -143,9 +143,25 @@ export function useNavigation(
       const issue = failure(error);
       if (issue.code === 'OPERATION_CANCELLED' || (issue.code === 'SESSION_FOCUSED' && allowTakeover(resume)))
         setOpening(null);
-      else setOpening((current) => (current ? { ...current, phase: 'failed', error: issue.message } : current));
+      else
+        setOpening((current) =>
+          current ? { ...current, phase: 'failed', error: issue.message, errorCode: issue.code } : current,
+        );
     } finally {
       if (epoch === selection.current) setBusy(false);
+    }
+  };
+  const trustAndRetryOpening = async () => {
+    if (opening?.phase !== 'failed' || opening.errorCode !== 'REMOTE_IDENTITY_CHANGED') return;
+    const epoch = ++selection.current;
+    const { target, id } = opening;
+    setOpening({ ...opening, phase: 'opening', error: null });
+    try {
+      await call('server_trust_identity', { name: target.server, operationId: operationId() });
+      await app.refresh(true);
+      if (epoch === selection.current) await openSession(target.server, id, target.path);
+    } catch (error) {
+      if (epoch === selection.current) setOpening({ ...opening, error: failure(error).message });
     }
   };
   const forkSession = async (id: string) => {
@@ -208,6 +224,7 @@ export function useNavigation(
   }, [app.ready, app.catalog.servers, location]);
   return {
     opening,
+    trustAndRetryOpening,
     backFromOpening: () => {
       ++selection.current;
       setOpening(null);

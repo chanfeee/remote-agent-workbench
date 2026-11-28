@@ -41,6 +41,7 @@ import type {
   SyncedSessionManifest,
   TextFile,
   ToolOutputSource,
+  TrustedIdentity,
   WindowTarget,
 } from './types';
 
@@ -90,6 +91,7 @@ export interface Commands {
     Server
   >;
   server_remove: Command<{ name: string }>;
+  server_trust_identity: Command<Operation & { name: string }, TrustedIdentity>;
   server_config: Command<{ name: string; updates: [string, string][] | null; revision: number | null }, ConfigReport>;
   session_sync_list: Command<Operation & { server: string; workspace: string | null }, SessionSyncEntry[]>;
   session_sync_push: Command<Operation & { server: string; sessionId: string }, SyncedSessionManifest>;
