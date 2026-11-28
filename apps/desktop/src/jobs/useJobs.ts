@@ -89,9 +89,13 @@ export function useJobs(server: string) {
 export function useRunningJobCount(server: string | undefined, refresh: number) {
   const [count, setCount] = useState(0);
   useEffect(() => {
-    if (!server) return;
+    if (!server) {
+      setCount(0);
+      return;
+    }
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 10_000;
     async function poll(server: string) {
       try {
         let total = 0;
@@ -109,10 +113,15 @@ export function useRunningJobCount(server: string | undefined, refresh: number) 
           cursor = page.next_cursor ?? undefined;
         } while (cursor);
         setCount(total);
-        timer = setTimeout(() => void poll(server), 10_000);
+        retryDelay = 10_000;
       } catch {
-        if (active) setCount(0);
+        if (!active) return;
+        setCount(0);
+        timer = setTimeout(() => void poll(server), retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 30_000);
+        return;
       }
+      timer = setTimeout(() => void poll(server), 10_000);
     }
     void poll(server);
     return () => {
@@ -120,7 +129,7 @@ export function useRunningJobCount(server: string | undefined, refresh: number) 
       clearTimeout(timer);
     };
   }, [server, refresh]);
-  return count;
+  return server ? count : 0;
 }
 
 export function createJobOutput() {
@@ -157,17 +166,25 @@ export function useJobOutput(server: string, id: string, refresh: number, update
     const output = createJobOutput();
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 2_000;
     setError(undefined);
     async function poll(after: number) {
       try {
         const page = await call('job_output', { server, id, after });
         if (!active) return;
         const next = output.append(page);
+        retryDelay = 2_000;
+        setError(undefined);
         setResult({ job: page.job, text: next.text });
         updateJob(page.job);
         if (next.delay !== null) timer = setTimeout(() => void poll(next.after), next.delay);
       } catch (error) {
-        if (active) setError(failure(error).message);
+        if (!active) return;
+        const err = failure(error);
+        setError(err.message);
+        if (err.code === 'JOB_NOT_FOUND' || err.code === 'SERVICE_UPDATE_REQUIRED') return;
+        timer = setTimeout(() => void poll(after), retryDelay);
+        retryDelay = Math.min(retryDelay * 2, 10_000);
       }
     }
     void poll(0);

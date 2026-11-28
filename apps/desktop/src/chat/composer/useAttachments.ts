@@ -26,11 +26,14 @@ export function useAttachments(context: string | undefined, area: RefObject<HTML
     setError('');
     try {
       for (const item of items) {
+        if (!(item instanceof File)) continue;
+        if (!imageType.test(item.type)) throw new Error('Choose a PNG, JPEG, WebP, or GIF image.');
+        if (item.size > MAX_BYTES) throw new Error('Images must be 4 MiB or smaller.');
+      }
+      for (const item of items) {
         if (current.current !== context) break;
         let input: AttachmentInput;
         if (item instanceof File) {
-          if (!imageType.test(item.type)) throw new Error('Choose a PNG, JPEG, WebP, or GIF image.');
-          if (item.size > MAX_BYTES) throw new Error('Images must be 4 MiB or smaller.');
           input = { kind: 'image', name: item.name, bytes: Array.from(new Uint8Array(await item.arrayBuffer())) };
         } else input = item;
         if (current.current !== context) break;
