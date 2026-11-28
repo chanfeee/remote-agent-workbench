@@ -159,11 +159,12 @@ impl ServerService {
         let state = &self.client.0;
         state.ensure_open()?;
         let record = state.store.find_connection(name).await?;
+        // Commit catalog edits while file handles are open; exclude trust and removal.
         let _lock = crate::workspace_lock::WorkspaceLock::acquire(
             &state.directory,
             &record.id,
             None,
-            true,
+            false,
         )?;
         let endpoint = SshEndpoint::parse(address, port)?;
         let (updated, endpoint_changed) = state

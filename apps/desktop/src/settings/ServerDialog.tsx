@@ -14,10 +14,12 @@ export function ServerDialog({
   server: initialServer,
   onClose,
   onSaved,
+  onServerChanged,
 }: {
   server: Server | null;
   onClose: () => void;
   onSaved: () => void;
+  onServerChanged?: (previousName: string, nextName: string) => void;
 }) {
   const [server, setServer] = useState(initialServer);
   const savedAddress = server ? sshAddress(server) : '';
@@ -26,7 +28,6 @@ export function ServerDialog({
   const [address, setAddress] = useState(savedAddress);
   const [port, setPort] = useState(String(savedPort));
   const [identity, setIdentity] = useState('');
-  const [password, setPassword] = useState('');
   const [proxy, setProxy] = useState('');
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
@@ -96,6 +97,7 @@ export function ServerDialog({
             address: nextAddress,
             port: nextPort === savedPort ? server.endpoint.port : nextPort,
           });
+          onServerChanged?.(server.name, updated.name);
           setServer(updated);
           setName(updated.name);
           setAddress(sshAddress(updated));
@@ -115,12 +117,10 @@ export function ServerDialog({
             address,
             port: Number(port),
             identity: identity || null,
-            password: password || null,
             settings,
           },
         });
       }
-      setPassword('');
       onSaved();
     } catch (error) {
       setError(failure(error).message);
@@ -134,7 +134,9 @@ export function ServerDialog({
     setError('');
     setReboundSessions(null);
     try {
-      const result = await call('server_trust_identity', { name: server.name, operationId: operationId() });
+      const result = await call('server_trust_identity', { name: server.name, operationId: operationId() }).finally(
+        () => onServerChanged?.(server.name, server.name),
+      );
       setReboundSessions(result.rebound_sessions);
     } catch (error) {
       setError(failure(error).message);
@@ -190,29 +192,16 @@ export function ServerDialog({
           </label>
         </div>
         {!server && (
-          <>
-            <label className="field">
-              <span>
-                SSH key <small>Optional · otherwise use SSH agent or password</small>
-              </span>
-              <input
-                value={identity}
-                placeholder="/Users/you/.ssh/id_ed25519"
-                onChange={(event) => setIdentity(event.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>
-                Password <small>Optional · saved securely in Keychain</small>
-              </span>
-              <input
-                type="password"
-                autoComplete="new-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-          </>
+          <label className="field">
+            <span>
+              SSH key <small>Optional · leave blank to use SSH agent or enter password when connecting</small>
+            </span>
+            <input
+              value={identity}
+              placeholder="/Users/you/.ssh/id_ed25519"
+              onChange={(event) => setIdentity(event.target.value)}
+            />
+          </label>
         )}
         <label className="field">
           <span>Default execution mode</span>

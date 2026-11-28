@@ -1,4 +1,4 @@
-use super::{LocalStore, Revision};
+use super::{ConnectionRecord, LocalStore, Revision};
 use crate::{ClientError, Result};
 use std::path::Path;
 
@@ -74,20 +74,23 @@ impl LocalStore {
 
     pub(crate) async fn set_service_installation(
         &self,
-        id: &str,
+        server: &ConnectionRecord,
         program: &str,
         root: &str,
         expected: Revision,
     ) -> Result<()> {
-        let mut tx = self.access_write(id).await?;
+        let mut tx = self.access_write(&server.id).await?;
         let count = sqlx::query(
             "UPDATE server_access SET service_executable=?,service_root=coalesce(service_root,?)
-             WHERE server=? AND ?=(SELECT revision FROM server_revisions WHERE id=server_access.server)",
+             WHERE server=?
+             AND ?=(SELECT revision FROM server_revisions WHERE id=server_access.server)
+             AND ?=(SELECT endpoint FROM connections WHERE id=server_access.server)",
         )
         .bind(program)
         .bind(root)
-        .bind(id)
+        .bind(&server.id)
         .bind(expected.saved)
+        .bind(serde_json::to_string(&server.endpoint)?)
         .execute(&mut *tx)
         .await?
         .rows_affected();

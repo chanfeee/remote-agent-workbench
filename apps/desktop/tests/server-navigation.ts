@@ -18,7 +18,6 @@ export async function serverNavigation(invoke: Invoke, workspace: string, remote
       address: process.env.REMOTE_CODEX_E2E_TARGET!,
       port: Number(process.env.REMOTE_CODEX_E2E_PORT),
       identity: process.env.REMOTE_CODEX_E2E_IDENTITY || null,
-      password: null,
       settings: [],
     },
   });
@@ -107,8 +106,35 @@ export async function serverNavigation(invoke: Invoke, workspace: string, remote
       'background-ok\n',
   );
   expect((await invoke<Catalog>('catalog', { archived: false })).live.some((c) => c.session.id === session)).toBe(true);
+  const renamed = await updateWithOpenContexts(invoke, secondary, first, remote);
+  await expect($(row(secondary.id)).$('.tree-label')).toHaveText(expect.stringContaining(renamed));
   await activateTree(`${row(secondary.id)} .tree-label`);
-  await invoke('server_remove', { name: secondary.name });
+  await $('.file-row .tree-label[title="tmp"]').waitForDisplayed();
+  await invoke('server_remove', { name: renamed });
   await expect($('[aria-label="Start working"]')).toHaveText(expect.stringContaining('Welcome to RAW'));
   await $(`[data-session-id="${session}"] .tree-label`).click();
+}
+
+async function updateWithOpenContexts(invoke: Invoke, server: Server, other: Server, path: string) {
+  const { id: context } = await invoke<{ id: string }>('workspace_open', {
+    operationId: crypto.randomUUID(),
+    server: server.name,
+    path,
+  });
+  const directory = await invoke<string>('directory_open', { operationId: crypto.randomUUID(), server: server.name });
+  const list = () => invoke('file_list', { context, path: '' });
+  const browse = () => invoke('directory_browse', { operationId: crypto.randomUUID(), browser: directory, path });
+  const { host, user, port } = server.endpoint;
+  const address = user ? `${user}@${host}` : host;
+  const update = (nextName: string, nextAddress = address) =>
+    invoke<Server>('server_update', { name: server.name, nextName, address: nextAddress, port });
+  const renamed = 'desktop-renamed';
+  await expect(update(renamed, 'invalid address')).rejects.toMatchObject({ code: 'INVALID_SSH_TARGET' });
+  await expect(update(other.name)).rejects.toMatchObject({ code: 'CONNECTION_NAME_CONFLICT' });
+  await list();
+  await browse();
+  expect((await update(renamed)).name).toBe(renamed);
+  await expect(list()).rejects.toMatchObject({ code: 'RESOURCE_UNAVAILABLE' });
+  await expect(browse()).rejects.toMatchObject({ code: 'RESOURCE_UNAVAILABLE' });
+  return renamed;
 }

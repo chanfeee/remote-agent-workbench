@@ -1,7 +1,12 @@
 use super::{Askpass, Target, graphical};
 use crate::{
     ClientError, Result,
-    ssh::interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
+    config::SecretRef,
+    ssh::{
+        credentials::Credentials,
+        interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt},
+    },
+    store::LocalStore,
 };
 use std::{
     process::Output,
@@ -76,8 +81,9 @@ async fn password_is_only_released_for_owned_master_and_exact_target_prompt() ->
 }
 
 fn graphical_fixture(
-    saved: Option<&str>,
+    credential: Option<&Credentials>,
     answer: Option<&'static str>,
+    command: &mut Command,
 ) -> Result<(Askpass, mpsc::Receiver<AuthenticationPrompt>)> {
     let (sender, received) = mpsc::channel();
     let handler: AuthenticationHandler = Arc::new(move |prompt| {
@@ -89,8 +95,8 @@ fn graphical_fixture(
     });
     let askpass = graphical::install(
         &target(),
-        saved.map(|password| Zeroizing::new(password.to_owned())),
-        &mut Command::new("ssh"),
+        credential.map(|credentials| (credentials, Zeroizing::new(SAVED_PASSWORD.into()))),
+        command,
         handler,
     )?;
     askpass.bind(std::process::id())?;
@@ -98,8 +104,40 @@ fn graphical_fixture(
 }
 
 #[tokio::test]
+async fn graphical_only_pins_password_authentication_for_pending_credentials() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let store = LocalStore::open(&root.path().join("state")).await?;
+    for (credentials, pending) in [
+        (Credentials::saved(&store, "fixture"), false),
+        (
+            Credentials::pending(&store, "fixture", SecretRef::new("fixture-candidate")?),
+            true,
+        ),
+    ] {
+        let mut command = Command::new("ssh");
+        let _askpass = graphical_fixture(Some(&credentials), None, &mut command)?;
+        let args: Vec<_> = command.as_std().get_args().map(|arg| arg.to_string_lossy()).collect();
+        let preferred = args.iter().find(|arg| arg.starts_with("PreferredAuthentications="));
+        assert_eq!(
+            preferred.map(|arg| arg.as_ref()),
+            pending.then_some("PreferredAuthentications=password")
+        );
+        assert_eq!(args.iter().any(|arg| arg == "PasswordAuthentication=yes"), pending);
+        if !pending {
+            assert!(!args.iter().any(|arg| arg == "KbdInteractiveAuthentication=no"));
+        }
+    }
+    store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn graphical_challenge_reaches_handler_without_releasing_saved_password() -> Result<()> {
-    let (askpass, received) = graphical_fixture(Some(SAVED_PASSWORD), Some(" 123456 "))?;
+    let root = tempfile::tempdir()?;
+    let store = LocalStore::open(&root.path().join("state")).await?;
+    let credentials = Credentials::saved(&store, "fixture");
+    let (askpass, received) =
+        graphical_fixture(Some(&credentials), Some(" 123456 "), &mut Command::new("ssh"))?;
     let challenge = "user@host's password: \nDuo two-factor login\nVerification code: ";
     let response = invoke(&askpass, challenge, "").await?;
     assert!(response.status.success());
@@ -121,13 +159,14 @@ async fn graphical_challenge_reaches_handler_without_releasing_saved_password() 
         received.try_recv(),
         Err(mpsc::TryRecvError::Empty)
     ));
+    store.close().await;
     Ok(())
 }
 
 #[tokio::test]
 async fn graphical_empty_answer_is_accepted_and_cancellation_fails() -> Result<()> {
     for answer in [Some(""), None] {
-        let (askpass, received) = graphical_fixture(None, answer)?;
+        let (askpass, received) = graphical_fixture(None, answer, &mut Command::new("ssh"))?;
         let response = invoke(&askpass, "Press Enter to continue: ", "").await?;
         assert_eq!(response.status.success(), answer.is_some());
         assert_eq!(
@@ -143,7 +182,11 @@ async fn graphical_empty_answer_is_accepted_and_cancellation_fails() -> Result<(
 
 #[tokio::test]
 async fn graphical_display_only_notice_does_not_invoke_handler() -> Result<()> {
-    let (askpass, received) = graphical_fixture(Some(SAVED_PASSWORD), Some("unexpected"))?;
+    let root = tempfile::tempdir()?;
+    let store = LocalStore::open(&root.path().join("state")).await?;
+    let credentials = Credentials::saved(&store, "fixture");
+    let (askpass, received) =
+        graphical_fixture(Some(&credentials), Some("unexpected"), &mut Command::new("ssh"))?;
     let response = invoke(&askpass, "Duo Push sent", "none").await?;
     assert!(response.status.success());
     assert!(response.stdout.is_empty());
@@ -152,6 +195,7 @@ async fn graphical_display_only_notice_does_not_invoke_handler() -> Result<()> {
         Err(mpsc::TryRecvError::Empty)
     ));
     assert!(!askpass.saved_password_used());
+    store.close().await;
     Ok(())
 }
 
@@ -159,11 +203,9 @@ async fn graphical_display_only_notice_does_not_invoke_handler() -> Result<()> {
 #[ignore = "requires access to the native macOS Keychain"]
 async fn native_keychain_password_reaches_askpass_without_a_plaintext_file() -> Result<()> {
     use crate::{
-        config::SecretRef,
         connection::SshEndpoint,
         credentials::{CredentialVault, NativeVault},
-        ssh::{ConnectOptions, credentials::Credentials},
-        store::LocalStore,
+        ssh::ConnectOptions,
     };
     let root = tempfile::tempdir()?;
     let store = LocalStore::open(&root.path().join("state")).await?;

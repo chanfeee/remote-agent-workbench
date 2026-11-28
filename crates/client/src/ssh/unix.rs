@@ -149,7 +149,9 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn reconnect_uses_scoped_authentication_unless_silent() {
+    async fn reconnect_uses_scoped_authentication_unless_silent() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let store = crate::store::LocalStore::open(&root.path().join("state")).await?;
         let scoped: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         let stored: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         interaction::scope(Some(scoped.clone()), async {
@@ -163,8 +165,14 @@ mod tests {
             let reconnect = options.for_reconnect(true, false);
             assert!(!reconnect.batch);
             assert!(reconnect.interaction.is_some_and(|handler| Arc::ptr_eq(&handler, &stored)));
-            assert!(options.for_reconnect(false, true).interaction.is_none());
+            options.credentials = Some(crate::ssh::credentials::Credentials::saved(&store, "fixture"));
+            let silent = options.for_reconnect(false, true);
+            assert!(silent.batch);
+            assert!(silent.interaction.is_none());
+            assert!(silent.credentials.is_some());
         })
         .await;
+        store.close().await;
+        Ok(())
     }
 }

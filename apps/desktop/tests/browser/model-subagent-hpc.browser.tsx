@@ -161,7 +161,6 @@ it('saves the selected execution mode and omits the HPC environment controls whe
       address: 'tester@fixture.invalid',
       port: 22,
       identity: null,
-      password: null,
       settings: [
         ['proxy.mode', 'direct'],
         ['background', 'true'],

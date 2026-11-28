@@ -57,9 +57,11 @@ export function useDirectoryFiles(
     update((v) => v + 1);
     return entry.task;
   }, [key, server, path]);
+  const current = key ? cache.current.get(key) : undefined;
+  const needsConnection = Boolean(key && !current);
   useEffect(() => {
-    if (key) void connect().catch(() => {});
-  }, [key, connect]);
+    if (needsConnection) void connect().catch(() => {});
+  }, [needsConnection, connect]);
   // An editor retains its origin context while browsing another directory.
   useEffect(() => {
     const retained = files.retainedContexts();
@@ -72,7 +74,6 @@ export function useDirectoryFiles(
     },
     [release],
   );
-  const current = key ? cache.current.get(key) : undefined;
   return {
     context: current?.context ?? null,
     busy: Boolean(key && !current?.context && !current?.error),
@@ -80,6 +81,10 @@ export function useDirectoryFiles(
     connect,
     retry: () => {
       void connect().catch(() => {});
+    },
+    invalidateServer: (server: string) => {
+      for (const [owner, entry] of cache.current) if (entry.target.server === server) cache.current.delete(owner);
+      update((v) => v + 1);
     },
     forget: (server: string, path?: string) => {
       for (const [key, entry] of cache.current)

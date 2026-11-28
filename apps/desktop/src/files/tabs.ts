@@ -89,6 +89,21 @@ export class FileTabs {
     this.generations.delete(key);
     this.publish(this.tabs.filter((tab) => tab.key !== key));
   };
+  invalidateServer = (server: string) => {
+    if (!this.tabs.some((tab) => tab.server === server)) return;
+    this.publish(
+      this.tabs.map((tab) => {
+        if (tab.server !== server) return tab;
+        this.requests.get(this.generations.get(tab.key)!)?.controller.abort();
+        this.generations.delete(tab.key);
+        const detached = { ...tab, context: '' };
+        if (!protectedTab(tab)) return { ...detached, status: 'failed', error: 'Reconnect to read this file.' };
+        if (isText(detached))
+          return { ...detached, conflict: undefined, remoteChange: undefined, refreshError: undefined };
+        return detached;
+      }),
+    );
+  };
   bind = (key: string, context: string) => {
     this.publish(
       this.tabs.map((tab) =>

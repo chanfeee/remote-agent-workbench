@@ -22,7 +22,7 @@ export function useFiles() {
   const [diff, setDiff] = useState<FileChange | null>(null);
   const update = store.update;
   const moving = useRef<{ server: string; paths: string[] } | null>(null);
-  const roots = useRef(new Map<string, Promise<FileContext>>());
+  const roots = useRef(new Map<string, { server: string; task: Promise<FileContext> }>());
   const relocate = useCallback(
     (server: string, source: string, destination: string) => {
       const keys = store.relocate(server, source, destination);
@@ -38,16 +38,22 @@ export function useFiles() {
       store.assertWritable(key);
       const tab = store.get(key);
       if (!tab || tab.context) return;
-      let request = roots.current.get(tab.server);
-      if (!request) {
-        request = call('file_context_open', { operationId: operationId(), server: tab.server });
-        roots.current.set(tab.server, request);
+      const root = fileKey(tab.server, tab.root, '');
+      let entry = roots.current.get(root);
+      if (!entry) {
+        const task = call('file_context_open', { operationId: operationId(), server: tab.server, path: tab.root });
+        entry = { server: tab.server, task };
+        roots.current.set(root, entry);
       }
       try {
-        store.bind(key, (await request).id);
+        const context = await entry.task;
+        if (roots.current.get(root) !== entry) throw new Error('The file connection changed. Retry the operation.');
+        store.bind(key, context.id);
       } catch (error) {
-        roots.current.delete(tab.server);
-        store.locationFailed(key, failure(error).message);
+        if (roots.current.get(root) === entry) {
+          roots.current.delete(root);
+          store.locationFailed(key, failure(error).message);
+        }
         throw error;
       }
     },
@@ -76,16 +82,12 @@ export function useFiles() {
   );
   useEffect(() => {
     const retained = store.retainedContexts();
-    for (const [server, request] of roots.current)
-      void request.then(
+    for (const [root, entry] of roots.current)
+      void entry.task.then(
         (context) => {
-          if (
-            retained.has(context.id) ||
-            store.retainedContexts().has(context.id) ||
-            roots.current.get(server) !== request
-          )
+          if (retained.has(context.id) || store.retainedContexts().has(context.id) || roots.current.get(root) !== entry)
             return;
-          roots.current.delete(server);
+          roots.current.delete(root);
           void call('file_context_close', { id: context.id }).catch(() => {
             /* Window shutdown also releases native contexts. */
           });
@@ -96,8 +98,8 @@ export function useFiles() {
   useEffect(
     () => () => {
       for (const tab of store.snapshot()) store.close(tab.key);
-      for (const request of roots.current.values())
-        void request.then(
+      for (const { task } of roots.current.values())
+        void task.then(
           (context) => call('file_context_close', { id: context.id }).catch(() => {}),
           () => {},
         );
@@ -337,6 +339,17 @@ export function useFiles() {
     close,
     select,
     retainedContexts: store.retainedContexts,
+    invalidateServer: (server: string) => {
+      for (const [root, entry] of roots.current) {
+        if (entry.server !== server) continue;
+        roots.current.delete(root);
+        void entry.task.then(
+          (context) => call('file_context_close', { id: context.id }).catch(() => {}),
+          () => {},
+        );
+      }
+      store.invalidateServer(server);
+    },
     setPreviewView: store.setPreviewView,
   };
 }

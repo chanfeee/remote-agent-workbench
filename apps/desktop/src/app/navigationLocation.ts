@@ -1,14 +1,12 @@
-import type { CurrentWorkspace, WorkspaceTarget } from '../bridge/files';
+import type { WorkspaceTarget } from '../bridge/files';
 
 export type NavigationLocation =
   | { kind: 'home' }
   | { kind: 'server'; serverId: string }
   | { kind: 'directory'; target: WorkspaceTarget }
-  | { kind: 'workspace'; workspace: CurrentWorkspace }
+  | { kind: 'workspace'; target: WorkspaceTarget }
   | { kind: 'draft'; key: string; target: WorkspaceTarget }
-  | { kind: 'session'; id: string; workspace: CurrentWorkspace };
+  | { kind: 'session'; id: string; target: WorkspaceTarget };
 export function locationTarget(location: NavigationLocation): WorkspaceTarget | null {
-  if (location.kind === 'draft' || location.kind === 'directory') return location.target;
-  if (location.kind === 'workspace' || location.kind === 'session') return location.workspace;
-  return null;
+  return 'target' in location ? location.target : null;
 }

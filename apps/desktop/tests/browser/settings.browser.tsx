@@ -1,14 +1,23 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
-import { call } from '../../src/bridge/client';
+import App from '../../src/app/App';
+import { attach, call } from '../../src/bridge/client';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
 import { GeneralSettings } from '../../src/settings/GeneralSettings';
 import { acceptPreferences } from '../../src/settings/preferences';
 import { ServerDialog } from '../../src/settings/ServerDialog';
+import { catalog, preferences, update, workspace } from './app-fixture';
 import { server } from './fixtures';
 import { render } from './render';
 
-vi.mock(import('../../src/bridge/client'), async (original) => ({ ...(await original()), call: vi.fn() }));
+vi.mock(import('../../src/bridge/client'), async (original) => ({
+  ...(await original()),
+  attach: vi.fn(),
+  call: vi.fn(),
+  listen: () => () => {},
+  onFileDrag: async () => () => {},
+  watchFullscreen: () => () => {},
+}));
 const invoke = vi.mocked(call);
 let revision = 0;
 beforeEach(() => {
@@ -53,6 +62,7 @@ it('validates required server fields and saves a direct connection without a pro
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
   await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
   await expect.element(page.getByRole('spinbutton', { name: 'Port' })).toHaveValue(22);
+  await expect.element(page.getByLabelText(/Password/)).not.toBeInTheDocument();
   await expect.element(page.getByRole('textbox', { name: 'Remote proxy URL' })).not.toBeInTheDocument();
   await add.click();
   await expect.poll(() => saved.mock.calls.length).toBe(1);
@@ -63,7 +73,6 @@ it('validates required server fields and saves a direct connection without a pro
       address: 'tester@fixture.invalid',
       port: 22,
       identity: null,
-      password: null,
       settings: expect.arrayContaining([['proxy.mode', 'direct']]),
     },
   });
@@ -122,7 +131,8 @@ it('updates the server name, address and port and retries a failed settings patc
     throw new Error('Unexpected mock bridge command: ' + command);
   });
   const saved = vi.fn();
-  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
+  const changed = vi.fn();
+  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} onServerChanged={changed} />);
   const save = page.getByRole('button', { name: 'Save settings' });
   await expect.element(save).toBeEnabled();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(' Renamed fixture ');
@@ -132,6 +142,7 @@ it('updates the server name, address and port and retries a failed settings patc
   await save.click();
   await expect.element(page.getByRole('alert')).toHaveTextContent('Fixture settings save failed');
   expect(saved).not.toHaveBeenCalled();
+  expect(changed).toHaveBeenCalledExactlyOnceWith(server.name, updated.name);
   await save.click();
   await expect.poll(() => saved.mock.calls.length).toBe(1);
   expect(invoke.mock.calls.filter(([command]) => command !== 'server_authentication')).toEqual([
@@ -177,7 +188,8 @@ it('trusts the saved server and shows the session count beside the updated servi
     throw new Error('Unexpected mock bridge command: ' + command);
   });
   const saved = vi.fn();
-  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} />);
+  const changed = vi.fn();
+  render(<ServerDialog server={server} onClose={vi.fn()} onSaved={saved} onServerChanged={changed} />);
   const dataDir = page.getByRole('textbox', { name: /^Remote service data directory/ });
   await expect.element(dataDir).toHaveAttribute('placeholder', '~/.local/share/remote-codex');
   await expect.element(page.getByText(/Shared cluster storage is supported/)).toBeVisible();
@@ -188,4 +200,60 @@ it('trusts the saved server and shows the session count beside the updated servi
     operationId: expect.any(String),
   });
   expect(saved).not.toHaveBeenCalled();
+  expect(changed).toHaveBeenCalledExactlyOnceWith(server.name, server.name);
+});
+
+it('keeps the workspace handle on a rejected edit and opens a fresh handle after an endpoint update', async () => {
+  vi.mocked(attach).mockResolvedValue({ kind: 'workspace', server: server.name, path: workspace.path });
+  let edited = false;
+  const updated = { ...server, endpoint: { ...server.endpoint, host: 'next-fixture.invalid' } };
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case 'app_preferences':
+        return defaultAppPreferences;
+      case 'preferences':
+        return preferences;
+      case 'catalog':
+        return edited ? { ...catalog, servers: [updated] } : catalog;
+      case 'update_status':
+        return update;
+      case 'workspace_open':
+        return { ...workspace, id: edited ? 'fresh-workspace' : 'original-workspace' };
+      case 'file_list':
+        return { entries: [], truncated: false };
+      case 'transfer_list':
+        return [];
+      case 'server_config':
+        return { saved_revision: 7, applied_revision: 7, items: [] };
+      case 'server_authentication':
+        return { identity: null, password_saved: false };
+      case 'server_update':
+        if (args && 'address' in args && args.address === 'invalid address') throw new Error('Invalid SSH address');
+        edited = true;
+        return updated;
+      default:
+        throw new Error('Unexpected mock bridge command: ' + command);
+    }
+  });
+  render(<App />);
+  const fileLists = () => invoke.mock.calls.filter(([command]) => command === 'file_list');
+  await expect.poll(fileLists).toContainEqual(['file_list', { context: 'original-workspace', path: '' }]);
+  await page.getByRole('treeitem', { name: /^fixture/ }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Server settings…' }).click();
+  const address = page.getByRole('textbox', { name: 'SSH address' });
+  const save = page.getByRole('button', { name: 'Save settings' });
+  await address.fill('invalid address');
+  await save.click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent('Invalid SSH address');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Refresh files' }).click();
+  await expect.poll(() => fileLists().length).toBe(2);
+  expect(fileLists()[1]).toEqual(['file_list', { context: 'original-workspace', path: '' }]);
+  await page.getByRole('treeitem', { name: /^fixture/ }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Server settings…' }).click();
+  await address.fill('tester@next-fixture.invalid');
+  await save.click();
+  await expect.element(save).not.toBeInTheDocument();
+  await page.getByRole('treeitem', { name: 'demo', exact: true }).dblClick();
+  await expect.poll(fileLists).toContainEqual(['file_list', { context: 'fresh-workspace', path: '' }]);
 });

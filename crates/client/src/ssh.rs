@@ -55,7 +55,6 @@ impl ConnectOptions {
         options.batch = !interactive;
         if silent {
             options.interaction = None;
-            options.credentials = None;
         } else if options.interaction.is_none() {
             options.interaction = interaction::current();
         }

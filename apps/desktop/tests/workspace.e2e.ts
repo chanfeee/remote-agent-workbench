@@ -59,7 +59,6 @@ describe('A real SSH workspace in the native desktop', () => {
                   address: 'root@127.0.0.1',
                   port,
                   identity: null,
-                  password: null,
                   settings: [],
                 },
               })

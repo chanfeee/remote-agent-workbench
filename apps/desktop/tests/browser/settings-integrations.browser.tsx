@@ -196,25 +196,23 @@ it('opens the mock login URL and cancels that exact login request', async () => 
   expect(invoke).toHaveBeenCalledWith('native_login', { cancelId: login.id });
 });
 
-it('verifies and forgets fixture SSH credentials through separate bridge requests', async () => {
+it('verifies an SSH key and forgets a legacy saved password', async () => {
   invoke
-    .mockResolvedValueOnce({ identity: null, password_saved: false })
-    .mockResolvedValueOnce({ identity: '/fixture/id', password_saved: false })
+    .mockResolvedValueOnce({ identity: null, password_saved: true })
     .mockResolvedValueOnce({ identity: '/fixture/id', password_saved: true })
     .mockResolvedValueOnce({ identity: '/fixture/id', password_saved: false });
   render(<ServerAuthentication name={server.name} />);
   await page.getByText('SSH authentication', { exact: true }).click();
+  await expect.element(page.getByLabelText(/^(Save a|Replace saved) password$/)).not.toBeInTheDocument();
+  await expect.element(page.getByRole('button', { name: 'Verify and save password' })).not.toBeInTheDocument();
   await page.getByRole('textbox', { name: /^SSH key/ }).fill('/fixture/id');
   await page.getByRole('button', { name: 'Verify and save key' }).click();
-  await page.getByLabelText('Save a password').fill('fixture-password');
-  await page.getByRole('button', { name: 'Verify and save password' }).click();
   const forget = page.getByRole('button', { name: 'Forget saved password' });
   await forget.click();
   await expect.element(forget).not.toBeInTheDocument();
   expect(invoke.mock.calls.map(([, args]) => args?.change)).toEqual([
     null,
     { action: 'identity', path: '/fixture/id' },
-    { action: 'password', value: 'fixture-password' },
     { action: 'forget_password' },
   ]);
 });

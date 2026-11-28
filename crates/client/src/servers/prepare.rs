@@ -87,7 +87,7 @@ pub(super) async fn environment(
         let (program, root) =
             deploy::install(&ssh, &record.endpoint, root, bundle, &progress).await?;
         store
-            .set_service_installation(&record.id, &program, &root, snapshot.revision)
+            .set_service_installation(&record, &program, &root, snapshot.revision)
             .await?;
         access = store.server_access(&record.id).await?;
         start_service(&access).await?

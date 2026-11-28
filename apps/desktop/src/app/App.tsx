@@ -305,6 +305,7 @@ function WorkspaceApp({
           <ServerDialog
             server={serverDialog === 'new' ? null : serverDialog}
             onClose={() => setServerDialog(null)}
+            onServerChanged={nav.invalidateServer}
             onSaved={() => {
               setServerDialog(null);
               run(app.refresh());

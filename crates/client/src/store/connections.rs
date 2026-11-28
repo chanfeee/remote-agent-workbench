@@ -126,6 +126,10 @@ impl LocalStore {
             .execute(&mut *tx)
             .await?;
         if endpoint_changed {
+            sqlx::query("UPDATE server_access SET service_executable=NULL, service_root=NULL WHERE server=?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("UPDATE ssh_credentials SET state='retired' WHERE server=? AND state='active'")
                 .bind(id)
                 .execute(&mut *tx)

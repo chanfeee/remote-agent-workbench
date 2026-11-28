@@ -53,7 +53,7 @@ impl Client {
         }
         let revision = store.config_snapshot(&record.id).await?.revision;
         store
-            .set_service_installation(&record.id, &path(&program)?, &path(&root)?, revision)
+            .set_service_installation(&record, &path(&program)?, &path(&root)?, revision)
             .await
     }
 }

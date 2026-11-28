@@ -1,10 +1,13 @@
 use crate::{
     ClientError,
+    application::{Client, ClientOptions},
     config::SecretRef,
     connection::SshEndpoint,
     session::{Session, SessionBinding},
-    store::LocalStore,
+    store::{LocalStore, Revision},
+    workspace_lock::WorkspaceLock,
 };
+use std::path::Path;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[tokio::test]
@@ -36,6 +39,18 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
     };
     store.save_session(&binding).await?;
     store.remember_workspace(&server.id, "/workspace").await?;
+    let revision = Revision { saved: 0 };
+    let key = Path::new("/fixture/id");
+    let config = Path::new("/fixture/ssh-config");
+    store
+        .set_ssh_options(&server.id, Some(key), Some(config))
+        .await?;
+    store
+        .set_service_installation(&server, "/fixture/service", "/fixture/state", revision)
+        .await?;
+    store
+        .acknowledge_config(&server.id, 0, &binding.remote_identity, "/fixture/state")
+        .await?;
     let password = SecretRef::new("fixture-password")?;
     store
         .reserve_ssh_credential(&server.id, &password, "fixture-target")
@@ -57,6 +72,9 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
         .await?;
     assert_eq!(renamed.name, "renamed-fixture");
     assert!(!endpoint_changed);
+    let access = store.server_access(&server.id).await?;
+    assert_eq!(access.service_executable.as_deref(), Some("/fixture/service"));
+    assert_eq!(access.service_root.as_deref(), Some("/fixture/state"));
     assert_eq!(
         store
             .ssh_credential(&server.id)
@@ -77,6 +95,21 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
         next_endpoint
     );
     assert_eq!(store.workspaces(&updated.id).await?, ["/workspace"]);
+    assert!(matches!(
+        store
+            .set_service_installation(&server, "/fixture/service", "/fixture/state", revision)
+            .await,
+        Err(ClientError::RevisionConflict)
+    ));
+    let access = store.server_access(&updated.id).await?;
+    assert!(access.service_executable.is_none());
+    assert!(access.service_root.is_none());
+    assert_eq!(
+        access.remote_identity.as_deref(),
+        Some(binding.remote_identity.as_str())
+    );
+    assert_eq!(access.identity_file.as_deref(), Some(key));
+    assert_eq!(access.ssh_config.as_deref(), Some(config));
     let saved = store.session_binding(&binding.session.id).await?;
     assert_eq!(saved.server_id, updated.id);
     assert_eq!(saved.remote_identity, binding.remote_identity);
@@ -88,6 +121,34 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
     let retired = store.retired_credentials().await?;
     assert_eq!(retired.len(), 1);
     assert_eq!(retired[0].reference().id(), password.id());
+    store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn editing_server_catalog_allows_open_workspace_handles() -> crate::Result<()> {
+    let root = tempfile::tempdir()?;
+    let directory = root.path().join("state");
+    let store = LocalStore::open(&directory).await?;
+    let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
+    let server = store.save_connection(&endpoint, Some("fixture")).await?;
+    let client = Client::open(ClientOptions {
+        data_dir: Some(directory.clone()),
+        ..Default::default()
+    })
+    .await?;
+    let _workspace = WorkspaceLock::acquire(&directory, &server.id, Some("/workspace"), false)?;
+    let updated = client
+        .servers()
+        .update(&server.name, "renamed-fixture", "next-fixture.invalid", None)
+        .await?;
+    assert_eq!(updated.id, server.id);
+    assert_eq!(updated.name, "renamed-fixture");
+    assert_eq!(
+        updated.endpoint,
+        SshEndpoint::parse("next-fixture.invalid", None)?
+    );
+    client.close().await;
     store.close().await;
     Ok(())
 }

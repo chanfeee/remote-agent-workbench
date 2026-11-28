@@ -24,7 +24,7 @@ export function useNavigation(
     'store' | 'chats' | 'register' | 'action' | 'update' | 'close' | 'loadHistory' | 'fork'
   >,
   dialog: Pick<ReturnType<typeof useDialog>, 'ask'>,
-  files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts' | 'open'>,
+  files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts' | 'open' | 'invalidateServer'>,
 ) {
   const [drafts] = useState(() => new DraftStore());
   const [location, setLocation] = useState<NavigationLocation>({ kind: 'home' });
@@ -49,14 +49,15 @@ export function useNavigation(
   const [opening, setOpening] = useState<SessionOpening | null>(null);
   const selection = useRef(0);
   const connection = target && !browsing ? workspaces.get(target.server, target.path) : null;
-  const workspace =
-    location.kind === 'workspace' || location.kind === 'session' ? location.workspace : (connection?.value ?? null);
-  const sessions = useRef(new Map<string, Promise<Opened | null>>());
+  const workspace = connection?.value ?? null;
+  const sessions = useRef(new Map<string, { server: string; task: Promise<Opened | null> }>());
   const forks = useRef(new Set<string>());
   const activate = (value: CurrentWorkspace, id: string | null) => {
+    if (!workspaces.has(value)) return;
     activeDraft.current = null;
     setBusy(false);
-    setLocation(id ? { kind: 'session', id, workspace: value } : { kind: 'workspace', workspace: value });
+    const target = { server: value.server, path: value.path };
+    setLocation(id ? { kind: 'session', id, target } : { kind: 'workspace', target });
     const server = app.catalog.servers.find((s) => s.name === value.server);
     const keys = server ? workspaceAncestorKeys(server.id, value.path) : [];
     app.changePreferences((latest) => ({
@@ -127,13 +128,16 @@ export function useNavigation(
       error: null,
     });
     const key = JSON.stringify([server, resume, path]);
-    let task = sessions.current.get(key);
-    if (!task) {
-      task = prepare(server, resume, path).finally(() => sessions.current.delete(key));
-      sessions.current.set(key, task);
+    let entry = sessions.current.get(key);
+    if (!entry) {
+      const task = prepare(server, resume, path).finally(() => {
+        if (sessions.current.get(key)?.task === task) sessions.current.delete(key);
+      });
+      entry = { server, task };
+      sessions.current.set(key, entry);
     }
     try {
-      const result = await task;
+      const result = await entry.task;
       if (epoch === selection.current) {
         setOpening(null);
         if (result) activate(result.workspace, result.id);
@@ -151,13 +155,24 @@ export function useNavigation(
       if (epoch === selection.current) setBusy(false);
     }
   };
+  const invalidateServer = (server: string, nextName = server) => {
+    workspaces.forget(server);
+    directoryFiles.invalidateServer(server);
+    files.invalidateServer(server);
+    for (const [key, entry] of sessions.current) if (entry.server === server) sessions.current.delete(key);
+    const current = currentView.current;
+    if (server !== nextName && (current.target?.server === server || current.server === server)) goHome();
+  };
   const trustAndRetryOpening = async () => {
     if (opening?.phase !== 'failed' || opening.errorCode !== 'REMOTE_IDENTITY_CHANGED') return;
     const epoch = ++selection.current;
     const { target, id } = opening;
     setOpening({ ...opening, phase: 'opening', error: null });
     try {
-      await call('server_trust_identity', { name: target.server, operationId: operationId() });
+      // Trust closes the native file handles before verification, including on failure.
+      await call('server_trust_identity', { name: target.server, operationId: operationId() }).finally(() =>
+        invalidateServer(target.server),
+      );
       await app.refresh(true);
       if (epoch === selection.current) await openSession(target.server, id, target.path);
     } catch (error) {
@@ -225,6 +240,7 @@ export function useNavigation(
   return {
     opening,
     trustAndRetryOpening,
+    invalidateServer,
     backFromOpening: () => {
       ++selection.current;
       setOpening(null);
@@ -245,7 +261,7 @@ export function useNavigation(
     },
     openSessionFile: async (id: string, href: string) => {
       if (location.kind !== 'session' || location.id !== id) return;
-      const context = location.workspace;
+      const context = await connect(location.target.server, location.target.path);
       const relative = conversationFilePath(href, context.path);
       app.changePreferences({ editor_visible: true });
       await files.open(context.id, relative, context.server, context.path);

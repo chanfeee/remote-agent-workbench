@@ -1,4 +1,5 @@
 use super::*;
+use crate::ssh::credentials::Credentials;
 use crate::ssh::interaction::{AuthenticationHandler, AuthenticationKind, AuthenticationPrompt};
 use base64::Engine;
 use tokio::{
@@ -12,27 +13,26 @@ pub(super) async fn prepare(
     command: &mut Command,
     handler: AuthenticationHandler,
 ) -> Result<Askpass> {
-    let saved = match &options.credentials {
-        Some(c) => c.resolve(options, endpoint).await?,
-        None => None,
-    };
-    match saved {
-        Some((target, password)) => install(&target, Some(password), command, handler),
-        None => {
-            let target = Target::resolve(options, endpoint).await?;
-            install(&target, None, command, handler)
-        }
+    if let Some(credentials) = &options.credentials
+        && let Some((target, password)) = credentials.resolve(options, endpoint).await?
+    {
+        return install(&target, Some((credentials, password)), command, handler);
     }
+    let target = Target::resolve(options, endpoint).await?;
+    install(&target, None, command, handler)
 }
 
 pub(super) fn install(
     target: &Target,
-    mut saved: Option<Zeroizing<String>>,
+    credential: Option<(&Credentials, Zeroizing<String>)>,
     command: &mut Command,
     handler: AuthenticationHandler,
 ) -> Result<Askpass> {
     let expected = target.password_prompt();
-    let password_only = saved.is_some();
+    let password_only = credential
+        .as_ref()
+        .is_some_and(|(credentials, _)| credentials.is_pending());
+    let mut saved = credential.map(|(_, password)| password);
     let directory = tempfile::Builder::new()
         .prefix("rc-gui-auth-")
         .tempdir_in("/tmp")?;

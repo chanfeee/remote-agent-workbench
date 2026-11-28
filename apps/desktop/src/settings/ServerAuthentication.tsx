@@ -6,7 +6,6 @@ import { Disclosure } from '../ui/Disclosure';
 export function ServerAuthentication({ name }: { name: string }) {
   const [access, setAccess] = useState<Access | null>(null);
   const [identity, setIdentity] = useState('');
-  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const change = async (change: AuthenticationChange | null) => {
@@ -16,7 +15,6 @@ export function ServerAuthentication({ name }: { name: string }) {
       const result = await call('server_authentication', { operationId: operationId(), name, change });
       setAccess(result);
       setIdentity(result.identity ?? '');
-      setPassword('');
     } catch (error) {
       setError(failure(error).message);
     } finally {
@@ -41,30 +39,14 @@ export function ServerAuthentication({ name }: { name: string }) {
       >
         Verify and save key
       </button>
-      <label className="field">
-        <span>{access?.password_saved ? 'Replace saved password' : 'Save a password'}</span>
-        <input
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </label>
-      <div className="actions start">
-        <button
-          type="button"
-          disabled={busy || !password}
-          onClick={() => void change({ action: 'password', value: password })}
-        >
-          Verify and save password
-        </button>
-        {access?.password_saved && (
+      {access?.password_saved && (
+        <div className="actions start">
           <button type="button" disabled={busy} onClick={() => void change({ action: 'forget_password' })}>
             Forget saved password
           </button>
-        )}
-      </div>
-      <p className="muted">Passwords stay in Keychain. Changes apply to new connections.</p>
+        </div>
+      )}
+      <p className="muted">SSH passwords are requested when connecting and are not saved to Keychain.</p>
       <ErrorText message={error} />
     </Disclosure>
   );

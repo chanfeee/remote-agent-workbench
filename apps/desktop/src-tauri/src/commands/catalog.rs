@@ -109,7 +109,6 @@ pub(crate) struct ServerInput {
     address: String,
     port: Option<u16>,
     identity: Option<String>,
-    password: Option<String>,
     settings: Vec<(String, String)>,
 }
 #[tauri::command]
@@ -129,10 +128,7 @@ pub(crate) async fn server_save(
                 address: input.address,
                 port: input.port,
                 identity: input.identity.filter(|s| !s.is_empty()).map(Into::into),
-                password: input
-                    .password
-                    .filter(|s| !s.is_empty())
-                    .map(zeroize::Zeroizing::new),
+                password: None,
                 install_key: false,
                 settings: input.settings,
             })
@@ -151,6 +147,7 @@ pub(crate) async fn server_trust_identity(
 ) -> Result<TrustedIdentity> {
     let context = state.window(&window)?;
     let result = operation(&context, operation_id, async {
+        close_server_files(&context, &name).await?;
         Ok(context.client.servers().trust_identity(&name).await?)
     })
     .await;
@@ -167,12 +164,12 @@ pub(crate) async fn server_update(
     port: Option<u16>,
 ) -> Result<ServerSummary> {
     let context = state.window(&window)?;
-    close_server_files(&context, &name).await?;
     let server = context
         .client
         .servers()
         .update(&name, &next_name, &address, port)
         .await?;
+    close_server_files(&context, &name).await?;
     state.changed();
     Ok(server)
 }

@@ -11,36 +11,36 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
     let root = tempfile::tempdir()?;
     let state = root.path().join("state");
     let first = LocalStore::open(&state).await?;
-    let id = first
+    let server = first
         .save_connection(&SshEndpoint::parse("dev.example", None)?, Some("dev"))
-        .await?
-        .id;
+        .await?;
+    let id = &server.id;
     first
         .set_ssh_options(
-            &id,
+            id,
             Some(Path::new("/old-key")),
             Some(Path::new("/ssh/config")),
         )
         .await?;
     first
-        .set_service_installation(&id, "/old-service", "/custom-root", Revision { saved: 0 })
+        .set_service_installation(&server, "/old-service", "/custom-root", Revision { saved: 0 })
         .await?;
     let second = LocalStore::open(&state).await?;
     // The first process remains alive while another changes connection and install data.
     second
-        .set_managed_key(&id, Path::new("/new-key"), "new-public-key")
+        .set_managed_key(id, Path::new("/new-key"), "new-public-key")
         .await?;
     second
-        .set_service_installation(&id, "/new-service", "/default-root", Revision { saved: 0 })
+        .set_service_installation(&server, "/new-service", "/default-root", Revision { saved: 0 })
         .await?;
     second
-        .acknowledge_config(&id, 2, "remote-identity", "/custom-root")
+        .acknowledge_config(id, 2, "remote-identity", "/custom-root")
         .await?;
     first
-        .acknowledge_config(&id, 1, "remote-identity", "/custom-root")
+        .acknowledge_config(id, 1, "remote-identity", "/custom-root")
         .await?;
-    first.mark_health(&id, "unavailable", 1).await?;
-    let access = first.server_access(&id).await?;
+    first.mark_health(id, "unavailable", 1).await?;
+    let access = first.server_access(id).await?;
     assert_eq!(access.identity_file.as_deref(), Some(Path::new("/new-key")));
     assert_eq!(access.ssh_config.as_deref(), Some(Path::new("/ssh/config")));
     assert_eq!(access.managed_public_key.as_deref(), Some("new-public-key"));
@@ -50,12 +50,12 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
     assert_eq!(access.health, "ready");
     assert!(
         first
-            .acknowledge_config(&id, 3, "other-identity", "/custom-root")
+            .acknowledge_config(id, 3, "other-identity", "/custom-root")
             .await
             .is_err()
     );
-    second.remove_server(&id).await?;
-    assert!(first.mark_health(&id, "ready", 2).await.is_err());
+    second.remove_server(id).await?;
+    assert!(first.mark_health(id, "ready", 2).await.is_err());
     assert!(first.list_connections().await?.is_empty());
     first.close().await;
     second.close().await;
@@ -69,33 +69,33 @@ async fn service_data_dir_redirects_failed_setup_and_preserves_a_verified_instal
 
     let root = tempfile::tempdir()?;
     let store = LocalStore::open(&root.path().join("state")).await?;
-    let id = store
+    let server = store
         .save_connection(&SshEndpoint::parse("node.example", None)?, Some("node"))
-        .await?
-        .id;
+        .await?;
+    let id = &server.id;
     let initial = Revision { saved: 0 };
     store
-        .set_service_installation(&id, "/old-program", "/old-state", initial)
+        .set_service_installation(&server, "/old-program", "/old-state", initial)
         .await?;
     let changed = store
         .set_config(
-            &id,
+            id,
             "service.data_dir",
             ConfigInput::Plain("/var/tmp/rc-test/"),
             initial,
         )
         .await?;
-    let access = store.server_access(&id).await?;
+    let access = store.server_access(id).await?;
     assert!(access.service_root.is_none() && access.service_executable.is_none());
     assert!(
         store
-            .set_service_installation(&id, "/old-program", "/old-state", initial)
+            .set_service_installation(&server, "/old-program", "/old-state", initial)
             .await
             .is_err()
     );
     assert_eq!(
         store
-            .config_snapshot(&id)
+            .config_snapshot(id)
             .await?
             .effective
             .service_data_dir(),
@@ -103,25 +103,25 @@ async fn service_data_dir_redirects_failed_setup_and_preserves_a_verified_instal
     );
     let state = "/var/tmp/rc-test/execution-v3";
     store
-        .set_service_installation(&id, "/new-program", state, changed)
+        .set_service_installation(&server, "/new-program", state, changed)
         .await?;
     assert!(
         store
-            .acknowledge_config(&id, changed.saved, "old-identity", "/old-state")
+            .acknowledge_config(id, changed.saved, "old-identity", "/old-state")
             .await
             .is_err()
     );
     store
-        .acknowledge_config(&id, changed.saved, "new-identity", state)
+        .acknowledge_config(id, changed.saved, "new-identity", state)
         .await?;
     assert!(
         store
-            .unset_config(&id, "service.data_dir", changed)
+            .unset_config(id, "service.data_dir", changed)
             .await
             .is_err()
     );
     assert_eq!(
-        store.server_access(&id).await?.service_root.as_deref(),
+        store.server_access(id).await?.service_root.as_deref(),
         Some(state)
     );
     Ok(())
@@ -140,7 +140,7 @@ async fn trusting_remote_identity_rebinds_only_the_selected_server()
         .await?;
     for server in [&first, &second] {
         store
-            .set_service_installation(&server.id, "/service", "/state", Revision { saved: 0 })
+            .set_service_installation(server, "/service", "/state", Revision { saved: 0 })
             .await?;
         store
             .acknowledge_config(&server.id, 1, "old-identity", "/state")

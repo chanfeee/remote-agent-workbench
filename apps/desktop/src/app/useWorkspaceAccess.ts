@@ -56,9 +56,13 @@ export function useWorkspaceAccess(app: Pick<ReturnType<typeof useApplication>, 
   return {
     connect,
     get: (server: string, path: string) => entries.current.get(workspaceKey(server, path)),
+    has: (workspace: CurrentWorkspace) => [...entries.current.values()].some((entry) => entry.value === workspace),
     forget: (server: string, path?: string) => {
       for (const [key, entry] of entries.current)
-        if (entry.server === server && (path === undefined || entry.path === path || entry.value?.path === path))
+        if (
+          (entry.server === server || entry.value?.server === server) &&
+          (path === undefined || entry.path === path || entry.value?.path === path)
+        )
           entries.current.delete(key);
       update((value) => value + 1);
     },

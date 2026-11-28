@@ -69,7 +69,7 @@ beforeEach(() => {
         case 'session_status':
           return opened.snapshot;
         case 'workspace_open':
-          return { id: 'workspace', server: server.name, path: workspace.path };
+          return { id: `workspace-${openSession.mock.calls.length}`, server: server.name, path: workspace.path };
         case 'server_trust_identity':
           return { server: server.name, identity: 'new-identity', rebound_sessions: 1 };
         case 'file_context_open':
@@ -337,7 +337,7 @@ it('trusts the new server identity before retrying and activates the composer wh
   const trusted = bridge.invoke.mock.calls.find(([command]) => command === 'server_trust_identity');
   expect(trusted?.[1].name).toBe(server.name);
   const commands = bridge.invoke.mock.calls.map(([command]) => command);
-  expect(commands.join(' ')).toContain('session_open server_trust_identity catalog session_open');
+  expect(commands.join(' ')).toContain('session_open server_trust_identity catalog workspace_open session_open');
   expect(bridge.invoke).toHaveBeenCalledWith('session_history', { id: 'saved-session', cursor: null });
   await expect.element(page.getByText('Loading history…', { exact: true })).toBeVisible();
   await expect.element(page.getByText('What would you like to work on?')).not.toBeInTheDocument();

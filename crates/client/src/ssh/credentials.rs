@@ -30,6 +30,11 @@ impl Credentials {
         }
     }
 
+    #[cfg(unix)]
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub(super) async fn resolve(
         &self,
         options: &super::ConnectOptions,
