@@ -9,7 +9,7 @@
   <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="持续集成状态"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="最新发行版"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="许可证"></a>
-  <a href="#系统要求"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%20x64-555555?style=flat" height="20" alt="支持平台：macOS ARM64 和 Windows x64"></a>
+  <a href="#系统要求"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64-555555?style=flat" height="20" alt="支持平台：macOS ARM64"></a>
 </p>
 
 RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话接入远程开发环境。
@@ -74,13 +74,15 @@ RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话
 
 | 组件 | 支持的环境 |
 | --- | --- |
-| 本地平台 | 搭载 Apple 芯片的 Mac（桌面应用要求 macOS 13 或更高版本），或 Windows 11 x64 |
+| 本地平台 | 搭载 Apple 芯片的 Mac（桌面应用要求 macOS 13 或更高版本） |
 | 远程服务器 | Linux x86_64，支持 SSH 访问，且用户主目录可写 |
 | Codex CLI | 已在本地安装 |
 
 ### 预编译安装包
 
 前往 [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases) 下载最新发行版。
+
+v0.9 系列为搭载 Apple 芯片的 Mac 提供桌面应用和命令行工具。Windows 仍处于试验阶段。
 
 #### macOS 桌面应用
 
@@ -111,20 +113,6 @@ install -m 755 remote-codex "$HOME/.local/bin/remote-codex"
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-#### Windows
-
-从 [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases/latest) 下载 **remote-codex-app-windows-x64.exe**，运行安装程序即可为当前用户安装。
-如需使用命令行工具，请解压 **remote-codex-cli-windows-x64.zip**，将解压目录加入用户 PATH，再打开新的终端。
-
-```powershell
-remote-codex --help
-```
-
-Windows 的 SSH 后端支持密码、RSA 和 Ed25519 密钥（含加密私钥），也支持键盘交互式身份验证，包括服务器发起的双因素验证提示。
-后端接受 `Host`、`HostName`、`User`、`Port` 和 `IdentityFile` 等基本指令，遇到不支持的配置时会明确报错。
-该后端不支持 `ProxyJump`、`ProxyCommand`、SSH agent、硬件密钥或 SSH 主机证书。
-初始 Windows 安装程序未经过 Authenticode 签名。更新包使用本项目的更新签名。
-
 ### 从源码构建
 
 请参阅[源码构建说明](CONTRIBUTING.md#build-from-source)。
@@ -139,7 +127,7 @@ npm install -g @openai/codex
 codex --version
 ```
 
-确保能通过 PATH 找到 `codex`。在 Windows 上，RAW 也会在 npm 的标准安装位置查找原生可执行文件。如需身份验证，可任选以下一种登录方式。
+确保能通过 PATH 找到 `codex`。如需身份验证，可任选以下一种登录方式。
 
 - **桌面应用。** 打开 **设置 → Codex → 使用 ChatGPT 登录**。
 - **命令行。** 运行 `codex login`。

@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
   <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="License"></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%20x64-555555?style=flat" height="20" alt="Platform: macOS ARM64 and Windows x64"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64-555555?style=flat" height="20" alt="Platform: macOS ARM64"></a>
 </p>
 
 RAW and the companion `remote-codex` CLI connect local Codex sessions
@@ -75,13 +75,15 @@ See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
 
 | Component | Supported environment |
 | --- | --- |
-| Local platform | macOS on Apple Silicon (macOS 13+ for the app), or Windows 11 x64 |
+| Local platform | macOS on Apple Silicon (macOS 13+ for the app) |
 | Remote server | Linux x86_64 with SSH access and a writable home directory |
 | Codex CLI | Installed locally |
 
 ### Prebuilt binaries
 
 Get the latest release from [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases).
+
+The v0.9 release series provides desktop and CLI downloads for Apple Silicon Macs. Windows remains experimental.
 
 #### macOS desktop app
 
@@ -112,23 +114,6 @@ If `~/.local/bin` is not on PATH, add this line to `~/.zshrc` and open a new ter
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-#### Windows
-
-Download **remote-codex-app-windows-x64.exe** from [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases/latest) and run the per-user installer.
-For the CLI, extract **remote-codex-cli-windows-x64.zip** and add its directory to the user PATH, then open a new terminal:
-
-```powershell
-remote-codex --help
-```
-
-The Windows SSH backend supports passwords, RSA and Ed25519 keys (including
-encrypted private keys), and keyboard-interactive authentication, including
-two-factor prompts offered by the server. It accepts basic `Host`, `HostName`,
-`User`, `Port`, and `IdentityFile` directives and reports unsupported configuration
-with an explicit error. The backend does not support `ProxyJump`, `ProxyCommand`,
-SSH agents, hardware keys, or SSH host certificates. The initial Windows installer
-is unsigned by Authenticode. Update packages use the project's update signature.
-
 ### Build from source
 
 See the [source build instructions](CONTRIBUTING.md#build-from-source).
@@ -144,7 +129,7 @@ npm install -g @openai/codex
 codex --version
 ```
 
-Make `codex` available on PATH. On Windows, RAW also detects the native executable in the standard npm installation. If authentication is required, sign in using either:
+Make `codex` available on PATH. If authentication is required, sign in using either:
 
 - **Desktop:** open **Settings → Codex → Sign in with ChatGPT**.
 - **CLI:** run `codex login`.

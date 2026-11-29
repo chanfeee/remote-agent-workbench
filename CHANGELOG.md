@@ -2,6 +2,8 @@
 
 ## [v0.9.0] - 2026-11-29
 
+Desktop and CLI downloads are available for Apple Silicon Macs. Windows remains experimental.
+
 ### Features
 
 - Added Simplified Chinese localization to the desktop app.
@@ -17,7 +19,7 @@
 ### SSH & Remote Deployment
 
 - Edit saved servers from Desktop. SSH keys and ports now follow SSH configuration, and Desktop prompts for passwords when SSH requires them. The CLI still supports saving SSH passwords.
-- Improved SSH host-key and credential verification, passphrase prompts, and keyboard-interactive authentication, including two-factor authentication on Windows.
+- Improved SSH host-key and credential verification, passphrase prompts, and keyboard-interactive authentication.
 - Show SSH connection diagnostics in the desktop status bar and surface remote deployment and service startup failures.
 - Reuse SSH connections, limit concurrent connection attempts, and redeploy missing services automatically.
 - Improved deployments on shared cluster filesystems with atomic installation publishing, host-local service sockets and locks, and SQLite dotfile locking where needed.
