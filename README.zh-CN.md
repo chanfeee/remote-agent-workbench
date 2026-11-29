@@ -254,5 +254,4 @@ remote-codex config set service.data_dir /var/tmp/remote-codex-developer -n dev
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 Touale。本项目基于上游项目 [touale/remote-codex](https://github.com/touale/remote-codex) 开发。
-第三方依赖仍适用各自的许可证。
+[MIT](LICENSE)。第三方依赖仍适用各自的许可证。

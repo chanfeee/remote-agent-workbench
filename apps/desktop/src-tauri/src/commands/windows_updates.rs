@@ -56,7 +56,7 @@ pub(crate) async fn download(
         .pubkey(include_str!("../../../../../crates/client/src/updates/public.key").trim())
         .endpoints(vec![
             url::Url::parse(
-                "https://github.com/touale/remote-codex/releases/latest/download/latest.json",
+                "https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/latest.json",
             )
             .map_err(failed)?,
         ])

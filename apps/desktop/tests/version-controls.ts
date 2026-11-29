@@ -90,7 +90,7 @@ export async function appVersionIndicator() {
         window.appVersionFixture.fail = false;
         Object.assign(window.appVersionFixture.snapshot, {
           available: true,
-          latest: { version: '1.2.0', url: 'https://github.com/touale/remote-codex/releases' },
+          latest: { version: '1.2.0', url: 'https://github.com/chanfeee/remote-agent-workbench/releases' },
         });
       });
       await changed();

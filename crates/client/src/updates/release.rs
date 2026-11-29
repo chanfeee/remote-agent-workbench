@@ -9,8 +9,8 @@ pub struct UpdateRelease {
     pub url: String,
 }
 
-const REPOSITORY: &str = "https://github.com/touale/remote-codex";
-const API: &str = "https://api.github.com/repos/touale/remote-codex/releases/latest";
+const REPOSITORY: &str = "https://github.com/chanfeee/remote-agent-workbench";
+const API: &str = "https://api.github.com/repos/chanfeee/remote-agent-workbench/releases/latest";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Asset {

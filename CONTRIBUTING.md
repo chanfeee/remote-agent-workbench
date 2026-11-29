@@ -19,8 +19,8 @@ Install Zig using the [official downloads](https://ziglang.org/download/), and m
 `zig` available on PATH. Clone the repository:
 
 ```sh
-git clone https://github.com/touale/remote-codex.git
-cd remote-codex
+git clone https://github.com/chanfeee/remote-agent-workbench.git
+cd remote-agent-workbench
 ```
 
 Run subsequent commands from the repository root so rustup uses the selected
@@ -230,8 +230,8 @@ production workspaces as fixtures.
 - Include application and Codex versions, platform details and reproduction steps
   in bug reports. Remove credentials and private session content from logs.
 
-Use [Issues](https://github.com/touale/remote-codex/issues) and
-[Pull requests](https://github.com/touale/remote-codex/pulls) to contribute.
+Use [Issues](https://github.com/chanfeee/remote-agent-workbench/issues) and
+[Pull requests](https://github.com/chanfeee/remote-agent-workbench/pulls) to contribute.
 
 ### Windows builds
 

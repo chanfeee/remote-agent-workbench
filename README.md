@@ -285,5 +285,4 @@ structure, and validation. Report reproducible problems through
 
 ## License
 
-[MIT](LICENSE) © 2026 Touale. This project builds on [touale/remote-codex](https://github.com/touale/remote-codex).
-Third-party dependencies retain their own licenses.
+[MIT](LICENSE). Third-party dependencies retain their own licenses.

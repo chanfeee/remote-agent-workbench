@@ -12,7 +12,7 @@ fn fixture_release() -> serde_json::Value {
     ] {
         for suffix in ["", ".sig"] {
             assets.push(json!({ "name": format!("{name}{suffix}"), "size": 128,
-                "browser_download_url": format!("https://github.com/touale/remote-codex/releases/download/v2.0.0/{name}{suffix}") }));
+                "browser_download_url": format!("https://github.com/chanfeee/remote-agent-workbench/releases/download/v2.0.0/{name}{suffix}") }));
         }
     }
     json!({"tag_name":"v2.0.0", "draft":false, "prerelease":false, "assets":assets})
