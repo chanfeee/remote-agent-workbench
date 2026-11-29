@@ -1,3 +1,4 @@
+import { t as translateNow, useI18n } from '../i18n';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Xterm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -97,6 +98,7 @@ export function TerminalPanel({
   onEnded: (id: string) => void;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const visible = tabs.filter((tab) => tab.server === server);
   const active = visible.find((tab) => tab.id === selected)?.id ?? visible.at(-1)?.id;
   const [editing, setEditing] = useState<string | null>(null);
@@ -111,7 +113,7 @@ export function TerminalPanel({
   return (
     <section
       className="terminal-panel"
-      aria-label="Remote terminal"
+      aria-label={t('Remote terminal')}
       onKeyDownCapture={(event) => {
         if (
           !panelVisible ||
@@ -129,13 +131,13 @@ export function TerminalPanel({
     >
       <div className="pane-toolbar">
         <Terminal size={14} />
-        <span>Terminal</span>
+        <span>{t('Terminal')}</span>
         <div className="terminal-tabs">
           {visible.map((tab) => (
             <div key={tab.id} className={`terminal-tab ${active === tab.id ? 'selected' : ''}`}>
               {editing === tab.id ? (
                 <input
-                  aria-label="Terminal tab name"
+                  aria-label={t('Terminal tab name')}
                   autoFocus
                   defaultValue={tab.title}
                   onFocus={(event) => event.currentTarget.select()}
@@ -164,45 +166,45 @@ export function TerminalPanel({
                   }}
                 >
                   {tab.title}
-                  {tab.closed ? ' · Ended' : ''}
+                  {tab.closed ? t(' · Ended') : ''}
                 </button>
               )}
-              <IconButton label="Close terminal" onClick={() => onClose(tab.id)}>
+              <IconButton label={t('Close terminal')} onClick={() => onClose(tab.id)}>
                 <X size={12} />
               </IconButton>
             </div>
           ))}
         </div>
         <div className="spacer" />
-        <IconButton label="Find in terminal" disabled={!active} onClick={showSearch}>
+        <IconButton label={t('Find in terminal')} disabled={!active} onClick={showSearch}>
           <Search size={14} />
         </IconButton>
-        <div className="terminal-font-controls" role="group" aria-label="Terminal font size">
+        <div className="terminal-font-controls" role="group" aria-label={t('Terminal font size')}>
           <IconButton
-            label="Decrease terminal font size"
+            label={t('Decrease terminal font size')}
             disabled={fontSize <= 10}
             onClick={() => setFontSize((size) => Math.max(10, size - 1))}
           >
             A−
           </IconButton>
           <IconButton
-            label={`Reset terminal font size (${fontSize} px)`}
+            label={t('Reset terminal font size ({size} px)', { size: fontSize })}
             onClick={() => setFontSize(DEFAULT_FONT_SIZE)}
           >
             {fontSize}
           </IconButton>
           <IconButton
-            label="Increase terminal font size"
+            label={t('Increase terminal font size')}
             disabled={fontSize >= 22}
             onClick={() => setFontSize((size) => Math.min(22, size + 1))}
           >
             A+
           </IconButton>
         </div>
-        <IconButton label="New terminal" disabled={!server} onClick={onNew}>
+        <IconButton label={t('New terminal')} disabled={!server} onClick={onNew}>
           <Plus size={15} />
         </IconButton>
-        <IconButton label="Minimize terminal" onClick={onHide}>
+        <IconButton label={t('Minimize terminal')} onClick={onHide}>
           <Minus size={15} />
         </IconButton>
       </div>
@@ -246,6 +248,7 @@ function TerminalView({
   report: (error: unknown) => void;
   onReconnect: (tab: TerminalTab) => void;
 }) {
+  const { t } = useI18n();
   const element = useRef<HTMLDivElement>(null);
   const terminal = useRef<Xterm | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -269,7 +272,7 @@ function TerminalView({
       if (event.type === 'output') return write(new Uint8Array(event.bytes));
       ended = true;
       onEnded(tab.id);
-      return write('\r\n\x1b[90mConnection ended.\x1b[0m\r\n');
+      return write(`\r\n\x1b[90m${translateNow('Connection ended.')}\x1b[0m\r\n`);
     };
     const unmountConsumer = mountTerminalConsumer(tab.id, consume, report);
     const input = term.onData((data) => {
@@ -332,8 +335,8 @@ function TerminalView({
     <div className="terminal-view" style={{ display: active ? 'flex' : 'none' }}>
       {tab.closed && (
         <div className="terminal-ended">
-          <span>Disconnected</span>
-          <button onClick={() => onReconnect(tab)}>Reconnect</button>
+          <span>{t('Disconnected')}</span>
+          <button onClick={() => onReconnect(tab)}>{t('Reconnect')}</button>
         </div>
       )}
       {active && searchInput && terminal.current && (

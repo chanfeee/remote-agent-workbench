@@ -1,3 +1,4 @@
+import { translate, useI18n } from '../i18n';
 import type { RateLimit, RateWindow } from '../bridge/session';
 import { fullTime } from '../chat/time';
 import { remaining, windowLabel } from './format';
@@ -14,15 +15,20 @@ export function Limits({
   loading: boolean;
   unavailable?: string;
 }) {
+  const { locale, t } = useI18n();
   const window = (value: RateWindow | null, fallback: string) =>
     value && (
       <div className="limit-window">
         <div>
           <span>{windowLabel(value, fallback)}</span>
-          <strong>{remaining(value)}% left</strong>
+          <strong>{t('{percent}% left', { percent: remaining(value) })}</strong>
         </div>
-        <progress aria-label={`${windowLabel(value, fallback)} remaining`} max={100} value={remaining(value)} />
-        {value.resets_at != null && <small>Resets {fullTime(value.resets_at)}</small>}
+        <progress
+          aria-label={t('{label} remaining', { label: windowLabel(value, fallback) })}
+          max={100}
+          value={remaining(value)}
+        />
+        {value.resets_at != null && <small>{t('Resets {time}', { time: fullTime(value.resets_at) })}</small>}
       </div>
     );
   return (
@@ -30,18 +36,24 @@ export function Limits({
       {limits.map((limit, index) => (
         <div className="usage-limit" key={limit.id ?? `${limit.name}-${index}`}>
           {limits.length > 1 && <strong>{limit.name}</strong>}
-          {window(limit.primary, 'Primary limit')}
-          {window(limit.secondary, 'Secondary limit')}
-          {!limit.primary && !limit.secondary && <p className="muted">No usage windows reported.</p>}
+          {window(limit.primary, t('Primary limit'))}
+          {window(limit.secondary, t('Secondary limit'))}
+          {!limit.primary && !limit.secondary && <p className="muted">{t('No usage windows reported.')}</p>}
         </div>
       ))}
-      {!limits.length && <p className="muted">{loading ? 'Checking usage limits…' : unavailable}</p>}
+      {!limits.length && (
+        <p className="muted">{loading ? t('Checking usage limits…') : translate(locale, unavailable)}</p>
+      )}
       {updatedAt != null && (
         <small>
-          {error ? 'Last available' : 'Updated'} {fullTime(updatedAt)}
+          {error ? t('Last available') : t('Updated')} {fullTime(updatedAt)}
         </small>
       )}
-      {error && <p className="usage-error">Could not refresh usage. {error}</p>}
+      {error && (
+        <p className="usage-error">
+          {t('Could not refresh usage.')} {translate(locale, error)}
+        </p>
+      )}
     </div>
   );
 }

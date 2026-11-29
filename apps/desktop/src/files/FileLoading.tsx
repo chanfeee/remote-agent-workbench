@@ -1,9 +1,11 @@
+import { useI18n } from '../i18n';
 export function FileTreeSkeleton({ depth = 0, path = '' }: { depth?: number; path?: string }) {
+  const { t } = useI18n();
   return (
     <div
       className="file-tree-skeleton"
       role="status"
-      aria-label={path ? `Loading ${path}` : 'Loading files'}
+      aria-label={path ? t('Loading {path}', { path }) : t('Loading files')}
       aria-busy="true"
       style={{ paddingLeft: 30 + depth * 14 }}
     >
@@ -18,8 +20,9 @@ export function FileTreeSkeleton({ depth = 0, path = '' }: { depth?: number; pat
 }
 
 export function EditorSkeleton() {
+  const { t } = useI18n();
   return (
-    <div className="editor-skeleton" role="status" aria-label="Loading file content" aria-busy="true">
+    <div className="editor-skeleton" role="status" aria-label={t('Loading file content')} aria-busy="true">
       {[52, 71, 39, 64, 47, 76, 58, 33, 62, 44].map((width, index) => (
         <div key={index} aria-hidden="true">
           <i />

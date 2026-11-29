@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useRef } from 'react';
 import { call } from '../bridge/client';
 import type { FileContext } from '../bridge/files';
@@ -83,7 +84,7 @@ export function useFileActions(
     const answer = await ask(
       remove
         ? {
-            title: `Delete ${entry.name}?`,
+            title: () => t('Delete {name}?', { name: entry.name }),
             message: recursive
               ? 'This permanently deletes the remote folder and everything inside it.'
               : 'This permanently deletes the remote entry.',

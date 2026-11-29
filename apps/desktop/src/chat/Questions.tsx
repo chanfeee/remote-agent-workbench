@@ -1,8 +1,9 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { ExternalLink, ShieldCheck } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { SessionAction } from '../bridge/session';
-import { ErrorText } from '../ui/controls';
 import type { Question } from './state';
 import { QuestionChoice } from './QuestionChoice';
 
@@ -28,6 +29,7 @@ function QuestionForm({
   question: Question;
   onAction: (action: SessionAction) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       question.interaction?.kind === 'questions'
@@ -69,16 +71,16 @@ function QuestionForm({
     >
       <div className="question-heading">
         <ShieldCheck size={16} />
-        <strong>{interaction ? 'Your input is needed' : 'Approval required'}</strong>
+        <strong>{interaction ? t('Your input is needed') : t('Approval required')}</strong>
         {question.subagent && (
           <span className="question-origin" title={question.threadId ?? undefined}>
-            Subagent
+            {t('Subagent')}
           </span>
         )}
       </div>
       <p>
         {question.description ??
-          (interaction && 'message' in interaction ? interaction.message : 'Answer the questions to continue.')}
+          (interaction && 'message' in interaction ? interaction.message : t('Answer the questions to continue.'))}
       </p>
       {interaction &&
         'fields' in interaction &&
@@ -106,9 +108,9 @@ function QuestionForm({
                   value={values[field.id] ?? ''}
                   onChange={(event) => setValues({ ...values, [field.id]: event.target.value })}
                 >
-                  <option value="">Choose…</option>
-                  <option value="true">Yes</option>
-                  <option value="false">No</option>
+                  <option value="">{t('Choose…')}</option>
+                  <option value="true">{t('Yes')}</option>
+                  <option value="false">{t('No')}</option>
                 </select>
               ) : field.kind === 'array' ? (
                 <select
@@ -154,17 +156,17 @@ function QuestionForm({
             void openLink(interaction.url).catch((error) => setError(error.message));
           }}
         >
-          <ExternalLink size={14} /> Open authorization page
+          <ExternalLink size={14} /> {t('Open authorization page')}
         </button>
       )}
       <ErrorText message={error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => void submit(false)}>
-          Cancel
+          {t('Cancel')}
         </button>
         {interaction?.kind !== 'unsupported' && (
           <button className="primary" disabled={busy || incomplete}>
-            {interaction ? 'Continue' : 'Allow once'}
+            {interaction ? t('Continue') : t('Allow once')}
           </button>
         )}
       </div>

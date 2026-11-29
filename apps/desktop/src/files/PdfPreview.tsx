@@ -1,3 +1,5 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnnotationMode, getDocument, GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { EventBus, PDFLinkService, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
@@ -5,7 +7,6 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/legacy/web/pdf_viewer.css';
 import { failure, openLink } from '../bridge/client';
 import type { PreviewView } from '../bridge/editor';
-import { ErrorText } from '../ui/controls';
 import { EditorSkeleton } from './FileLoading';
 import type { PreviewBuffer } from './tabs';
 
@@ -19,6 +20,7 @@ export default function PdfPreview({
   actions: ReactNode;
   onView: (view: PreviewView) => void;
 }) {
+  const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<PDFViewer | null>(null);
   const changed = useRef(onView);
@@ -126,10 +128,10 @@ export default function PdfPreview({
   };
   return (
     <div className="file-preview pdf-preview">
-      <div className="preview-toolbar" aria-label="PDF controls">
+      <div className="preview-toolbar" aria-label={t('PDF controls')}>
         <button
           disabled={page <= 1 || !loaded}
-          aria-label="Previous page"
+          aria-label={t('Previous page')}
           onClick={() => {
             if (viewer.current) viewer.current.currentPageNumber = page - 1;
           }}
@@ -137,7 +139,7 @@ export default function PdfPreview({
           ‹
         </button>
         <input
-          aria-label="Page number"
+          aria-label={t('Page number')}
           type="number"
           min={1}
           max={pages || 1}
@@ -151,7 +153,7 @@ export default function PdfPreview({
         <span>/ {pages || '—'}</span>
         <button
           disabled={page >= pages || !loaded}
-          aria-label="Next page"
+          aria-label={t('Next page')}
           onClick={() => {
             if (viewer.current) viewer.current.currentPageNumber = page + 1;
           }}
@@ -159,11 +161,11 @@ export default function PdfPreview({
           ›
         </button>
         <span className="spacer" />
-        <button disabled={!loaded} aria-label="Zoom out" onClick={() => zoom(1 / 1.25)}>
+        <button disabled={!loaded} aria-label={t('Zoom out')} onClick={() => zoom(1 / 1.25)}>
           −
         </button>
         <span>{Math.round(scale * 100)}%</span>
-        <button disabled={!loaded} aria-label="Zoom in" onClick={() => zoom(1.25)}>
+        <button disabled={!loaded} aria-label={t('Zoom in')} onClick={() => zoom(1.25)}>
           +
         </button>
         <button
@@ -172,7 +174,7 @@ export default function PdfPreview({
             changeScale('page-width');
           }}
         >
-          Fit width
+          {t('Fit width')}
         </button>
         {actions}
       </div>

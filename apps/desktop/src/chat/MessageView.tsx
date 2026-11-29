@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Pencil } from 'lucide-react';
 import { memo, type ReactNode } from 'react';
 import { MarkdownBody } from './MarkdownBody';
@@ -33,6 +34,7 @@ export const MessageView = memo(function MessageView({
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   if (message.role === 'user' && message.clientId?.startsWith('question:'))
     return <QuestionResult text={message.text} />;
   if (message.tool) return <ToolMessage tool={message.tool} onDiff={onDiff} onOpenFile={onOpenFile} report={report} />;
@@ -46,28 +48,33 @@ export const MessageView = memo(function MessageView({
       </div>
       {message.plan && message.complete && (
         <div className="plan-actions">
-          <small>{revisingPlan ? 'Continuing in Plan mode' : 'Proposed plan'}</small>
+          <small>{revisingPlan ? t('Continuing in Plan mode') : t('Proposed plan')}</small>
           {activePlan && !revisingPlan && (
-            <div className="plan-choices" role="group" aria-label="Plan next steps">
+            <div className="plan-choices" role="group" aria-label={t('Plan next steps')}>
               <button className="primary" disabled={!onPlan} onClick={() => onPlan?.(message, 'implement')}>
-                Implement plan
+                {t('Implement plan')}
               </button>
               <button
                 disabled={!onPlan}
-                title="Start a new session with this plan. This conversation is kept."
+                title={t('Start a new session with this plan. This conversation is kept.')}
                 onClick={() => onPlan?.(message, 'fresh')}
               >
-                Clear context and implement
+                {t('Clear context and implement')}
               </button>
               <button disabled={!onPlan} onClick={() => onPlan?.(message, 'revise')}>
-                Continue planning
+                {t('Continue planning')}
               </button>
             </div>
           )}
         </div>
       )}
       {onEdit && message.role === 'user' && message.turn && (
-        <button className="edit-message" aria-label="Edit message" title="Edit message" onClick={() => onEdit(message)}>
+        <button
+          className="edit-message"
+          aria-label={t('Edit message')}
+          title={t('Edit message')}
+          onClick={() => onEdit(message)}
+        >
           <Pencil size={13} />
         </button>
       )}

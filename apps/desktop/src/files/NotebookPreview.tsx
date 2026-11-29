@@ -1,5 +1,6 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useDeferredValue, useMemo } from 'react';
-import { ErrorText } from '../ui/controls';
 import { MarkdownPreview } from './MarkdownPreview';
 import type { RemoteFileTarget } from './links';
 import { parseNotebook } from './notebook';
@@ -14,6 +15,7 @@ export default function NotebookPreview({
   onOpenFile: (target: RemoteFileTarget) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const source = useDeferredValue(file.text);
   const notebook = useMemo(() => {
     try {
@@ -24,7 +26,7 @@ export default function NotebookPreview({
     }
   }, [source]);
   return (
-    <section className="notebook-preview" aria-label="Notebook preview">
+    <section className="notebook-preview" aria-label={t('Notebook preview')}>
       <ErrorText message={notebook.error} />
       {notebook.cells.map((cell, index) => (
         <div className="notebook-cell" key={index}>
@@ -38,7 +40,7 @@ export default function NotebookPreview({
               </pre>
               {cell.outputs.map((output, index) =>
                 output.kind === 'image' ? (
-                  <img key={index} src={output.src} alt="Notebook cell output" loading="lazy" />
+                  <img key={index} src={output.src} alt={t('Notebook cell output')} loading="lazy" />
                 ) : (
                   <pre key={index}>{output.text}</pre>
                 ),

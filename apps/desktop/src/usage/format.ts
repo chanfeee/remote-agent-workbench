@@ -1,14 +1,17 @@
+import { currentLocale, t } from '../i18n';
 import type { RateLimit, RateWindow, TokenUsage } from '../bridge/session';
 export const compactTokens = (value: number) =>
-  new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
+  new Intl.NumberFormat(currentLocale(), { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 export const remaining = (window: RateWindow) => Math.round(Math.max(0, Math.min(100, 100 - window.used_percent)));
 export const windowLabel = (window: RateWindow, fallback: string) =>
   window.window_minutes === 300
-    ? '5-hour limit'
+    ? t('5-hour limit')
     : window.window_minutes === 10080
-      ? 'Weekly limit'
+      ? t('Weekly limit')
       : window.window_minutes
-        ? `${window.window_minutes < 60 ? `${window.window_minutes} min` : `${window.window_minutes / 60} hr`} window`
+        ? window.window_minutes < 60
+          ? t('{count} min window', { count: window.window_minutes })
+          : t('{count} hr window', { count: window.window_minutes / 60 })
         : fallback;
 export function quotaWindow(limits: RateLimit[], minutes: number) {
   const primary = limits.find((limit) => limit.is_default) ?? limits.find((limit) => limit.id === 'codex');

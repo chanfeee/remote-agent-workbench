@@ -1,3 +1,5 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { MoveDialog } from './MoveDialog';
 import { useFileMoveDrag } from './useFileMoveDrag';
@@ -7,7 +9,7 @@ import { useFileDrop } from '../transfers/useFileDrop';
 import { ChevronDown, ChevronRight, File, FilePlus2, FolderPlus, RefreshCw } from 'lucide-react';
 import type { Entry } from '../bridge/types';
 import { navigateTree } from '../navigation/keyboard';
-import { Empty, ErrorText, IconButton, Menu, type MenuItem } from '../ui/controls';
+import { Empty, IconButton, Menu, type MenuItem } from '../ui/controls';
 import { FolderIcon } from '../ui/FolderIcon';
 import { RowMenu } from '../ui/RowMenu';
 import { FileTreeSkeleton } from './FileLoading';
@@ -61,6 +63,7 @@ export function FileTree({
   onDrop: (parent: string, grant: Granted) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const drop = useFileDrop(Boolean(context), onDrop, report);
   const { pages, expanded, states, load, reload, revealed, toggle, reveal } = useFileTree(
     context,
@@ -86,12 +89,12 @@ export function FileTree({
     if (root) void navigator.clipboard.writeText(relative ? path : remotePath(root, path)).catch(report);
   };
   const creationItems = (parent: string): MenuItem[] => [
-    { label: 'New file…', action: () => void create(false, parent), disabled: !context },
-    { label: 'New folder…', action: () => void create(true, parent), disabled: !context },
+    { label: t('New file…'), action: () => void create(false, parent), disabled: !context },
+    { label: t('New folder…'), action: () => void create(true, parent), disabled: !context },
   ];
   const uploadItems = (parent: string): MenuItem[] => [
-    { label: 'Upload files…', action: () => onUpload(parent, false), disabled: !context },
-    { label: 'Upload folder…', action: () => onUpload(parent, true), disabled: !context },
+    { label: t('Upload files…'), action: () => onUpload(parent, false), disabled: !context },
+    { label: t('Upload folder…'), action: () => onUpload(parent, true), disabled: !context },
   ];
   const refreshTree = () => {
     reload();
@@ -100,7 +103,7 @@ export function FileTree({
   const backgroundItems: MenuItem[] = [
     ...creationItems(''),
     ...uploadItems(''),
-    { label: 'Refresh', action: refreshTree, disabled: !context },
+    { label: t('Refresh'), action: refreshTree, disabled: !context },
   ];
   const branch = (path: string, depth: number): React.ReactNode => {
     const state = states[path];
@@ -110,7 +113,7 @@ export function FileTree({
           <div className="tree-load-error" style={{ paddingLeft: 8 + depth * 14 }}>
             <ErrorText message={state.error} />
             <button className="tree-retry" onClick={() => void load(path)}>
-              Retry
+              {t('Retry')}
             </button>
           </div>
         )}
@@ -119,11 +122,11 @@ export function FileTree({
         {/* Parent text starts at 48px: row 8 + label 4 + chevron 12 + two gaps 10 + folder 14. */}
         {pages[path]?.entries.length === 0 && state?.status === 'ready' && (
           <div className="tree-hint" style={{ paddingLeft: depth ? 48 + (depth - 1) * 14 : 8 }}>
-            This directory is empty.
+            {t('This directory is empty.')}
           </div>
         )}
         {pages[path]?.truncated && (
-          <div className="tree-hint">Directory listing is limited. Open a subfolder to see more.</div>
+          <div className="tree-hint">{t('Directory listing is limited. Open a subfolder to see more.')}</div>
         )}
       </>
     );
@@ -135,7 +138,7 @@ export function FileTree({
         ...(entry.directory
           ? [
               {
-                label: 'New session',
+                label: t('New session'),
                 disabled: !context || !server || !root,
                 action: () => {
                   if (context && server && root) onNewSession({ server, path: remotePath(root, entry.path) });
@@ -143,15 +146,17 @@ export function FileTree({
               },
             ]
           : []),
-        ...(!entry.directory && onWindow ? [{ label: 'Open in New Window', action: () => onWindow(entry.path) }] : []),
-        { label: 'Copy path', action: () => copyPath(entry.path, false), disabled: !root },
-        { label: 'Copy relative path', action: () => copyPath(entry.path, true), disabled: !root },
-        { label: 'Download…', action: () => onDownload(entry.path), disabled: entry.symlink },
+        ...(!entry.directory && onWindow
+          ? [{ label: t('Open in New Window'), action: () => onWindow(entry.path) }]
+          : []),
+        { label: t('Copy path'), action: () => copyPath(entry.path, false), disabled: !root },
+        { label: t('Copy relative path'), action: () => copyPath(entry.path, true), disabled: !root },
+        { label: t('Download…'), action: () => onDownload(entry.path), disabled: entry.symlink },
         ...uploadItems(parent),
         ...(entry.directory ? creationItems(entry.path) : []),
-        { label: 'Move to…', action: () => setMoving(entry) },
-        { label: 'Rename…', action: () => onRename(entry) },
-        { label: 'Delete…', action: () => onRemove(entry), danger: true },
+        { label: t('Move to…'), action: () => setMoving(entry) },
+        { label: t('Rename…'), action: () => onRename(entry) },
+        { label: t('Delete…'), action: () => onRemove(entry), danger: true },
       ];
       return (
         <div className="tree-node" key={entry.path}>
@@ -190,10 +195,10 @@ export function FileTree({
                 {entry.directory ? <FolderIcon expanded={expanded.has(entry.path)} /> : <File size={14} />}
                 <span>{entry.name}</span>
                 {states[entry.path]?.status === 'loading' && pages[entry.path] && expanded.has(entry.path) && (
-                  <RefreshCw className="spinning" size={12} aria-label="Refreshing directory" />
+                  <RefreshCw className="spinning" size={12} aria-label={t('Refreshing directory')} />
                 )}
               </button>
-              <Menu items={items} />
+              <Menu label={t('More actions')} items={items} />
             </div>
           </RowMenu>
           {entry.directory && expanded.has(entry.path) && branch(entry.path, depth + 1)}
@@ -209,39 +214,42 @@ export function FileTree({
         <section
           ref={drop.area}
           className="file-tree"
-          aria-label="Remote files"
+          aria-label={t('Remote files')}
           data-server={server}
           data-dropping={drop.target !== null || drag.target !== null}
         >
           {drag.target !== null && (
             <div className="file-drop-hint" role="status">
-              Move to {drag.target || root}
+              {t('Move to')} {drag.target || root}
             </div>
           )}
           {drop.target !== null && (
             <div className="file-drop-hint" role="status">
-              {context ? `Upload to ${drop.target || root || 'workspace'}` : 'Files are not ready for uploads yet'}
+              {context
+                ? t('Upload to {path}', { path: drop.target || root || t('workspace') })
+                : t('Files are not ready for uploads yet')}
             </div>
           )}
           <div className="section-heading">
             <button className="section-title" aria-expanded={!collapsed} onClick={onCollapsed}>
-              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}Files
+              {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              {t('Files')}
             </button>
             <div className="spacer" />
-            <IconButton label="New file" disabled={!context} onClick={() => void create(false)}>
+            <IconButton label={t('New file')} disabled={!context} onClick={() => void create(false)}>
               <FilePlus2 size={14} />
             </IconButton>
-            <IconButton label="New folder" disabled={!context} onClick={() => void create(true)}>
+            <IconButton label={t('New folder')} disabled={!context} onClick={() => void create(true)}>
               <FolderPlus size={14} />
             </IconButton>
-            <IconButton label="Refresh files" disabled={!context} onClick={refreshTree}>
+            <IconButton label={t('Refresh files')} disabled={!context} onClick={refreshTree}>
               <RefreshCw size={14} className={states['']?.status === 'loading' ? 'spinning' : undefined} />
             </IconButton>
           </div>
           {!collapsed && (
             <>
               <div className="workspace-path" title={root ?? ''}>
-                {root ?? 'No location selected'}
+                {root ?? t('No location selected')}
               </div>
               <div
                 ref={scroll}
@@ -250,20 +258,20 @@ export function FileTree({
                 onDragLeave={drag.leave}
                 onDrop={drag.drop}
                 role="tree"
-                aria-label="Files"
+                aria-label={t('Files')}
                 onKeyDown={navigateTree}
               >
                 <ErrorText message={connectionError} />
                 {connectionError && (
                   <button className="tree-retry" onClick={onRetry}>
-                    Retry
+                    {t('Retry')}
                   </button>
                 )}
                 {loading && !context && <FileTreeSkeleton />}
                 {context ? (
                   branch('', 0)
                 ) : loading || connectionError ? null : (
-                  <Empty title="Choose a server or workspace" detail="Its remote files appear here." />
+                  <Empty title={t('Choose a server or workspace')} detail={t('Its remote files appear here.')} />
                 )}
               </div>
             </>

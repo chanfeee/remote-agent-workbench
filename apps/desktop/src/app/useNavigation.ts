@@ -123,7 +123,7 @@ export function useNavigation(
       title:
         existing?.session.title ||
         app.catalog.sessions.find((item) => item.session.id === resume)?.session.title ||
-        'Conversation',
+        null,
       phase: 'opening',
       error: null,
     });

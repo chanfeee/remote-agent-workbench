@@ -1,3 +1,4 @@
+import { t as translateNow, translate, useI18n } from '../i18n';
 import { X } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
@@ -20,6 +21,7 @@ export function JobsDrawer({
   openSession: (session: CachedSession) => void;
   refreshCount: () => void;
 }) {
+  const { locale, t } = useI18n();
   const list = useJobs(server);
   const [selected, setSelected] = useState<Job>();
   const [revision, setRevision] = useState(0);
@@ -30,7 +32,7 @@ export function JobsDrawer({
     <>
       <header className="jobs-header">
         <div className="jobs-heading">
-          <h2 id="background-jobs-title">Background Jobs</h2>
+          <h2 id="background-jobs-title">{t('Background Jobs')}</h2>
           <span title={server}>{server}</span>
         </div>
         <button
@@ -42,10 +44,10 @@ export function JobsDrawer({
             if (selected) setRevision((v) => v + 1);
           }}
         >
-          Refresh
+          {t('Refresh')}
         </button>
         <Popover.Close asChild>
-          <IconButton label="Close background jobs">
+          <IconButton label={t('Close background jobs')}>
             <X size={14} />
           </IconButton>
         </Popover.Close>
@@ -64,20 +66,20 @@ export function JobsDrawer({
       ) : (
         <>
           <div className="jobs-toolbar">
-            <label htmlFor={filterId}>State</label>
+            <label htmlFor={filterId}>{t('State')}</label>
             <select
               id={filterId}
               value={list.filter ?? 'all'}
               onChange={(event) => list.setFilter(event.target.value === 'running' ? 'running' : undefined)}
             >
-              <option value="all">All</option>
-              <option value="running">Running</option>
+              <option value="all">{t('All')}</option>
+              <option value="running">{t('Running')}</option>
             </select>
           </div>
           <div className="jobs-list" aria-busy={list.loading}>
-            {list.error && <p role="alert">{list.error}</p>}
+            {list.error && <p role="alert">{translate(locale, list.error)}</p>}
             {!list.error && !list.page.jobs.length && (
-              <p role="status">{list.loading ? 'Loading jobs…' : 'No background jobs.'}</p>
+              <p role="status">{list.loading ? t('Loading jobs…') : t('No background jobs.')}</p>
             )}
             <ul>
               {list.page.jobs.map((job) => {
@@ -97,7 +99,7 @@ export function JobsDrawer({
             </ul>
             {list.page.next_cursor && (
               <button className="jobs-more" type="button" disabled={list.loading} onClick={list.loadMore}>
-                {list.loading ? 'Loading…' : 'Load more'}
+                {list.loading ? t('Loading…') : t('Load more')}
               </button>
             )}
           </div>
@@ -108,14 +110,15 @@ export function JobsDrawer({
 }
 
 function JobState({ job }: { job: Job }) {
+  const { t } = useI18n();
   const status = jobStatus(job.state);
   return (
     <span
       className="jobs-state"
       data-active={status.active}
-      title={job.exit_code == null ? undefined : `Exit code ${job.exit_code}`}
+      title={job.exit_code == null ? undefined : t('Exit code {code}', { code: job.exit_code })}
     >
-      {status.label}
+      {t(status.label)}
     </span>
   );
 }
@@ -137,6 +140,7 @@ function JobOutput({
   back: () => void;
   openSession?: () => void;
 }) {
+  const { locale, t } = useI18n();
   const { result, error } = useJobOutput(server, initialJob.id, revision, updateJob);
   const job = result?.job ?? initialJob;
   const [cancel, setCancel] = useState<'idle' | 'pending' | 'sent'>('idle');
@@ -152,7 +156,8 @@ function JobOutput({
     setCancelError(undefined);
     const choice = await ask({
       title: 'Cancel background job?',
-      message: `Send a termination request to ${job.process_id} on ${server}.`,
+      message: () =>
+        translateNow('Send a termination request to {process} on {server}.', { process: job.process_id, server }),
       choices: ['Cancel job'],
       cancelLabel: 'Keep running',
     });
@@ -173,30 +178,30 @@ function JobOutput({
     <>
       <div className="jobs-toolbar">
         <button type="button" onClick={back}>
-          Back to jobs
+          {t('Back to jobs')}
         </button>
         <JobState job={job} />
         <span className="jobs-spacer" />
         {openSession && (
           <button type="button" onClick={openSession}>
-            Open session
+            {t('Open session')}
           </button>
         )}
         {jobStatus(job.state).active && (
           <button type="button" disabled={cancel !== 'idle'} onClick={() => void cancelJob()}>
-            {cancel === 'sent' ? 'Cancellation requested' : 'Cancel'}
+            {cancel === 'sent' ? t('Cancellation requested') : t('Cancel')}
           </button>
         )}
       </div>
       <div className="jobs-output-title" title={job.process_id}>
         {job.cwd || job.process_id}
       </div>
-      {cancelError && <p role="alert">{cancelError}</p>}
-      {error && <p role="alert">{error}</p>}
-      {job.output_truncated && <p role="status">The server reached its output storage limit for this job.</p>}
+      {cancelError && <p role="alert">{translate(locale, cancelError)}</p>}
+      {error && <p role="alert">{translate(locale, error)}</p>}
+      {job.output_truncated && <p role="status">{t('The server reached its output storage limit for this job.')}</p>}
       <pre
         className="jobs-output"
-        aria-label="Job output"
+        aria-label={t('Job output')}
         tabIndex={0}
         ref={log}
         onScroll={(event) => {
@@ -204,7 +209,7 @@ function JobOutput({
           follow.current = scrollHeight - scrollTop - clientHeight < 24;
         }}
       >
-        {result ? result.text || 'No output yet.' : error ? '' : 'Loading output…'}
+        {result ? result.text || t('No output yet.') : error ? '' : t('Loading output…')}
       </pre>
     </>
   );

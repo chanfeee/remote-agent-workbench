@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { Server } from '../bridge/types';
 import { Menu, type MenuItem } from '../ui/controls';
@@ -15,21 +16,22 @@ export function ServerNode({
   server: Server;
   nodes: PathNode[];
 }) {
+  const { t } = useI18n();
   const { actions, collapsed, toggle, selection } = tree;
   const selected = selection.serverHome === server.id;
   const host = server.endpoint.host.includes(':') ? `[${server.endpoint.host}]` : server.endpoint.host;
   const address = `${host}:${server.endpoint.port ?? 22}`;
   const expanded = !collapsed.has(server.id);
   const items: MenuItem[] = [
-    { label: 'Open in New Window', action: () => actions.onWindow({ kind: 'server', server: server.name }) },
-    { label: 'Add workspace…', action: () => actions.onAddWorkspace(server) },
-    { label: 'Refresh', action: actions.onRefresh, disabled: actions.refreshing },
-    { label: 'Server settings…', action: () => actions.onEditServer(server) },
+    { label: t('Open in New Window'), action: () => actions.onWindow({ kind: 'server', server: server.name }) },
+    { label: t('Add workspace…'), action: () => actions.onAddWorkspace(server) },
+    { label: t('Refresh'), action: actions.onRefresh, disabled: actions.refreshing },
+    { label: t('Server settings…'), action: () => actions.onEditServer(server) },
     {
-      label: 'Copy address',
+      label: t('Copy address'),
       action: () => copyTreeText(`${server.endpoint.user ? `${server.endpoint.user}@` : ''}${address}`, actions),
     },
-    { label: 'Remove server…', action: () => actions.onRemoveServer(server), danger: true },
+    { label: t('Remove server…'), action: () => actions.onRemoveServer(server), danger: true },
   ];
   return (
     <div className="tree-node">
@@ -37,7 +39,7 @@ export function ServerNode({
         <div className={`tree-row server-row ${selected ? 'selected' : ''}`} data-server-id={server.id}>
           <button
             className="tree-disclosure"
-            aria-label="Toggle server contents"
+            aria-label={t('Toggle server contents')}
             aria-expanded={expanded}
             onClick={() => toggle(server.id)}
           >
@@ -66,7 +68,7 @@ export function ServerNode({
             <strong>{server.name}</strong>
             <span className="node-detail">({address})</span>
           </button>
-          <Menu items={items} />
+          <Menu label={t('More actions')} items={items} />
         </div>
       </RowMenu>
       {expanded && (
@@ -76,7 +78,7 @@ export function ServerNode({
           ))}
           {nodes.length === 0 && (
             <button className="new-session-row" onClick={() => actions.onAddWorkspace(server)}>
-              Add workspace…
+              {t('Add workspace…')}
             </button>
           )}
         </div>

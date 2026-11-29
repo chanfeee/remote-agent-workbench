@@ -1,8 +1,10 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { call, failure } from '../bridge/client';
 import type { DirectoryPage, Entry } from '../bridge/types';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { FolderIcon } from '../ui/FolderIcon';
 import { remotePath, within } from './context';
 import { FileTreeSkeleton } from './FileLoading';
@@ -20,6 +22,7 @@ export function MoveDialog({
   onMove: (entry: Entry, parent: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [path, setPath] = useState(entry.path.split('/').slice(0, -1).join('/'));
   const [page, setPage] = useState<DirectoryPage | null>(null);
   const [error, setError] = useState('');
@@ -66,8 +69,9 @@ export function MoveDialog({
   };
   return (
     <Modal
-      title={`Move ${entry.name}`}
-      description="Choose a destination folder."
+      closeLabel={t('Close')}
+      title={t('Move {name}', { name: entry.name })}
+      description={t('Choose a destination folder.')}
       onClose={() => {
         if (!pending.current) onClose();
       }}
@@ -75,14 +79,14 @@ export function MoveDialog({
       <div className="workspace-path" title={remotePath(root, path)}>
         {remotePath(root, path)}
       </div>
-      <div className="directory-picker" aria-label="Destination folders" aria-busy={loading}>
+      <div className="directory-picker" aria-label={t('Destination folders')} aria-busy={loading}>
         <button
           className="picker-row"
           disabled={!path || moving}
           onClick={() => setPath(path.split('/').slice(0, -1).join('/'))}
         >
           <ArrowUp size={14} />
-          Parent folder
+          {t('Parent folder')}
         </button>
         {loading ? (
           <FileTreeSkeleton />
@@ -101,16 +105,16 @@ export function MoveDialog({
               </button>
             ))
         )}
-        {page?.truncated && <small className="muted">Directory listing is limited.</small>}
+        {page?.truncated && <small className="muted">{t('Directory listing is limited.')}</small>}
       </div>
       <ErrorText message={error} />
-      {error && !page && <button onClick={() => setAttempt((n) => n + 1)}>Retry</button>}
+      {error && !page && <button onClick={() => setAttempt((n) => n + 1)}>{t('Retry')}</button>}
       <div className="actions">
         <button disabled={moving} onClick={onClose}>
-          Cancel
+          {t('Cancel')}
         </button>
         <button className="primary" disabled={moving || loading || !page || same} onClick={() => void submit()}>
-          {moving ? 'Moving…' : 'Move here'}
+          {moving ? t('Moving…') : t('Move here')}
         </button>
       </div>
     </Modal>

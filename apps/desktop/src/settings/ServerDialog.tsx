@@ -1,7 +1,9 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useState } from 'react';
 import { call, failure, operationId } from '../bridge/client';
 import type { ConfigReport, Server } from '../bridge/types';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { ServerAuthentication } from './ServerAuthentication';
 import { SessionSyncSection } from './SessionSyncSection';
 import { serverSettingsChanges, type ServerSettings } from './serverSettings';
@@ -21,6 +23,7 @@ export function ServerDialog({
   onSaved: () => void;
   onServerChanged?: (previousName: string, nextName: string) => void;
 }) {
+  const { t } = useI18n();
   const [server, setServer] = useState(initialServer);
   const savedAddress = server ? sshAddress(server) : '';
   const savedPort = server?.endpoint.port ?? null;
@@ -146,8 +149,9 @@ export function ServerDialog({
   const savedSyncDir = config?.items.find((item) => item.key === 'session_sync.dir')?.value ?? 'auto';
   return (
     <Modal
-      title={server ? `Server settings · ${server.name}` : 'Add server'}
-      description="Connect a remote execution environment over SSH."
+      closeLabel={t('Close')}
+      title={server ? t('Server settings · {server}', { server: server.name }) : t('Add server')}
+      description={t('Connect a remote execution environment over SSH.')}
       onClose={onClose}
       closeDisabled={pending === 'trust'}
     >
@@ -158,18 +162,18 @@ export function ServerDialog({
         }}
       >
         <label className="field">
-          <span>Name</span>
+          <span>{t('Name')}</span>
           <input
             autoFocus
             required
             value={name}
-            placeholder="development"
+            placeholder={t('development')}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
         <div className="form-grid">
           <label className="field">
-            <span>SSH address</span>
+            <span>{t('SSH address')}</span>
             <input
               required
               value={address}
@@ -179,7 +183,7 @@ export function ServerDialog({
           </label>
           <label className="field port">
             <span>
-              Port <small>Optional</small>
+              {t('Port')} <small>{t('Optional')}</small>
             </span>
             <input
               type="number"
@@ -192,18 +196,19 @@ export function ServerDialog({
           </label>
         </div>
         <label className="field">
-          <span>Default execution mode</span>
+          <span>{t('Default execution mode')}</span>
           <select
             value={executionMode}
             onChange={(event) => setExecutionMode(event.target.value === 'unrestricted' ? 'unrestricted' : 'sandboxed')}
           >
-            <option value="sandboxed">Sandboxed</option>
-            <option value="unrestricted">Full Access</option>
+            <option value="sandboxed">{t('Sandboxed')}</option>
+            <option value="unrestricted">{t('Full Access')}</option>
           </select>
         </label>
         <label className="field">
           <span>
-            Remote Codex executable <small>Absolute path on the server. Leave blank for automatic installation.</small>
+            {t('Remote Codex executable')}{' '}
+            <small>{t('Absolute path on the server. Leave blank for automatic installation.')}</small>
           </span>
           <input
             value={remoteCodexPath}
@@ -213,10 +218,11 @@ export function ServerDialog({
         </label>
         <label className="field">
           <span>
-            Remote service data directory{' '}
+            {t('Remote service data directory')}{' '}
             <small>
-              Optional private absolute path. Defaults to ~/.local/share/remote-codex. Shared cluster storage is
-              supported.
+              {t(
+                'Optional private absolute path. Defaults to ~/.local/share/remote-codex. Shared cluster storage is supported.',
+              )}
             </small>
           </span>
           <input
@@ -227,7 +233,7 @@ export function ServerDialog({
         </label>
         <label className="check-field">
           <input type="checkbox" checked={syncSkills} onChange={(event) => setSyncSkills(event.target.checked)} />
-          Sync local Codex Skills to this server
+          {t('Sync local Codex Skills to this server')}
         </label>
         <label className="check-field">
           <input
@@ -235,12 +241,12 @@ export function ServerDialog({
             checked={sessionSyncEnabled}
             onChange={(event) => setSessionSyncEnabled(event.target.checked)}
           />
-          Enable cross-machine session sync
+          {t('Enable cross-machine session sync')}
         </label>
         {sessionSyncEnabled && (
           <label className="field">
             <span>
-              Remote sync directory <small>Optional absolute path on shared storage.</small>
+              {t('Remote sync directory')} <small>{t('Optional absolute path on shared storage.')}</small>
             </span>
             <input
               value={sessionSyncDir}
@@ -254,15 +260,15 @@ export function ServerDialog({
           (savedSyncEnabled && savedSyncDir === (sessionSyncDir.trim() || 'auto') ? (
             <SessionSyncSection server={server.name} />
           ) : (
-            <p className="muted">Save settings to use this session sync directory.</p>
+            <p className="muted">{t('Save settings to use this session sync directory.')}</p>
           ))}
         <label className="check-field">
           <input type="checkbox" checked={useProxy} onChange={(event) => setUseProxy(event.target.checked)} />
-          Use a proxy for remote commands
+          {t('Use a proxy for remote commands')}
         </label>
         {useProxy && (
           <label className="field">
-            <span>Remote proxy URL</span>
+            <span>{t('Remote proxy URL')}</span>
             <input
               type="url"
               required
@@ -275,12 +281,12 @@ export function ServerDialog({
         {server && (
           <label className="check-field">
             <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
-            Keep submitted commands running after disconnect
+            {t('Keep submitted commands running after disconnect')}
           </label>
         )}
         <label className="field">
           <span>
-            Retry attempts <small>Retry every 5 seconds. Changes apply to the next recovery.</small>
+            {t('Retry attempts')} <small>{t('Retry every 5 seconds. Changes apply to the next recovery.')}</small>
           </span>
           <input
             type="number"
@@ -296,14 +302,19 @@ export function ServerDialog({
         {server && (
           <div className="field">
             <p className="muted">
-              If you expected this server to change, verify it over SSH and rebind its saved sessions.
+              {t('If you expected this server to change, verify it over SSH and rebind its saved sessions.')}
             </p>
             <button type="button" disabled={busy} onClick={() => void trustIdentity()}>
-              {pending === 'trust' ? 'Verifying remote identity…' : 'Trust remote identity'}
+              {pending === 'trust' ? t('Verifying remote identity…') : t('Trust remote identity')}
             </button>
             {reboundSessions !== null && (
               <p role="status">
-                Trusted remote identity (rebound {reboundSessions} {reboundSessions === 1 ? 'session' : 'sessions'})
+                {t(
+                  reboundSessions === 1
+                    ? 'Trusted remote identity (rebound {count} session)'
+                    : 'Trusted remote identity (rebound {count} sessions)',
+                  { count: reboundSessions },
+                )}
               </p>
             )}
           </div>
@@ -311,10 +322,16 @@ export function ServerDialog({
         <ErrorText message={error} />
         <div className="actions">
           <button type="button" disabled={busy} onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button className="primary" disabled={busy || Boolean(server && !config)}>
-            {pending === 'save' ? (server ? 'Saving…' : 'Connecting…') : server ? 'Save settings' : 'Add server'}
+            {pending === 'save'
+              ? server
+                ? t('Saving…')
+                : t('Connecting…')
+              : server
+                ? t('Save settings')
+                : t('Add server')}
           </button>
         </div>
       </form>

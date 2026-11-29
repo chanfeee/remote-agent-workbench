@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useRef } from 'react';
 import { call } from '../bridge/client';
 import type { Server, Workspace } from '../bridge/types';
@@ -25,7 +26,13 @@ export function useResourceActions(
     if (
       !(await ask({
         title: 'Remove workspace?',
-        message: `${workspace.server} · ${workspace.path}\n\nThis closes its local sessions and removes RAW session entries. Native history and remote files are preserved.`,
+        message: () =>
+          t(
+            '{workspace}\n\nThis closes its local sessions and removes RAW session entries. Native history and remote files are preserved.',
+            {
+              workspace: `${workspace.server} · ${workspace.path}`,
+            },
+          ),
         choices: ['Remove workspace'],
       }))
     )
@@ -52,7 +59,7 @@ export function useResourceActions(
   const removeServer = async (server: Server) => {
     if (
       !(await ask({
-        title: `Remove ${server.name}?`,
+        title: () => t('Remove {name}?', { name: server.name }),
         message:
           'This closes its local sessions, editors and terminals. Remote files and native Codex history are preserved.',
         choices: ['Remove server'],
@@ -91,7 +98,7 @@ export function useResourceActions(
       if (dirty.length) {
         const answer = await ask({
           title: 'Save changes before closing?',
-          message: `${dirty.length} file(s) have unsaved changes.`,
+          message: () => t('{count} file(s) have unsaved changes.', { count: dirty.length }),
           choices: ['Save all', 'Discard changes'],
         });
         if (!answer) {

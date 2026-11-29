@@ -1,3 +1,4 @@
+import { translate, useI18n } from '../../i18n';
 import { Check, ChevronDown, Code2, ListTodo, ShieldCheck, Target, Zap } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
@@ -6,7 +7,7 @@ import { Modal } from '../../ui/controls';
 import { permissionLabel } from '../permissions';
 import type { ComposerState } from './model';
 export type SettingsMenuName = 'mode' | 'model' | 'permissions';
-const modeLabels = { code: 'Code', plan: 'Plan', goal: 'Goal' };
+const modeLabels = { code: 'Code', plan: 'Plan', goal: 'Goal' } as const;
 export function SettingsMenu({
   chat,
   disabled,
@@ -22,6 +23,7 @@ export function SettingsMenu({
   setMode: (mode: ComposerMode) => Promise<void>;
   perform: (action: SessionAction) => Promise<void>;
 }) {
+  const { locale, t } = useI18n();
   const [confirmFull, setConfirmFull] = useState(false);
   const [custom, setCustom] = useState('');
   const [customVisible, setCustomVisible] = useState(false);
@@ -29,9 +31,9 @@ export function SettingsMenu({
   const model = chat.models.find((m) => m.id === chat.settings.model);
   const fast = chat.settings.service_tier === 'priority';
   const modelLabel = [
-    model?.name ?? chat.settings.model ?? 'Model unavailable',
-    chat.settings.effort,
-    fast ? 'Fast' : null,
+    model?.name ?? chat.settings.model ?? t('Model unavailable'),
+    chat.settings.effort && translate(locale, chat.settings.effort),
+    fast ? t('Fast') : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -51,13 +53,15 @@ export function SettingsMenu({
       <Popover.Trigger asChild>
         <button
           className="composer-chip"
-          aria-label={name === 'mode' ? 'Session mode' : name === 'model' ? 'Model and reasoning' : 'Permissions'}
+          aria-label={
+            name === 'mode' ? t('Session mode') : name === 'model' ? t('Model and reasoning') : t('Permissions')
+          }
           disabled={disabled || (name !== 'mode' && chat.settingsState !== undefined && chat.settingsState !== 'ready')}
           title={label}
         >
           {icon}
           {name !== 'mode' && chat.settingsState === 'loading' ? (
-            <span className="settings-skeleton" aria-label="Loading settings" />
+            <span className="settings-skeleton" aria-label={t('Loading settings')} />
           ) : (
             <span>{label}</span>
           )}
@@ -71,7 +75,11 @@ export function SettingsMenu({
           align="start"
           sideOffset={10}
           aria-label={
-            name === 'mode' ? 'Choose mode' : name === 'model' ? 'Choose model and reasoning' : 'Choose permissions'
+            name === 'mode'
+              ? t('Choose mode')
+              : name === 'model'
+                ? t('Choose model and reasoning')
+                : t('Choose permissions')
           }
         >
           {content}
@@ -83,8 +91,8 @@ export function SettingsMenu({
     <>
       {options(
         'mode',
-        modeLabels[chat.composerMode],
-        <div role="group" aria-label="Mode">
+        t(modeLabels[chat.composerMode]),
+        <div role="group" aria-label={t('Mode')}>
           {(['code', 'plan', 'goal'] as const).map((mode) => {
             const Icon = { code: Code2, plan: ListTodo, goal: Target }[mode];
             return (
@@ -97,15 +105,17 @@ export function SettingsMenu({
               >
                 <Icon size={16} />
                 <span>
-                  <strong>{modeLabels[mode]}</strong>
+                  <strong>{t(modeLabels[mode])}</strong>
                   <small>
-                    {
-                      {
-                        code: 'Make changes and get things done',
-                        plan: 'Think through an approach first',
-                        goal: 'Keep working toward an objective',
-                      }[mode]
-                    }
+                    {t(
+                      (
+                        {
+                          code: 'Make changes and get things done',
+                          plan: 'Think through an approach first',
+                          goal: 'Keep working toward an objective',
+                        } as const
+                      )[mode],
+                    )}
                   </small>
                 </span>
                 {chat.composerMode === mode && <Check size={14} />}
@@ -119,8 +129,8 @@ export function SettingsMenu({
         'model',
         modelLabel,
         <>
-          <div className="menu-heading">Model</div>
-          <div className="model-choices" role="group" aria-label="Model">
+          <div className="menu-heading">{t('Model')}</div>
+          <div className="model-choices" role="group" aria-label={t('Model')}>
             {chat.models.map((option) => (
               <button
                 key={option.id}
@@ -151,7 +161,7 @@ export function SettingsMenu({
             }}
             disabled={disabled}
           >
-            Other model…
+            {t('Other model…')}
           </button>
           {customVisible && (
             <form
@@ -162,17 +172,17 @@ export function SettingsMenu({
               }}
             >
               <input
-                aria-label="Custom model ID"
+                aria-label={t('Custom model ID')}
                 value={custom}
                 onChange={(e) => setCustom(e.target.value)}
                 autoFocus
-                placeholder="Model ID"
+                placeholder={t('Model ID')}
               />
-              <button disabled={disabled || !custom.trim()}>Use model</button>
+              <button disabled={disabled || !custom.trim()}>{t('Use model')}</button>
             </form>
           )}
-          <div className="menu-heading">Reasoning</div>
-          <div className="reasoning-options" role="group" aria-label="Reasoning effort">
+          <div className="menu-heading">{t('Reasoning')}</div>
+          <div className="reasoning-options" role="group" aria-label={t('Reasoning effort')}>
             {(model?.efforts ?? (chat.settings.effort ? [chat.settings.effort] : [])).map((effort) => (
               <button
                 key={effort}
@@ -180,13 +190,13 @@ export function SettingsMenu({
                 disabled={disabled}
                 onClick={() => closeAfter(settings({ effort }))}
               >
-                {effort}
+                {translate(locale, effort)}
               </button>
             ))}
-            {!model && !chat.settings.effort && <small>Unavailable for this model</small>}
+            {!model && !chat.settings.effort && <small>{t('Unavailable for this model')}</small>}
           </div>
-          <div className="menu-heading">Reasoning summary</div>
-          <div className="reasoning-options" role="group" aria-label="Reasoning summary">
+          <div className="menu-heading">{t('Reasoning summary')}</div>
+          <div className="reasoning-options" role="group" aria-label={t('Reasoning summary')}>
             {(['auto', 'concise', 'detailed', 'none'] as const).map((summary) => (
               <button
                 key={summary}
@@ -194,7 +204,7 @@ export function SettingsMenu({
                 disabled={disabled}
                 onClick={() => closeAfter(settings({ summary }))}
               >
-                {summary}
+                {t(summary)}
               </button>
             ))}
           </div>
@@ -205,15 +215,15 @@ export function SettingsMenu({
             onClick={() => closeAfter(settings({ service_tier: fast ? null : 'priority' }))}
           >
             <Zap size={14} />
-            <span>Fast</span>
+            <span>{t('Fast')}</span>
             {fast && <Check size={14} />}
           </button>
         </>,
       )}
       {options(
         'permissions',
-        permission,
-        <div role="group" aria-label="Permissions">
+        t(permission),
+        <div role="group" aria-label={t('Permissions')}>
           {(['Ask for approval', 'Auto-review', 'Full Access'] as const).map((label) => (
             <button
               key={label}
@@ -234,13 +244,13 @@ export function SettingsMenu({
               }}
             >
               <span>
-                <strong>{label}</strong>
+                <strong>{t(label)}</strong>
                 <small>
                   {label === 'Ask for approval'
-                    ? 'You approve restricted actions'
+                    ? t('You approve restricted actions')
                     : label === 'Auto-review'
-                      ? 'Codex reviews approval requests'
-                      : 'Run with the remote user’s full permissions'}
+                      ? t('Codex reviews approval requests')
+                      : t('Run with the remote user’s full permissions')}
                 </small>
               </span>
               {permission === label && <Check size={14} />}
@@ -251,12 +261,15 @@ export function SettingsMenu({
       )}
       {confirmFull && (
         <Modal
-          title="Enable Full Access?"
-          description={`Codex can run commands with the remote user's permissions on ${chat.server}.`}
+          closeLabel={t('Close')}
+          title={t('Enable Full Access?')}
+          description={t("Codex can run commands with the remote user's permissions on {server}.", {
+            server: chat.server,
+          })}
           onClose={() => setConfirmFull(false)}
         >
           <div className="actions">
-            <button onClick={() => setConfirmFull(false)}>Cancel</button>
+            <button onClick={() => setConfirmFull(false)}>{t('Cancel')}</button>
             <button
               className="primary"
               disabled={disabled}
@@ -266,7 +279,7 @@ export function SettingsMenu({
                   .catch(() => {});
               }}
             >
-              Enable Full Access
+              {t('Enable Full Access')}
             </button>
           </div>
         </Modal>

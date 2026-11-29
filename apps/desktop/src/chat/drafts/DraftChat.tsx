@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionAction } from '../../bridge/session';
 import type { SessionDefaults } from '../../bridge/types';
@@ -22,6 +23,7 @@ export function DraftChat({
   store: DraftStore;
   submit: (key: string, action: DraftSubmission) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const subscribe = useCallback((listener: () => void) => store.subscribe(draftKey, listener), [draftKey, store]);
   const snapshot = useCallback(() => store.get(draftKey), [draftKey, store]);
   const draft = useSyncExternalStore(subscribe, snapshot);
@@ -80,13 +82,16 @@ export function DraftChat({
     },
   };
   return (
-    <section className="chat" aria-label="New conversation">
+    <section className="chat" aria-label={t('New conversation')}>
       <div className="chat-scroll" ref={scroll}>
         <div className="messages">
           {draft.pending ? (
             <PendingMessage draft={draft} store={store} draftKey={draftKey} submit={submit} />
           ) : (
-            <Empty title="What would you like to work on?" detail={`${draft.target.server} · ${draft.target.path}`} />
+            <Empty
+              title={t('What would you like to work on?')}
+              detail={`${draft.target.server} · ${draft.target.path}`}
+            />
           )}
         </div>
       </div>
@@ -110,8 +115,10 @@ export function DraftChat({
           <>
             {preview.error && !draft.pending && (
               <div className="defaults-error" role="alert">
-                <span>Couldn’t load session settings. {preview.error}</span>
-                <button onClick={() => void preview.retry()}>Retry settings</button>
+                <span>
+                  {t('Couldn’t load session settings.')} {preview.error}
+                </span>
+                <button onClick={() => void preview.retry()}>{t('Retry settings')}</button>
               </div>
             )}
             <UsageStrip onDetails={() => setStatus(true)} />
@@ -120,11 +127,12 @@ export function DraftChat({
       />
       {status && (
         <Modal
-          title="New conversation"
+          closeLabel={t('Close')}
+          title={t('New conversation')}
           description={
             draft.opened
-              ? 'Your session is ready. No message has been submitted yet.'
-              : 'This conversation has not started yet.'
+              ? t('Your session is ready. No message has been submitted yet.')
+              : t('This conversation has not started yet.')
           }
           onClose={() => setStatus(false)}
         >
@@ -133,7 +141,7 @@ export function DraftChat({
           </p>
           {draft.opened && <code>{draft.opened.id}</code>}
           <AccountUsagePanel />
-          <p className="muted">Send a message to start Codex.</p>
+          <p className="muted">{t('Send a message to start Codex.')}</p>
         </Modal>
       )}
     </section>

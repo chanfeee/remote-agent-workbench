@@ -1,8 +1,10 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { Folder } from 'lucide-react';
 import { useState } from 'react';
 import { failure } from '../bridge/client';
 import type { Catalog, Server, Workspace } from '../bridge/types';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 export function WorkspacePicker({
   catalog,
   server = null,
@@ -16,6 +18,7 @@ export function WorkspacePicker({
   onClose: () => void;
   onAdd: (server: Server | null) => void;
 }) {
+  const { t } = useI18n();
   const servers = server ? [server] : catalog.servers;
   const workspaces = server ? catalog.workspaces.filter((w) => w.server_id === server.id) : catalog.workspaces;
   const [adding, setAdding] = useState(!workspaces.length);
@@ -23,8 +26,17 @@ export function WorkspacePicker({
   const [error, setError] = useState('');
   return (
     <Modal
-      title={server ? `Choose a workspace · ${server.name}` : adding ? 'Choose a server' : 'Choose a workspace'}
-      description={adding ? 'Choose the server for your new workspace.' : 'Select where to work on the remote server.'}
+      closeLabel={t('Close')}
+      title={
+        server
+          ? t('Choose a workspace · {server}', { server: server.name })
+          : adding
+            ? t('Choose a server')
+            : t('Choose a workspace')
+      }
+      description={
+        adding ? t('Choose the server for your new workspace.') : t('Select where to work on the remote server.')
+      }
       onClose={onClose}
     >
       <div className="directory-picker">
@@ -71,9 +83,9 @@ export function WorkspacePicker({
             else setAdding(true);
           }}
         >
-          {adding && !server ? 'Add server…' : 'Add workspace…'}
+          {adding && !server ? t('Add server…') : t('Add workspace…')}
         </button>
-        <button onClick={onClose}>Cancel</button>
+        <button onClick={onClose}>{t('Cancel')}</button>
       </div>
     </Modal>
   );

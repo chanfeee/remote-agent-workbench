@@ -1,12 +1,14 @@
+import { ErrorText } from '../i18n/controls';
+import { currentLocale, t as translateNow, translate, useI18n } from '../i18n';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, LoaderCircle, RefreshCw } from 'lucide-react';
 import { call, failure } from '../bridge/client';
 import { installUpdate, type UpdateMode, type UpdateProgress, type UpdateSnapshot } from '../bridge/updates';
-import { ErrorText } from '../ui/controls';
 import { SelectField } from '../ui/SelectField';
 import type { Ask } from '../ui/useDialog';
 
 export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: boolean) => void }) {
+  const { locale, t } = useI18n();
   const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [busy, setBusy] = useState<'checking' | 'installing' | 'restarting' | 'configuring' | 'confirming' | null>(
@@ -25,18 +27,25 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
     const result = await call('restart_app', { force: false });
     if (result.status === 'confirmation_required') {
       const tasks = [
-        [result.sessions, 'active session'],
-        [result.terminals, 'open terminal'],
-        [result.transfers, 'file transfer'],
+        [result.sessions, '{count} active session', '{count} active sessions'],
+        [result.terminals, '{count} open terminal', '{count} open terminals'],
+        [result.transfers, '{count} file transfer', '{count} file transfers'],
       ] as const;
-      const summary = new Intl.ListFormat('en', { type: 'conjunction' }).format(
-        tasks.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`),
-      );
       setBusy('confirming');
       if (
         await ask({
           title: 'Tasks are still running',
-          message: `There are ${summary} across your open windows. Restarting closes app sessions and terminals and pauses file transfers.`,
+          message: () =>
+            translateNow(
+              'There are {summary} across your open windows. Restarting closes app sessions and terminals and pauses file transfers.',
+              {
+                summary: new Intl.ListFormat(currentLocale(), { type: 'conjunction' }).format(
+                  tasks
+                    .filter(([count]) => count > 0)
+                    .map(([count, one, many]) => translateNow(count === 1 ? one : many, { count })),
+                ),
+              },
+            ),
           choices: ['Restart anyway'],
         })
       ) {
@@ -54,9 +63,14 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
     if (
       await ask({
         title: 'Restart to update?',
-        message: value.pending_version
-          ? `RAW v${value.pending_version} is ready. Restart to install the update.`
-          : `RAW v${value.installed_version} is installed. Restart the app to use it.`,
+        message: () =>
+          value.pending_version
+            ? translateNow('RAW v{version} is ready. Restart to install the update.', {
+                version: value.pending_version,
+              })
+            : translateNow('RAW v{version} is installed. Restart the app to use it.', {
+                version: value.installed_version,
+              }),
         choices: ['Restart now'],
         cancelLabel: 'Later',
       })
@@ -65,19 +79,24 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
   };
   const check = async () => {
     const value = await accept(call('update_check', {}));
-    if (!value.available || !value.latest) return;
+    const latest = value.latest;
+    if (!value.available || !latest) return;
     setBusy('confirming');
     const answer = await ask({
       title: 'Update available',
-      message: value.can_install
-        ? `RAW v${value.latest.version} is available. Update now?`
-        : `RAW v${value.latest.version} is available. Download a release to update this development build.`,
+      message: () =>
+        translateNow(
+          value.can_install
+            ? 'RAW v{version} is available. Update now?'
+            : 'RAW v{version} is available. Download a release to update this development build.',
+          { version: latest.version },
+        ),
       choices: [value.can_install ? 'Update now' : 'Open Releases'],
       cancelLabel: 'Later',
     });
     if (!answer) return;
     if (value.can_install) await install();
-    else await call('external_link', { url: value.latest.url });
+    else await call('external_link', { url: latest.url });
   };
   const run = async (activity: NonNullable<typeof busy>, operation: () => Promise<unknown>) => {
     if (running.current) return;
@@ -126,7 +145,7 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
     return (
       <section className="settings-group" aria-busy="true">
         <h3>RAW</h3>
-        <p className="muted">Loading update settings…</p>
+        <p className="muted">{t('Loading update settings…')}</p>
         <ErrorText message={error} />
       </section>
     );
@@ -137,27 +156,28 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
         <div className="setting-row">
           <div>
             <h3>RAW</h3>
-            <small>App version {snapshot.current_version}</small>
+            <small>{t('App version {version}', { version: snapshot.current_version })}</small>
           </div>
           <button disabled={working} onClick={() => void run('checking', check)}>
             <RefreshCw size={14} className={busy === 'checking' ? 'spinning' : ''} />
-            {busy === 'checking' ? 'Checking…' : 'Check for Updates'}
+            {busy === 'checking' ? t('Checking…') : t('Check for Updates')}
           </button>
         </div>
         <div className="setting-row">
           <label htmlFor="update-mode">
-            <strong>Updates</strong>
-            <small>The app and CLI share this setting. Each updates itself.</small>
+            <strong>{t('Updates')}</strong>
+            <small>{t('The app and CLI share this setting. Each updates itself.')}</small>
           </label>
           <SelectField
             id="update-mode"
-            label="Update mode"
+            label={t('Update mode')}
+            placeholder={t('Choose…')}
             value={snapshot.mode}
             disabled={working}
             options={[
-              { value: 'notify', label: 'Check automatically' },
-              { value: 'auto', label: 'Update automatically' },
-              { value: 'manual', label: 'Check manually' },
+              { value: 'notify', label: t('Check automatically') },
+              { value: 'auto', label: t('Update automatically') },
+              { value: 'manual', label: t('Check manually') },
             ]}
             onValueChange={(mode) =>
               void run('configuring', () => accept(call('update_configure', { mode: mode as UpdateMode })))
@@ -167,9 +187,11 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
         {snapshot.latest && (
           <div className="setting-row">
             <div>
-              <strong>Latest release · {snapshot.latest.version}</strong>
+              <strong>{t('Latest release · {version}', { version: snapshot.latest.version })}</strong>
               <small>
-                {snapshot.last_checked ? `Checked ${new Date(snapshot.last_checked * 1000).toLocaleString()}` : ''}
+                {snapshot.last_checked
+                  ? t('Checked {date}', { date: new Date(snapshot.last_checked * 1000).toLocaleString(locale) })
+                  : ''}
               </small>
             </div>
             <button
@@ -177,18 +199,18 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
                 void call('external_link', { url: snapshot.latest!.url }).catch((e) => setError(failure(e).message))
               }
             >
-              Release notes <ArrowUpRight size={14} />
+              {t('Release notes')} <ArrowUpRight size={14} />
             </button>
           </div>
         )}
         {!snapshot.can_install && (
-          <p className="settings-caption">Development build. Install a GitHub Release to enable updates.</p>
+          <p className="settings-caption">{t('Development build. Install a GitHub Release to enable updates.')}</p>
         )}
-        {snapshot.busy && !busy && <p className="settings-caption">An update is running in the background.</p>}
+        {snapshot.busy && !busy && <p className="settings-caption">{t('An update is running in the background.')}</p>}
         {progress && (
           <div className="update-progress" role="status">
             <span>
-              {progress.phase} · {Math.round((progress.received / progress.total) * 100)}%
+              {translate(locale, progress.phase)} · {Math.round((progress.received / progress.total) * 100)}%
             </span>
             <progress value={progress.received} max={progress.total} />
             <small>
@@ -204,21 +226,23 @@ export function UpdatesSettings({ ask, onBusy }: { ask: Ask; onBusy: (busy: bool
               onClick={() => void run('installing', install)}
             >
               {busy === 'installing' ? <LoaderCircle size={14} className="spinning" /> : null}
-              {busy === 'installing' ? 'Updating…' : 'Update App'}
+              {busy === 'installing' ? t('Updating…') : t('Update App')}
             </button>
           )}
           {snapshot.latest && !snapshot.available && !snapshot.restart_required && (
-            <small className="muted">The app is up to date.</small>
+            <small className="muted">{t('The app is up to date.')}</small>
           )}
           {snapshot.restart_required && (
             <>
               <button className="primary" disabled={working} onClick={() => void run('restarting', restart)}>
-                Restart now
+                {t('Restart now')}
               </button>
               <small className="muted">
                 {snapshot.pending_version
-                  ? `Version ${snapshot.pending_version} is ready to install on restart.`
-                  : `Version ${snapshot.installed_version} is installed. The next launch uses the new version.`}
+                  ? t('Version {version} is ready to install on restart.', { version: snapshot.pending_version })
+                  : t('Version {version} is installed. The next launch uses the new version.', {
+                      version: snapshot.installed_version,
+                    })}
               </small>
             </>
           )}

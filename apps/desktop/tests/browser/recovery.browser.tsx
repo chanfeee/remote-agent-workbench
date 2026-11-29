@@ -4,19 +4,23 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { StatusBar } from '../../src/app/StatusBar';
 import { call } from '../../src/bridge/client';
+import { defaultAppPreferences } from '../../src/bridge/preferences';
 import type { CachedSession, Catalog, Environment, Goal } from '../../src/bridge/types';
 import { GoalProgress } from '../../src/chat/composer/GoalProgress';
 import { PendingMessage } from '../../src/chat/drafts/PendingMessage';
 import { DraftStore } from '../../src/chat/drafts/store';
 import { initialChat } from '../../src/chat/state';
 import { ArchivedSessions } from '../../src/settings/ArchivedSessions';
+import { acceptPreferences } from '../../src/settings/preferences';
 import { opened, workspace } from './app-fixture';
 import { render } from './render';
 
 vi.mock(import('../../src/bridge/client'), async (original) => ({ ...(await original()), call: vi.fn() }));
 const invoke = vi.mocked(call);
+let revision = 0;
 beforeEach(() => {
   invoke.mockReset();
+  acceptPreferences({ ...defaultAppPreferences, language: 'en', revision: ++revision });
 });
 
 function mountStatus({
@@ -62,6 +66,18 @@ it.each([
   const message = environment?.status === 'action_required' ? environment.message : fileError;
   await expect.element(status).toHaveAttribute('data-state', 'attention');
   await expect.element(status.getByText(message, { exact: true })).toHaveAttribute('title', message);
+});
+
+it('updates a file diagnostic and its tooltip when the language changes', async () => {
+  const fileError = 'This link points to a directory, not a file.';
+  const status = mountStatus({ fileError });
+  await expect.element(status.getByText(fileError, { exact: true })).toHaveAttribute('title', fileError);
+
+  acceptPreferences({ ...defaultAppPreferences, language: 'zh-CN', revision: ++revision });
+  const message = '此链接指向目录。请选择文件链接。';
+  const localized = page.getByLabelText('工作区状态').getByRole('status');
+  await expect.element(localized).toHaveAttribute('data-state', 'attention');
+  await expect.element(localized.getByText(message, { exact: true })).toHaveAttribute('title', message);
 });
 
 it.each([

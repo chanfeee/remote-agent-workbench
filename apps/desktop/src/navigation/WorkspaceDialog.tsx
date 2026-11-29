@@ -1,8 +1,10 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n, type LocalizableText } from '../i18n';
 import { ArrowUp, ChevronRight, Folder, FolderPlus } from 'lucide-react';
 import { useState } from 'react';
 import { failure } from '../bridge/client';
 import type { DirectoryPage, Server } from '../bridge/types';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { NewWorkspaceFolder } from './NewWorkspaceFolder';
 import { useDirectoryBrowser } from './useDirectoryBrowser';
 
@@ -15,9 +17,10 @@ export function WorkspaceDialog({
   onClose: () => void;
   onOpen: (server: string, path: string) => Promise<unknown>;
 }) {
+  const { t } = useI18n();
   const [path, setPath] = useState('/');
   const [page, setPage] = useState<{ path: string; contents: DirectoryPage } | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LocalizableText>('');
   const browser = useDirectoryBrowser(server.name, (error) => setError(failure(error).message));
   const [pending, setPending] = useState<'browse' | 'create' | 'open' | null>(null);
   const [creating, setCreating] = useState(false);
@@ -52,7 +55,10 @@ export function WorkspaceDialog({
         const contents = await browser.list(created);
         setPage({ path: created, contents });
       } catch (error) {
-        setError(`Folder created, but it could not be listed. ${failure(error).message}`);
+        setError({
+          key: 'Folder created, but it could not be listed. {error}',
+          vars: { error: failure(error).message },
+        });
       }
     } finally {
       setPending(null);
@@ -61,8 +67,9 @@ export function WorkspaceDialog({
   const directories = listed?.entries.filter((entry) => entry.directory);
   return (
     <Modal
-      title={`Add workspace · ${server.name}`}
-      description="Choose a directory on this server, or browse to create a new folder."
+      closeLabel={t('Close')}
+      title={t('Add workspace · {server}', { server: server.name })}
+      description={t('Choose a directory on this server, or browse to create a new folder.')}
       onClose={() => {
         if (pending !== 'create' && pending !== 'open') onClose();
       }}
@@ -75,7 +82,7 @@ export function WorkspaceDialog({
         }}
       >
         <label className="field">
-          <span>Remote directory</span>
+          <span>{t('Remote directory')}</span>
           <div className="path-input">
             <input
               autoFocus
@@ -90,7 +97,7 @@ export function WorkspaceDialog({
               placeholder="/workspace/project"
             />
             <button disabled={busy || creating || !path.startsWith('/')}>
-              {pending === 'browse' ? 'Browsing…' : 'Browse'}
+              {pending === 'browse' ? t('Browsing…') : t('Browse')}
             </button>
           </div>
         </label>
@@ -103,7 +110,7 @@ export function WorkspaceDialog({
               onClick={() => void browse(path.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/')}
             >
               <ArrowUp size={14} />
-              Parent directory
+              {t('Parent directory')}
             </button>
             <button
               disabled={busy || creating}
@@ -113,13 +120,13 @@ export function WorkspaceDialog({
               }}
             >
               <FolderPlus size={14} />
-              New folder
+              {t('New folder')}
             </button>
           </div>
           {creating && (
             <NewWorkspaceFolder parent={path} busy={busy} onCreate={create} onCancel={() => setCreating(false)} />
           )}
-          <div className="directory-picker" aria-label="Remote folders" aria-busy={busy}>
+          <div className="directory-picker" aria-label={t('Remote folders')} aria-busy={busy}>
             {directories?.map((entry) => (
               <button
                 className="picker-row"
@@ -132,15 +139,15 @@ export function WorkspaceDialog({
                 <ChevronRight size={14} />
               </button>
             ))}
-            {directories?.length === 0 && <div className="tree-hint">No folders in this directory.</div>}
-            {listed.truncated && <small>More entries are available. Enter a path directly.</small>}
+            {directories?.length === 0 && <div className="tree-hint">{t('No folders in this directory.')}</div>}
+            {listed.truncated && <small>{t('More entries are available. Enter a path directly.')}</small>}
           </div>
         </>
       )}
       <ErrorText message={error} />
       <div className="actions">
         <button disabled={pending === 'create' || pending === 'open'} onClick={onClose}>
-          Cancel
+          {t('Cancel')}
         </button>
         <button
           className="primary"
@@ -154,7 +161,7 @@ export function WorkspaceDialog({
               .finally(() => setPending(null));
           }}
         >
-          {pending === 'open' ? 'Opening…' : 'Open workspace'}
+          {pending === 'open' ? t('Opening…') : t('Open workspace')}
         </button>
       </div>
     </Modal>

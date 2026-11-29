@@ -1,10 +1,11 @@
+import { translate, useI18n, type Message } from '../i18n';
 import { Copy, RotateCw } from 'lucide-react';
 import type { ChatState, ChatUpdate } from './state';
 
 import { IconButton, Modal } from '../ui/controls';
 import { Limits } from '../usage/Limits';
 import { useSessionUsage } from '../usage/session';
-import { goalLabels } from './composer/GoalProgress';
+import { goalLabels, goalTokenUsage } from './composer/GoalProgress';
 import { permissionLabel } from './permissions';
 import { duration } from './time';
 export function SessionStatus({
@@ -18,6 +19,7 @@ export function SessionStatus({
   onClose: () => void;
   report: (error: unknown) => void;
 }) {
+  const { locale, t } = useI18n();
   const { loading, refresh } = useSessionUsage(chat, update, true);
   const { status } = chat;
   const usage = status.usage;
@@ -36,17 +38,18 @@ export function SessionStatus({
     action_required: 'Needs attention',
     closed: 'Closed',
   }[chat.environment.status];
-  const row = (name: string, value: React.ReactNode) => (
+  const row = (name: Message | 'Codex', value: React.ReactNode) => (
     <div className="status-row">
-      <dt>{name}</dt>
+      <dt>{name === 'Codex' ? name : t(name)}</dt>
       <dd>{value}</dd>
     </div>
   );
   return (
     <Modal
-      title="Session status"
+      closeLabel={t('Close')}
+      title={t('Session status')}
       onClose={onClose}
-      description="Current settings, context and usage for this conversation."
+      description={t('Current settings, context and usage for this conversation.')}
     >
       <div className="session-status">
         <dl>
@@ -55,7 +58,7 @@ export function SessionStatus({
             <span className="status-id">
               <code>{chat.session.id}</code>
               <IconButton
-                label="Copy session ID"
+                label={t('Copy session ID')}
                 onClick={() => {
                   void navigator.clipboard.writeText(chat.session.id).catch(report);
                 }}
@@ -65,35 +68,42 @@ export function SessionStatus({
             </span>,
           )}
           {row('Workspace', `${chat.server} · ${chat.session.cwd}`)}
-          {row('Model', `${chat.settings.model}${chat.settings.effort ? ` · ${chat.settings.effort}` : ''}`)}
-          {row('Provider', status.provider ?? 'Unavailable')}
-          {row('Mode', chat.composerMode === 'goal' ? 'Goal' : chat.settings.mode === 'plan' ? 'Plan' : 'Code')}
-          {row('Permissions', permissionLabel(chat.settings))}
+          {row(
+            'Model',
+            `${chat.settings.model}${chat.settings.effort ? ` · ${translate(locale, chat.settings.effort)}` : ''}`,
+          )}
+          {row('Provider', status.provider ?? t('Unavailable'))}
+          {row('Mode', t(chat.composerMode === 'goal' ? 'Goal' : chat.settings.mode === 'plan' ? 'Plan' : 'Code'))}
+          {row('Permissions', t(permissionLabel(chat.settings)))}
           {row(
             'Approval policy',
-            (
-              {
-                'on-request': 'On request',
-                never: 'Never',
-                'on-failure': 'On failure',
-                untrusted: 'Untrusted commands',
-              } as Record<string, string>
-            )[chat.settings.approval_policy] ?? 'Custom',
+            t(
+              (
+                {
+                  'on-request': 'On request',
+                  never: 'Never',
+                  'on-failure': 'On failure',
+                  untrusted: 'Untrusted commands',
+                } as Partial<Record<string, Message>>
+              )[chat.settings.approval_policy] ?? 'Custom',
+            ),
           )}
-          {row('Codex', activity)}
+          {row('Codex', translate(locale, activity))}
           {status.active_flags.length > 0 &&
-            row('Activity', status.active_flags.map((v) => v.replace(/([A-Z])/g, ' $1')).join(', '))}
-          {row('Execution environment', environment)}
+            row('Activity', status.active_flags.map((v) => translate(locale, v.replace(/([A-Z])/g, ' $1'))).join(', '))}
+          {row('Execution environment', translate(locale, environment))}
         </dl>
         <div className="status-section">
-          <h3>Context</h3>
+          <h3>{t('Context')}</h3>
           {usage ? (
             <>
               <dl>
-                {row('Latest turn', `${usage.last_tokens.toLocaleString()} tokens`)}
+                {row('Latest turn', t('{count} tokens', { count: usage.last_tokens.toLocaleString() }))}
                 {row(
                   'Context window',
-                  usage.context_window == null ? 'Unavailable' : `${usage.context_window.toLocaleString()} tokens`,
+                  usage.context_window == null
+                    ? t('Unavailable')
+                    : t('{count} tokens', { count: usage.context_window.toLocaleString() }),
                 )}
                 {row(
                   'Input / cached',
@@ -103,19 +113,19 @@ export function SessionStatus({
                   'Output / reasoning',
                   `${usage.output_tokens.toLocaleString()} / ${usage.reasoning_tokens.toLocaleString()}`,
                 )}
-                {row('Session total', `${usage.total_tokens.toLocaleString()} tokens`)}
+                {row('Session total', t('{count} tokens', { count: usage.total_tokens.toLocaleString() }))}
               </dl>
-              <small>Latest turn usage is separate from the session’s cumulative total.</small>
+              <small>{t('Latest turn usage is separate from the session’s cumulative total.')}</small>
             </>
           ) : (
-            <p className="muted">Context usage is unavailable until Codex reports it.</p>
+            <p className="muted">{t('Context usage is unavailable until Codex reports it.')}</p>
           )}
         </div>
         <div className="status-section">
           <div className="status-heading">
-            <h3>Usage limits</h3>
+            <h3>{t('Usage limits')}</h3>
             <IconButton
-              label="Refresh session status"
+              label={t('Refresh session status')}
               disabled={loading || chat.closed}
               onClick={() => void refresh(true)}
             >
@@ -131,15 +141,18 @@ export function SessionStatus({
         </div>
         {chat.goal && (
           <div className="status-section">
-            <h3>Goal · {goalLabels[chat.goal.status]}</h3>
+            <h3>
+              {t('Goal')} · {t(goalLabels[chat.goal.status])}
+            </h3>
             <p>{chat.goal.objective}</p>
             <small>
-              {duration(chat.goal.time_used_seconds)} · {chat.goal.tokens_used.toLocaleString()}
-              {chat.goal.token_budget == null ? ' tokens used' : ` / ${chat.goal.token_budget.toLocaleString()} tokens`}
+              {duration(chat.goal.time_used_seconds)} · {goalTokenUsage(chat.goal)}
             </small>
           </div>
         )}
-        {chat.closed && <p className="muted">This session is closed. Values reflect its last available state.</p>}
+        {chat.closed && (
+          <p className="muted">{t('This session is closed. Values reflect its last available state.')}</p>
+        )}
       </div>
     </Modal>
   );

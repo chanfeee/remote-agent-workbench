@@ -9,17 +9,17 @@ const emptyPage: JobsPage = { jobs: [], next_cursor: null };
 export function jobStatus(state: string) {
   switch (state) {
     case 'starting':
-      return { label: 'Starting', active: true };
+      return { label: 'Starting' as const, active: true };
     case 'running':
-      return { label: 'Running', active: true };
+      return { label: 'Running' as const, active: true };
     case 'completed':
-      return { label: 'Completed', active: false };
+      return { label: 'Completed' as const, active: false };
     case 'failed':
-      return { label: 'Failed', active: false };
+      return { label: 'Failed' as const, active: false };
     case 'cancelled':
-      return { label: 'Cancelled', active: false };
+      return { label: 'Cancelled' as const, active: false };
     default:
-      return { label: 'Unknown', active: false };
+      return { label: 'Unknown' as const, active: false };
   }
 }
 

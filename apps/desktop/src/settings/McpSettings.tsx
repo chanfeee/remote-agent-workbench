@@ -1,8 +1,10 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { call, failure } from '../bridge/client';
 import type { McpConfig, McpStatus } from '../bridge/types';
-import { ErrorText, IconButton } from '../ui/controls';
+import { IconButton } from '../ui/controls';
 export function McpSettings({
   workspace,
   session,
@@ -14,6 +16,7 @@ export function McpSettings({
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [config, setConfig] = useState<McpConfig>({ servers: [], revision: null });
   const [saved, setSaved] = useState('[]');
   const [statuses, setStatuses] = useState<McpStatus[]>([]);
@@ -46,20 +49,22 @@ export function McpSettings({
   };
   return (
     <>
-      <p className="muted">Remote workspace MCP servers. Reopen the session to review trust and apply changes.</p>
+      <p className="muted">
+        {t('Remote workspace MCP servers. Reopen the session to review trust and apply changes.')}
+      </p>
       <fieldset disabled={busy} className="settings-fields">
         <div className="mcp-manager">
           <div className="mcp-list">
             {config.servers.map((server, index) => (
               <button key={index} className={selected === index ? 'selected' : ''} onClick={() => setSelected(index)}>
-                {server.name || 'Unnamed server'}
+                {server.name || t('Unnamed server')}
               </button>
             ))}
             <button onClick={() => add('command = ""\nargs = []\n')}>
-              <Plus size={14} /> Add stdio
+              <Plus size={14} /> {t('Add stdio')}
             </button>
             <button onClick={() => add('url = ""\n')}>
-              <Plus size={14} /> Add HTTP/SSE
+              <Plus size={14} /> {t('Add HTTP/SSE')}
             </button>
           </div>
           <div className="mcp-definition">
@@ -67,11 +72,11 @@ export function McpSettings({
               <>
                 <div className="form-grid">
                   <label className="field">
-                    <span>Name</span>
+                    <span>{t('Name')}</span>
                     <input value={server.name} onChange={(event) => update('name', event.target.value)} />
                   </label>
                   <IconButton
-                    label="Remove MCP server"
+                    label={t('Remove MCP server')}
                     onClick={() => {
                       setConfig({ ...config, servers: config.servers.filter((_, index) => index !== selected) });
                       setSelected(0);
@@ -81,7 +86,7 @@ export function McpSettings({
                   </IconButton>
                 </div>
                 <label className="field">
-                  <span>Stdio or HTTP/SSE configuration · TOML</span>
+                  <span>{t('Stdio or HTTP/SSE configuration · TOML')}</span>
                   <textarea
                     className="code-input"
                     rows={12}
@@ -95,7 +100,7 @@ export function McpSettings({
                 )}
               </>
             ) : (
-              <p className="muted">No remote MCP servers configured.</p>
+              <p className="muted">{t('No remote MCP servers configured.')}</p>
             )}
           </div>
         </div>
@@ -121,7 +126,7 @@ export function McpSettings({
               });
           }}
         >
-          {busy ? 'Working…' : 'Save configuration'}
+          {busy ? t('Working…') : t('Save configuration')}
         </button>
       </div>
     </>

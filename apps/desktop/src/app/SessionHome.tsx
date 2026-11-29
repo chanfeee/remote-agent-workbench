@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ArrowUpRight, Folder, MessageSquare, Plus, SquarePen } from 'lucide-react';
 import type { WorkspaceTarget } from '../bridge/files';
 import type { CachedSession, Catalog, Server, Workspace } from '../bridge/types';
@@ -31,6 +32,7 @@ export function SessionHome({
   onAddServer: () => void;
   onOpen: (session: CachedSession) => void;
 }) {
+  const { t } = useI18n();
   const recent = mergeSessions(catalog.sessions, chats)
     .filter(
       (item) =>
@@ -45,19 +47,23 @@ export function SessionHome({
   const noWorkspaces = !workspaces.length && !target;
   const host = server?.endpoint.host;
   const address = host ? `${host.includes(':') ? `[${host}]` : host}:${server?.endpoint.port ?? 22}` : '';
-  const label = noServers ? 'Add server' : noWorkspaces ? 'Add workspace' : 'New session';
+  const label = t(noServers ? 'Add server' : noWorkspaces ? 'Add workspace' : 'New session');
   return (
-    <section className={styles.home} aria-label={server ? 'Server home' : 'Start working'} data-server-id={server?.id}>
+    <section
+      className={styles.home}
+      aria-label={server ? t('Server home') : t('Start working')}
+      data-server-id={server?.id}
+    >
       <div className={styles.inner}>
-        <h1>{server ? server.name : target ? 'What would you like to work on?' : 'Welcome to RAW'}</h1>
+        <h1>{server ? server.name : target ? t('What would you like to work on?') : t('Welcome to RAW')}</h1>
         <p>
           {server
-            ? `${address} · Choose a workspace or continue a conversation.`
+            ? t('{address} · Choose a workspace or continue a conversation.', { address })
             : target
               ? `${target.server} · ${target.path}`
               : noServers
-                ? 'Add a server to start working with Codex in your remote environment.'
-                : 'Start a new session or pick up where you left off.'}
+                ? t('Add a server to start working with Codex in your remote environment.')
+                : t('Start a new session or pick up where you left off.')}
         </p>
         <div className={styles.homeActions}>
           <button
@@ -72,13 +78,13 @@ export function SessionHome({
           {server && !noWorkspaces && (
             <button onClick={() => onAddWorkspace(server)}>
               <Plus size={16} />
-              Add workspace
+              {t('Add workspace')}
             </button>
           )}
         </div>
         {server && workspaces.length > 0 && (
-          <nav className={styles.recent} aria-label="Server workspaces">
-            <h2>Workspaces</h2>
+          <nav className={styles.recent} aria-label={t('Server workspaces')}>
+            <h2>{t('Workspaces')}</h2>
             {workspaces.map((w) => (
               <button key={w.path} onClick={() => onWorkspace(w)} title={w.path}>
                 <Folder size={15} />
@@ -91,13 +97,13 @@ export function SessionHome({
           </nav>
         )}
         {recent.length > 0 && (
-          <nav className={styles.recent} aria-label="Recent sessions">
-            <h2>Recent sessions</h2>
+          <nav className={styles.recent} aria-label={t('Recent sessions')}>
+            <h2>{t('Recent sessions')}</h2>
             {recent.map((item) => (
               <button key={item.session.id} onClick={() => onOpen(item)}>
                 <MessageSquare size={15} />
                 <span>
-                  <strong>{item.session.title || 'Untitled session'}</strong>
+                  <strong>{item.session.title || t('Untitled session')}</strong>
                   <small>
                     {item.server} · {item.session.cwd}
                   </small>
@@ -109,7 +115,7 @@ export function SessionHome({
           </nav>
         )}
         {!recent.length && !noServers && (
-          <small className={styles.hint}>Your sessions will appear here and in Workspaces.</small>
+          <small className={styles.hint}>{t('Your sessions will appear here and in Workspaces.')}</small>
         )}
       </div>
     </section>

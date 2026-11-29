@@ -1,14 +1,20 @@
+import { useI18n } from '../i18n';
 import { RotateCw } from 'lucide-react';
 import { IconButton } from '../ui/controls';
 import { Limits } from './Limits';
 import { refreshNativeUsage, useNativeUsage } from './native';
 export function AccountUsagePanel() {
+  const { t } = useI18n();
   const state = useNativeUsage(true);
   return (
     <section className="settings-group account-usage">
       <div className="status-heading">
-        <h3>Usage limits</h3>
-        <IconButton label="Refresh usage limits" disabled={state.loading} onClick={() => void refreshNativeUsage(true)}>
+        <h3>{t('Usage limits')}</h3>
+        <IconButton
+          label={t('Refresh usage limits')}
+          disabled={state.loading}
+          onClick={() => void refreshNativeUsage(true)}
+        >
           <RotateCw size={14} className={state.loading ? 'spinning' : ''} />
         </IconButton>
       </div>

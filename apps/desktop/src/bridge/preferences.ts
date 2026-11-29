@@ -1,6 +1,9 @@
+export type AppLanguage = 'system' | 'en' | 'zh-CN';
+
 export interface AppPreferences {
   revision: number;
   theme: 'system' | 'light' | 'dark';
+  language: AppLanguage;
   five_hour_limit: boolean;
   weekly_limit: boolean;
   context_usage: boolean;
@@ -10,6 +13,7 @@ export type AppPreferencesPatch = Partial<Omit<AppPreferences, 'revision'>>;
 export const defaultAppPreferences: AppPreferences = {
   revision: 0,
   theme: 'system',
+  language: 'system',
   five_hour_limit: true,
   weekly_limit: false,
   context_usage: true,

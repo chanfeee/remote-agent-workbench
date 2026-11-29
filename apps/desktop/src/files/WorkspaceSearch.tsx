@@ -1,6 +1,8 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useCallback, useState } from 'react';
 import { call } from '../bridge/client';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { useWorkspacePages } from './useWorkspacePages';
 
 export function WorkspaceSearch({
@@ -12,6 +14,7 @@ export function WorkspaceSearch({
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [glob, setGlob] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -25,23 +28,23 @@ export function WorkspaceSearch({
   );
   const page = useWorkspacePages(load, 200);
   return (
-    <Modal title="Workspace Search" onClose={onClose} wide className="workspace-tool">
+    <Modal closeLabel={t('Close')} title={t('Workspace Search')} onClose={onClose} wide className="workspace-tool">
       <div className="workspace-search-fields">
         <label className="field">
-          <span>Search text</span>
+          <span>{t('Search text')}</span>
           <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
         <label className="field">
-          <span>File glob</span>
+          <span>{t('File glob')}</span>
           <input placeholder="*.rs" value={glob} onChange={(event) => setGlob(event.target.value)} />
         </label>
         <label className="workspace-case">
           <input type="checkbox" checked={caseSensitive} onChange={(event) => setCaseSensitive(event.target.checked)} />
-          Match case
+          {t('Match case')}
         </label>
       </div>
       <ErrorText message={page.error} />
-      <ul className="workspace-results" aria-label="Text matches" aria-busy={!!query && page.loading}>
+      <ul className="workspace-results" aria-label={t('Text matches')} aria-busy={!!query && page.loading}>
         {page.items.map((match, index) => (
           <li key={index}>
             <button onClick={() => onOpen(match.path)}>
@@ -53,15 +56,15 @@ export function WorkspaceSearch({
           </li>
         ))}
       </ul>
-      {query && page.loading && <p role="status">Searching workspace…</p>}
-      {query && !page.loading && !page.error && !page.items.length && <p>No matches.</p>}
+      {query && page.loading && <p role="status">{t('Searching workspace…')}</p>}
+      {query && !page.loading && !page.error && !page.items.length && <p>{t('No matches.')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>
-          Load more matches
+          {t('Load more matches')}
         </button>
       )}
-      {page.truncated && page.next === null && <p>Search limit reached. Narrow your query.</p>}
-      {page.error && page.next === null && <button onClick={page.retry}>Retry</button>}
+      {page.truncated && page.next === null && <p>{t('Search limit reached. Narrow your query.')}</p>}
+      {page.error && page.next === null && <button onClick={page.retry}>{t('Retry')}</button>}
     </Modal>
   );
 }

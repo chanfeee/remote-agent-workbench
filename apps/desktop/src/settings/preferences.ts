@@ -27,10 +27,11 @@ export async function changeAppPreferences(patch: AppPreferencesPatch) {
     publish();
   }
 }
-const subscribe = (listener: () => void) => {
+export const subscribeAppPreferences = (listener: () => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
-export const useAppPreferences = () => useSyncExternalStore(subscribe, () => snapshot);
+export const getAppPreferences = () => snapshot;
+export const useAppPreferences = () => useSyncExternalStore(subscribeAppPreferences, getAppPreferences);

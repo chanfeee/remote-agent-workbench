@@ -1,14 +1,19 @@
 import { useRef, useState } from 'react';
 import { Modal } from './controls';
+type PromptText = string | (() => string);
 interface Prompt {
-  title: string;
-  message?: string;
+  title: PromptText;
+  message?: PromptText;
   input?: { label: string; value?: string };
   choices: string[];
   cancelLabel?: string;
 }
 export type Ask = (prompt: Prompt) => Promise<string | null>;
-export function useDialog() {
+export function useDialog({
+  translate = (text) => text,
+}: {
+  translate?: (text: string) => string;
+} = {}) {
   const [prompt, setPrompt] = useState<Prompt | null>(null);
   const [value, setValue] = useState('');
   const resolve = useRef<((answer: string | null) => void) | null>(null);
@@ -24,8 +29,14 @@ export function useDialog() {
     resolve.current = null;
     setPrompt(null);
   };
+  const display = (text: PromptText) => (typeof text === 'string' ? translate(text) : text());
   const dialog = prompt && (
-    <Modal title={prompt.title} description={prompt.message} onClose={() => finish(null)}>
+    <Modal
+      title={display(prompt.title)}
+      description={prompt.message === undefined ? undefined : display(prompt.message)}
+      closeLabel={translate('Close')}
+      onClose={() => finish(null)}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -34,13 +45,13 @@ export function useDialog() {
       >
         {prompt.input && (
           <label className="field">
-            <span>{prompt.input.label}</span>
+            <span>{translate(prompt.input.label)}</span>
             <input autoFocus required value={value} onChange={(event) => setValue(event.target.value)} />
           </label>
         )}
         <div className="actions">
           <button type="button" onClick={() => finish(null)}>
-            {prompt.cancelLabel ?? 'Cancel'}
+            {translate(prompt.cancelLabel ?? 'Cancel')}
           </button>
           {prompt.choices.map((choice, index) => (
             <button
@@ -49,7 +60,7 @@ export function useDialog() {
               key={choice}
               onClick={() => finish(prompt.input ? value : choice)}
             >
-              {choice}
+              {translate(choice)}
             </button>
           ))}
         </div>

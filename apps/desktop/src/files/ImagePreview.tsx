@@ -1,7 +1,8 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { PreviewView } from '../bridge/editor';
 import { EditorSkeleton } from './FileLoading';
-import { ErrorText } from '../ui/controls';
 import type { PreviewBuffer } from './tabs';
 
 export default function ImagePreview({
@@ -13,6 +14,7 @@ export default function ImagePreview({
   actions: ReactNode;
   onView: (view: PreviewView) => void;
 }) {
+  const { t } = useI18n();
   const [url, setUrl] = useState('');
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [error, setError] = useState('');
@@ -25,21 +27,21 @@ export default function ImagePreview({
   }, [file.preview]);
   return (
     <div className="file-preview image-preview">
-      <div className="preview-toolbar" aria-label="Image controls">
+      <div className="preview-toolbar" aria-label={t('Image controls')}>
         <button onClick={() => onView({ scale: 'fit' })} aria-pressed={scale === 'fit'}>
-          Fit
+          {t('Fit')}
         </button>
         <button onClick={() => onView({ scale: 1 })} aria-pressed={scale === 1}>
           100%
         </button>
         <button
-          aria-label="Zoom out"
+          aria-label={t('Zoom out')}
           onClick={() => onView({ scale: Math.max(0.1, (typeof scale === 'number' ? scale : 1) / 1.25) })}
         >
           −
         </button>
         <button
-          aria-label="Zoom in"
+          aria-label={t('Zoom in')}
           onClick={() => onView({ scale: Math.min(10, (typeof scale === 'number' ? scale : 1) * 1.25) })}
         >
           +

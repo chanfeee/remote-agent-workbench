@@ -24,6 +24,7 @@ export function Modal({
   description,
   children,
   onClose,
+  closeLabel = 'Close',
   closeDisabled = false,
   wide = false,
   className = '',
@@ -32,6 +33,7 @@ export function Modal({
   description?: string;
   children: ReactNode;
   onClose: () => void;
+  closeLabel?: string;
   closeDisabled?: boolean;
   wide?: boolean;
   className?: string;
@@ -52,7 +54,7 @@ export function Modal({
           <div className="modal-header">
             <Dialog.Title>{title}</Dialog.Title>
             <Dialog.Close asChild>
-              <button className="icon-button" aria-label="Close" disabled={closeDisabled}>
+              <button className="icon-button" aria-label={closeLabel} disabled={closeDisabled}>
                 <X size={16} />
               </button>
             </Dialog.Close>

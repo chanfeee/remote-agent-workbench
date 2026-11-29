@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { call, failure, operationId } from '../bridge/client';
 import type { CurrentWorkspace } from '../bridge/files';
 import type { SessionOpened } from '../bridge/types';
@@ -45,7 +46,11 @@ export async function prepareSession(
         ];
         const answer = await dialog.ask({
           title: userNames.length ? 'Trust remote MCP servers?' : 'Trust project MCP servers?',
-          message: `${server}\n\n${sources.join('\n\n')}\n\nReview these configurations before allowing commands or HTTP connections.`,
+          message: () =>
+            t('{server}\n\n{sources}\n\nReview these configurations before allowing commands or HTTP connections.', {
+              server,
+              sources: sources.join('\n\n'),
+            }),
           choices: ['Trust and continue'],
         });
         const opened = await call('session_trust', {

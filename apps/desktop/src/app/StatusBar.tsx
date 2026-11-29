@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ChevronUp, X } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useCallback, useState, useSyncExternalStore } from 'react';
@@ -50,6 +51,7 @@ export function StatusBar({
   authenticating: boolean;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const draftStatus = useSyncExternalStore(
     useCallback((listener) => (draftKey ? drafts.subscribe(draftKey, listener) : () => {}), [drafts, draftKey]),
     useCallback(() => {
@@ -62,20 +64,20 @@ export function StatusBar({
   const current = operations[0];
   const transfer = current ? operationStatus(current[1]) : null;
   const status: Status = authenticating
-    ? { label: 'Waiting for SSH authentication…', tone: 'busy' }
+    ? { label: t('Waiting for SSH authentication…'), tone: 'busy' }
     : transfer
       ? { label: transfer.label, tone: 'busy' }
       : openingPhase
         ? openingPhase === 'failed'
           ? errorStatus(openingError || 'Conversation could not be loaded')
           : {
-              label: openingPhase === 'opening' ? 'Opening conversation…' : 'Loading conversation history…',
+              label: t(openingPhase === 'opening' ? 'Opening conversation…' : 'Loading conversation history…'),
               tone: 'busy',
             }
         : draftStatus
           ? typeof draftStatus === 'string'
             ? errorStatus(draftStatus)
-            : draftStatus
+            : { ...draftStatus, label: t(draftStatus.label) }
           : contextStatus({
               ready,
               busy,
@@ -87,7 +89,7 @@ export function StatusBar({
               environment: chat?.environment,
             });
   return (
-    <footer className={styles.bar} aria-label="Workspace status" data-session-id={chat?.session.id}>
+    <footer className={styles.bar} aria-label={t('Workspace status')} data-session-id={chat?.session.id}>
       <div className={styles.summary} role="status" aria-live="polite" aria-atomic="true" data-state={status.tone}>
         <span
           aria-hidden="true"
@@ -98,14 +100,17 @@ export function StatusBar({
         </span>
       </div>
       {transfer?.percent != null && !authenticating && (
-        <progress aria-label="Transfer progress" max={100} value={transfer.percent} />
+        <progress aria-label={t('Transfer progress')} max={100} value={transfer.percent} />
       )}
       {current && <CancelOperation key={current[0]} id={current[0]} report={report} />}
       {operations.length > 1 && (
         <Popover.Root>
           <Popover.Trigger asChild>
-            <button className={styles.operations} aria-label={`Show ${operations.length} active operations`}>
-              {operations.length} operations <ChevronUp size={12} />
+            <button
+              className={styles.operations}
+              aria-label={t('Show {count} active operations', { count: operations.length })}
+            >
+              {t('{count} operations', { count: operations.length })} <ChevronUp size={12} />
             </button>
           </Popover.Trigger>
           <Popover.Portal>
@@ -115,9 +120,9 @@ export function StatusBar({
               align="end"
               sideOffset={8}
               collisionPadding={12}
-              aria-label="Active operations"
+              aria-label={t('Active operations')}
             >
-              <h2>Active operations</h2>
+              <h2>{t('Active operations')}</h2>
               <ul>
                 {operations.map(([id, event]) => {
                   const item = operationStatus(event);
@@ -128,7 +133,7 @@ export function StatusBar({
                         {item.label}
                       </span>
                       {item.percent !== null && (
-                        <progress aria-label="Transfer progress" max={100} value={item.percent} />
+                        <progress aria-label={t('Transfer progress')} max={100} value={item.percent} />
                       )}
                       <CancelOperation id={id} report={report} />
                     </li>
@@ -144,7 +149,7 @@ export function StatusBar({
       {chat && (
         <button
           className={styles.session}
-          title="Copy session ID"
+          title={t('Copy session ID')}
           onClick={() => void navigator.clipboard.writeText(chat.session.id).catch(report)}
         >
           {chat.session.id.slice(0, 8)}
@@ -155,11 +160,12 @@ export function StatusBar({
 }
 
 function CancelOperation({ id, report }: { id: string; report: (error: unknown) => void }) {
+  const { t } = useI18n();
   const [cancelling, setCancelling] = useState(false);
   return (
     <IconButton
       className={styles.cancel}
-      label={cancelling ? 'Cancelling operation…' : 'Cancel operation'}
+      label={cancelling ? t('Cancelling operation…') : t('Cancel operation')}
       disabled={cancelling}
       onClick={() => {
         setCancelling(true);

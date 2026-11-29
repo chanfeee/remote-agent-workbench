@@ -1,3 +1,4 @@
+import { translate, useI18n, type Message } from '../i18n';
 import { Bot, Brain, ChevronRight, FileDiff, Globe, Plug, Terminal, Wrench } from 'lucide-react';
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
@@ -15,8 +16,8 @@ const kinds = {
   dynamicToolCall: { icon: Wrench, title: 'Tool call' },
   collabAgentToolCall: { icon: Bot, title: 'Subagent' },
   reasoning: { icon: Brain, title: 'Reasoning summary' },
-};
-const statuses: Record<string, string> = {
+} as const;
+const statuses: Partial<Record<string, Message>> = {
   inProgress: 'Running',
   completed: 'Done',
   failed: 'Failed',
@@ -38,10 +39,12 @@ export const ToolMessage = memo(function ToolMessage({
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { locale, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const id = useId();
-  const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' };
-  const title = tool.title.trim() && tool.title !== tool.kind ? tool.title : kind.title;
+  const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
+  const title = tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title);
+  const status = statuses[tool.status];
   const Icon = kind.icon;
   const hasDetails = Boolean(
     tool.input?.trim() || tool.output.trim() || tool.output_source || tool.changes.length || tool.links?.length,
@@ -52,7 +55,7 @@ export const ToolMessage = memo(function ToolMessage({
       <span className="tool-title" title={title}>
         {title}
       </span>
-      {statuses[tool.status] && <small className="tool-status">{statuses[tool.status]}</small>}
+      {status && <small className="tool-status">{t(status)}</small>}
       {hasDetails && <ChevronRight className="tool-chevron" size={13} aria-hidden="true" />}
     </>
   );
@@ -81,7 +84,9 @@ export const ToolMessage = memo(function ToolMessage({
         <div className="tool-details" id={id}>
           {tool.input && (
             <section>
-              <h3>{tool.kind === 'commandExecution' ? 'Command' : tool.kind === 'webSearch' ? 'Query' : 'Input'}</h3>
+              <h3>
+                {tool.kind === 'commandExecution' ? t('Command') : tool.kind === 'webSearch' ? t('Query') : t('Input')}
+              </h3>
               <pre>{tool.input}</pre>
             </section>
           )}
@@ -116,7 +121,7 @@ export const ToolMessage = memo(function ToolMessage({
             onOpenFile={onOpenFile}
           />
           {tool.changes.map((change) => (
-            <RowMenu key={change.path} items={[{ label: 'View changes', action: () => onDiff(change) }]}>
+            <RowMenu key={change.path} items={[{ label: t('View changes'), action: () => onDiff(change) }]}>
               <button className="diff-link" onClick={() => onDiff(change)}>
                 <FileDiff size={14} />
                 {change.path}

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useEffect, useRef } from 'react';
 import { attach, call } from '../bridge/client';
 import type { Choice, FileContext, Granted, Transfer } from '../bridge/files';
@@ -24,7 +25,7 @@ export function useTransfers(
     if (dirty.length) {
       const answer = await ask({
         title: 'Save changes before uploading?',
-        message: `${dirty.length} open file(s) are inside the upload destination.`,
+        message: () => t('{count} open file(s) are inside the upload destination.', { count: dirty.length }),
         choices: ['Save', 'Discard'],
       });
       if (!answer) return false;

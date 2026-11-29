@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { useId } from 'react';
 
 /** Choice labels stay visible; free text is available without a synthetic option. */
@@ -16,6 +17,7 @@ export function QuestionChoice({
   disabled?: boolean;
   secret?: boolean;
 }) {
+  const { t } = useI18n();
   const name = useId();
   return (
     <fieldset className="question-choice" disabled={disabled}>
@@ -27,9 +29,9 @@ export function QuestionChoice({
         </label>
       ))}
       <input
-        aria-label={`${label} — your answer`}
+        aria-label={t('{label} — your answer', { label })}
         type={secret ? 'password' : 'text'}
-        placeholder={options.length ? 'Or write your own answer…' : 'Your answer…'}
+        placeholder={options.length ? t('Or write your own answer…') : t('Your answer…')}
         value={options.includes(value) ? '' : value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {

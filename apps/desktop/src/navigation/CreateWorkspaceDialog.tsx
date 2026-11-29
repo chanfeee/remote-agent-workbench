@@ -1,7 +1,9 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n, type LocalizableText } from '../i18n';
 import { useRef, useState } from 'react';
 import { failure } from '../bridge/client';
 import type { WorkspaceTarget } from '../bridge/files';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { NewWorkspaceFolder } from './NewWorkspaceFolder';
 import { useDirectoryBrowser } from './useDirectoryBrowser';
 
@@ -14,8 +16,9 @@ export function CreateWorkspaceDialog({
   onOpen: (server: string, path: string) => Promise<unknown>;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [created, setCreated] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<LocalizableText>('');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const browser = useDirectoryBrowser(parent.server, (error) => setError(failure(error).message));
@@ -36,12 +39,16 @@ export function CreateWorkspaceDialog({
       await onOpen(parent.server, path);
       onClose();
     } catch (error) {
-      setError(`Folder created, but the workspace could not be opened. ${failure(error).message}`);
+      setError({
+        key: 'Folder created, but the workspace could not be opened. {error}',
+        vars: { error: failure(error).message },
+      });
     }
   };
   return (
     <Modal
-      title={`New folder · ${parent.server}`}
+      closeLabel={t('Close')}
+      title={t('New folder · {server}', { server: parent.server })}
       onClose={() => {
         if (!pending.current) onClose();
       }}
@@ -66,10 +73,10 @@ export function CreateWorkspaceDialog({
           </p>
           <div className="actions">
             <button disabled={busy} onClick={onClose}>
-              Close
+              {t('Close')}
             </button>
             <button className="primary" disabled={busy} onClick={() => void run(() => open(created))}>
-              {busy ? 'Opening…' : 'Retry opening'}
+              {busy ? t('Opening…') : t('Retry opening')}
             </button>
           </div>
         </>

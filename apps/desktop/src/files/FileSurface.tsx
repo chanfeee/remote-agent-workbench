@@ -1,3 +1,5 @@
+import { useLocalizedDialog, ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
 import { call, failure } from '../bridge/client';
@@ -10,8 +12,7 @@ import { isMarkdown, scientificPreview } from './preview';
 import { isText, type ReadyFile } from './tabs';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { Download, RotateCw } from 'lucide-react';
-import { ErrorText, IconButton } from '../ui/controls';
-import { useDialog } from '../ui/useDialog';
+import { IconButton } from '../ui/controls';
 import './preview.css';
 const EditorSurface = lazy(() => import('./EditorSurface'));
 const ConflictModal = lazy(() => import('./EditorSurface').then((module) => ({ default: module.ConflictModal })));
@@ -43,9 +44,10 @@ export default function FileSurface({
   onPreviewView: (key: string, view: PreviewView) => void;
   onOpenFile: (target: RemoteFileTarget) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [error, setError] = useState('');
   const [compare, setCompare] = useState(false);
-  const dialog = useDialog();
+  const dialog = useLocalizedDialog();
   const [sourceWidth, setSourceWidth] = useState<number | null>(null);
   const [panes, setPanes] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
@@ -75,12 +77,12 @@ export default function FileSurface({
   const actions = (
     <>
       {'preview' in active && (
-        <IconButton label="Reload preview" disabled={!!active.transferring} onClick={() => onRetry(active.key)}>
+        <IconButton label={t('Reload preview')} disabled={!!active.transferring} onClick={() => onRetry(active.key)}>
           <RotateCw size={14} />
         </IconButton>
       )}
       <IconButton
-        label="Download file"
+        label={t('Download file')}
         disabled={!active.context || !!active.transferring || !!active.pendingMove}
         onClick={() => {
           void call('transfer_download', { context: active.context, source: active.path })
@@ -100,19 +102,19 @@ export default function FileSurface({
       {editable && active.refreshError && <ErrorText message={active.refreshError} />}
       {editable && active.remoteChange && (
         <div className="editor-status remote-change" role="status">
-          <span>Changed remotely</span>
+          <span>{t('Changed remotely')}</span>
           <button
             disabled={active.saving || !!active.pendingMove || !!active.transferring}
             onClick={() => void reload()}
           >
-            Reload
+            {t('Reload')}
           </button>
-          <button onClick={() => setCompare(true)}>Compare</button>
+          <button onClick={() => setCompare(true)}>{t('Compare')}</button>
         </div>
       )}
       {dialog.dialog}
       {(markdown || scientific) && (
-        <div className="preview-toolbar" role="group" aria-label="File view">
+        <div className="preview-toolbar" role="group" aria-label={t('File view')}>
           {(['edit', 'preview', ...(markdown ? ['split' as const] : [])] as const).map((choice) => (
             <button
               key={choice}
@@ -120,7 +122,7 @@ export default function FileSurface({
               disabled={!!active.transferring}
               onClick={() => onMode(active.key, choice, captureView(active.key))}
             >
-              {choice === 'edit' ? 'Edit' : choice === 'preview' ? 'Preview' : 'Split'}
+              {choice === 'edit' ? t('Edit') : choice === 'preview' ? t('Preview') : t('Split')}
             </button>
           ))}
         </div>
@@ -178,7 +180,7 @@ export default function FileSurface({
             {markdown && mode === 'split' && width > 0 && (
               <ResizeHandle
                 axis="x"
-                label="Markdown split"
+                label={t('Markdown split')}
                 value={sourceWidth ?? width / 2}
                 min={120}
                 max={Math.max(120, width - 120)}

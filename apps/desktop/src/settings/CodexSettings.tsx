@@ -1,8 +1,9 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useState } from 'react';
 import { call, failure, openLink } from '../bridge/client';
 import type { NativeStatus, Preferences } from '../bridge/types';
 import { invalidateSessionDefaults } from '../chat/drafts/defaults';
-import { ErrorText } from '../ui/controls';
 import { Disclosure } from '../ui/Disclosure';
 import { AccountUsagePanel } from '../usage/AccountUsagePanel';
 import { acceptNativeIdentity, invalidateNativeUsage, refreshNativeUsage } from '../usage/native';
@@ -13,6 +14,7 @@ export function CodexSettings({
   preferences: Preferences;
   onPreferences: (value: Partial<Preferences>) => void;
 }) {
+  const { t } = useI18n();
   const [native, setNative] = useState<NativeStatus | null>(null);
   const [path, setPath] = useState(preferences.codex_program ?? '');
   const [error, setError] = useState('');
@@ -60,51 +62,51 @@ export function CodexSettings({
   return (
     <>
       <div className="settings-section">
-        <h3>Account</h3>
+        <h3>{t('Account')}</h3>
         {native && (
           <>
             <div className="account-status">
               <span className={`status-dot ${native.account.logged_in ? 'online' : ''}`} />
-              <span>{native.account.logged_in ? (native.account.email ?? 'Signed in') : 'Not signed in'}</span>
+              <span>{native.account.logged_in ? (native.account.email ?? t('Signed in')) : t('Not signed in')}</span>
               <small>{native.account.plan}</small>
             </div>
           </>
         )}
         <div className="actions start">
           <button disabled={busy} onClick={() => void signIn()}>
-            Sign in with ChatGPT
+            {t('Sign in with ChatGPT')}
           </button>
-          <button onClick={() => void refresh()}>Refresh status</button>
+          <button onClick={() => void refresh()}>{t('Refresh status')}</button>
         </div>
         {login && (
           <div className="login-wait">
-            Complete sign-in in your browser.
+            {t('Complete sign-in in your browser.')}
             <button
               onClick={() => {
                 void call('native_login', { cancelId: login }).finally(() => setLogin(null));
               }}
             >
-              Cancel sign-in
+              {t('Cancel sign-in')}
             </button>
           </div>
         )}
       </div>
       <AccountUsagePanel />
       <section className="settings-group codex-installation">
-        <h3>Installation</h3>
+        <h3>{t('Installation')}</h3>
         <div className="key-value">
-          <span>Local Codex</span>
-          <span>{native?.version ?? 'Checking…'}</span>
+          <span>{t('Local Codex')}</span>
+          <span>{native?.version ?? t('Checking…')}</span>
         </div>
         {native && (
           <div className="program-path" title={native.program}>
             {native.program}
           </div>
         )}
-        <p className="settings-caption">Install and update with Codex’s native tools.</p>
-        <Disclosure title="Codex executable">
+        <p className="settings-caption">{t('Install and update with Codex’s native tools.')}</p>
+        <Disclosure title={t('Codex executable')}>
           <label className="field">
-            <span>Absolute local path</span>
+            <span>{t('Absolute local path')}</span>
             <input
               value={path}
               onChange={(event) => setPath(event.target.value)}
@@ -129,7 +131,7 @@ export function CodexSettings({
                 .finally(() => setBusy(false));
             }}
           >
-            Use this installation
+            {t('Use this installation')}
           </button>
         </Disclosure>
       </section>

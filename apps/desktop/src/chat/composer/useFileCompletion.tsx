@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n';
 import { useEffect, useId, useState, type KeyboardEvent, type RefObject } from 'react';
 import { call, failure } from '../../bridge/client';
 
@@ -7,6 +8,7 @@ export function useFileCompletion(
   input: RefObject<HTMLTextAreaElement | null>,
   setDraft: (text: string, expected?: string) => void,
 ) {
+  const { t } = useI18n();
   const id = useId();
   const [caret, setCaret] = useState(-1);
   const [composing, setComposing] = useState(false);
@@ -88,7 +90,7 @@ export function useFileCompletion(
     selected: selectedId,
     error: active && result?.key === key ? result.error : undefined,
     menu: paths.length > 0 && (
-      <div className="slash-menu file-completions" role="listbox" id={id} aria-label="Workspace files">
+      <div className="slash-menu file-completions" role="listbox" id={id} aria-label={t('Workspace files')}>
         {paths.map((path, index) => (
           <button
             type="button"

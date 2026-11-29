@@ -1,8 +1,10 @@
+import { ErrorText } from '../i18n/controls';
+import { translate, useI18n } from '../i18n';
 import { Activity, RotateCcw } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import type { SessionAction } from '../bridge/session';
 import type { FileChange } from '../files/useFiles';
-import { Empty, ErrorText, IconButton } from '../ui/controls';
+import { Empty, IconButton } from '../ui/controls';
 import { UsageStrip } from '../usage/UsageStrip';
 import { changeMode } from './composer/actions';
 import { Composer } from './composer/Composer';
@@ -41,6 +43,7 @@ export function Chat({
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { locale, t } = useI18n();
   const { scroll, messages, onScroll, pauseFollow, followLatest } = useConversationScroll(
     chat,
     update,
@@ -115,7 +118,7 @@ export function Chat({
     latestPlan?.plan && latestPlan.id === revisingPlan && chat.composerMode === 'plan' && !chat.turn,
   );
   return (
-    <section className="chat" aria-label="Conversation">
+    <section className="chat" aria-label={t('Conversation')}>
       <div
         className="chat-scroll"
         ref={scroll}
@@ -128,7 +131,7 @@ export function Chat({
         <div className="messages" ref={messages}>
           {(chat.historyLoading || (!chat.historyReady && !chat.historyError && !chat.closed)) && (
             <small className="load-history" role="status">
-              Loading history…
+              {t('Loading history…')}
             </small>
           )}
           {chat.historyError && (
@@ -137,12 +140,12 @@ export function Chat({
               disabled={!!chat.edit || chat.historyLoading}
               onClick={() => void onHistory().catch(report)}
             >
-              Retry loading history
+              {t('Retry loading history')}
             </button>
           )}
           <ErrorText message={chat.historyError?.message} />
           {chat.historyReady && chat.messages.length === 0 && Object.keys(chat.turns).length === 0 && !chat.turn && (
-            <Empty title="What would you like to work on?" detail={`${chat.server} · ${chat.session.cwd}`} />
+            <Empty title={t('What would you like to work on?')} detail={`${chat.server} · ${chat.session.cwd}`} />
           )}
           <Conversation
             messages={chat.messages}
@@ -175,7 +178,7 @@ export function Chat({
           {chat.edit && !chat.messages.some((m) => m.id === chat.edit?.id) && editor}
           {chat.plan && (
             <details className="plan-steps" open>
-              <summary>Plan progress</summary>
+              <summary>{t('Plan progress')}</summary>
               {chat.plan.explanation && <p>{chat.plan.explanation}</p>}
               <ol>
                 {chat.plan.steps.map((step, index) => (
@@ -193,25 +196,25 @@ export function Chat({
       </div>
       {chat.environment.status === 'action_required' && !chat.closed && (
         <div className="environment-alert" role="alert">
-          <span>{chat.environment.message}</span>
+          <span>{translate(locale, chat.environment.message)}</span>
           <button
             onClick={() => {
               void onAction({ action: 'retry' }).catch(report);
             }}
           >
-            Retry
+            {t('Retry')}
           </button>
         </div>
       )}
       {chat.closed ? (
         <div className="closed-session">
-          <span>This session is closed.</span>
-          <IconButton label="Session status (/status)" onClick={() => setStatusOpen(true)}>
+          <span>{t('This session is closed.')}</span>
+          <IconButton label={t('Session status (/status)')} onClick={() => setStatusOpen(true)}>
             <Activity size={16} />
           </IconButton>
           <button onClick={onResume}>
             <RotateCcw size={14} />
-            Resume session
+            {t('Resume session')}
           </button>
         </div>
       ) : (

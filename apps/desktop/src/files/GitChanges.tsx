@@ -1,7 +1,9 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useCallback, useEffect, useState } from 'react';
 import { call, failure } from '../bridge/client';
 import type { GitStatusEntry, GitStatusReport } from '../bridge/files';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { ChangeView } from './ChangeView';
 import { useWorkspacePages } from './useWorkspacePages';
 
@@ -19,6 +21,7 @@ function GitPatch({
   selection: Selection;
   onOpen: (path: string) => void;
 }) {
+  const { t } = useI18n();
   const { file, staged } = selection;
   const { path, status } = file;
   const load = useCallback(
@@ -31,17 +34,17 @@ function GitPatch({
   const page = useWorkspacePages(load);
   return (
     <div className="workspace-git-patch">
-      {!status.includes('D') && <button onClick={() => onOpen(path)}>Open file</button>}
+      {!status.includes('D') && <button onClick={() => onOpen(path)}>{t('Open file')}</button>}
       <ErrorText message={page.error} />
       {page.items.length > 0 && <ChangeView diff={page.items.join('')} />}
-      {page.loading && <p role="status">Loading Git diff…</p>}
+      {page.loading && <p role="status">{t('Loading Git diff…')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>
-          Load more diff
+          {t('Load more diff')}
         </button>
       )}
-      {page.truncated && page.next === null && <p>Git diff limit reached.</p>}
-      {page.error && page.next === null && <button onClick={page.retry}>Retry</button>}
+      {page.truncated && page.next === null && <p>{t('Git diff limit reached.')}</p>}
+      {page.error && page.next === null && <button onClick={page.retry}>{t('Retry')}</button>}
     </div>
   );
 }
@@ -55,6 +58,7 @@ export function GitChanges({
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const [report, setReport] = useState<GitStatusReport>();
   const [error, setError] = useState('');
@@ -90,18 +94,18 @@ export function GitChanges({
     </li>
   );
   return (
-    <Modal title="Workspace Git Changes" onClose={onClose} wide className="workspace-tool">
+    <Modal closeLabel={t('Close')} title={t('Workspace Git Changes')} onClose={onClose} wide className="workspace-tool">
       <div className="workspace-git-heading">
         {report?.branch && <strong>{report.branch}</strong>}
         <button onClick={refresh} disabled={!report && !error}>
-          Refresh Git status
+          {t('Refresh Git status')}
         </button>
       </div>
       <ErrorText message={error} />
-      {!report && !error && <p role="status">Loading Git status…</p>}
-      {report && !report.available && <p>Git is unavailable for this workspace.</p>}
-      {report?.available && report.entries.length === 0 && <p>No workspace changes.</p>}
-      {report?.truncated && <p>Git status limit reached.</p>}
+      {!report && !error && <p role="status">{t('Loading Git status…')}</p>}
+      {report && !report.available && <p>{t('Git is unavailable for this workspace.')}</p>}
+      {report?.available && report.entries.length === 0 && <p>{t('No workspace changes.')}</p>}
+      {report?.truncated && <p>{t('Git status limit reached.')}</p>}
       {!!report?.entries.length && (
         <div className="workspace-git">
           <div className="workspace-git-files">
@@ -109,7 +113,7 @@ export function GitChanges({
               const entries = report.entries.filter((file) => (staged ? file.staged : file.unstaged));
               return (
                 <section key={String(staged)}>
-                  <h3>{staged ? 'Staged' : 'Working tree'}</h3>
+                  <h3>{staged ? t('Staged') : t('Working tree')}</h3>
                   <ul className="workspace-results">{entries.map((file) => entry(file, staged))}</ul>
                 </section>
               );

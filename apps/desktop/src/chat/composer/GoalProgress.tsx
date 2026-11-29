@@ -1,3 +1,4 @@
+import { t, useI18n } from '../../i18n';
 import { MoreHorizontal, Pause, Play, Target } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useEffect, useState } from 'react';
@@ -5,14 +6,21 @@ import type { SessionAction } from '../../bridge/session';
 import type { Goal } from '../../bridge/types';
 import { IconButton } from '../../ui/controls';
 import { duration } from '../time';
-export const goalLabels: Record<Goal['status'], string> = {
+export const goalLabels = {
   active: 'Working toward goal',
   paused: 'Paused',
   blocked: 'Needs attention',
   usage_limited: 'Usage limit reached',
   budget_limited: 'Token budget reached',
   complete: 'Complete',
-};
+} as const;
+
+export function goalTokenUsage(goal: Goal) {
+  const count = goal.tokens_used.toLocaleString();
+  return goal.token_budget == null
+    ? t('{count} tokens used', { count })
+    : t('{count} / {budget} tokens', { count, budget: goal.token_budget.toLocaleString() });
+}
 export function GoalProgress({
   goal,
   running,
@@ -30,6 +38,7 @@ export function GoalProgress({
   perform: (action: SessionAction) => Promise<void>;
   onNewGoal: () => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [pausing, setPausing] = useState(false);
   useEffect(() => {
@@ -46,24 +55,22 @@ export function GoalProgress({
   };
   const paused = goal.status === 'paused' && running && pausing;
   return (
-    <div className="goal-progress" aria-label="Session goal">
+    <div className="goal-progress" aria-label={t('Session goal')}>
       <Target size={14} />
       <span className="goal-objective" title={goal.objective}>
         {goal.objective}
       </span>
-      <small
-        title={`${goal.tokens_used.toLocaleString()}${goal.token_budget === null ? ' tokens used' : ` / ${goal.token_budget.toLocaleString()} tokens`}`}
-      >
-        {paused ? 'Pausing after this turn' : goalLabels[goal.status]} · {duration(goal.time_used_seconds)}
+      <small title={goalTokenUsage(goal)}>
+        {paused ? t('Pausing after this turn') : t(goalLabels[goal.status])} · {duration(goal.time_used_seconds)}
       </small>
       {goal.status === 'active' ? (
-        <IconButton label="Pause after this turn" disabled={busy} onClick={() => control('pause')}>
+        <IconButton label={t('Pause after this turn')} disabled={busy} onClick={() => control('pause')}>
           <Pause size={14} />
         </IconButton>
       ) : (
         goal.status !== 'complete' && (
           <IconButton
-            label="Resume goal"
+            label={t('Resume goal')}
             disabled={busy || (running && planning) || !ready}
             onClick={() => control('resume')}
           >
@@ -81,7 +88,7 @@ export function GoalProgress({
         }}
       >
         <Popover.Trigger asChild>
-          <button className="icon-button" aria-label="Goal options">
+          <button className="icon-button" aria-label={t('Goal options')}>
             <MoreHorizontal size={16} />
           </button>
         </Popover.Trigger>
@@ -91,7 +98,7 @@ export function GoalProgress({
             side="top"
             align="end"
             sideOffset={8}
-            aria-label="Goal options"
+            aria-label={t('Goal options')}
           >
             {editing ? (
               <form
@@ -111,7 +118,7 @@ export function GoalProgress({
                 }}
               >
                 <label className="field">
-                  <span>Goal</span>
+                  <span>{t('Goal')}</span>
                   <textarea
                     autoFocus
                     rows={3}
@@ -123,7 +130,7 @@ export function GoalProgress({
                 </label>
                 <label className="field">
                   <span>
-                    Token budget <small>Optional</small>
+                    {t('Token budget')} <small>{t('Optional')}</small>
                   </span>
                   <input
                     type="number"
@@ -132,24 +139,23 @@ export function GoalProgress({
                     max={Number.MAX_SAFE_INTEGER}
                     value={budget}
                     onChange={(e) => setBudget(e.target.value)}
-                    placeholder="No token budget"
+                    placeholder={t('No token budget')}
                   />
                 </label>
-                {objective.trim() !== goal.objective && <small>Changing the goal resets its usage tracking.</small>}
+                {objective.trim() !== goal.objective && (
+                  <small>{t('Changing the goal resets its usage tracking.')}</small>
+                )}
                 <div className="actions">
                   <button type="button" onClick={() => setEditing(false)}>
-                    Back
+                    {t('Back')}
                   </button>
-                  <button disabled={busy || running || !ready || !objective.trim()}>Save changes</button>
+                  <button disabled={busy || running || !ready || !objective.trim()}>{t('Save changes')}</button>
                 </div>
               </form>
             ) : (
               <>
                 <p className="goal-detail">{goal.objective}</p>
-                <small>
-                  {goal.tokens_used.toLocaleString()}
-                  {goal.token_budget === null ? ' tokens used' : ` / ${goal.token_budget.toLocaleString()} tokens`}
-                </small>
+                <small>{goalTokenUsage(goal)}</small>
                 <button
                   className="composer-choice"
                   disabled={busy || running || !ready}
@@ -161,10 +167,10 @@ export function GoalProgress({
                     else setEditing(true);
                   }}
                 >
-                  {goal.status === 'complete' ? 'Start a new goal…' : 'Edit goal and budget…'}
+                  {goal.status === 'complete' ? t('Start a new goal…') : t('Edit goal and budget…')}
                 </button>
                 <button className="composer-choice" disabled={busy} onClick={() => control('clear')}>
-                  Clear goal
+                  {t('Clear goal')}
                 </button>
               </>
             )}

@@ -1,9 +1,11 @@
+import { useI18n } from '../i18n';
 import { Columns2, Rows3 } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChanges } from './patch';
 import './changes.css';
 
 export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
+  const { t } = useI18n();
   const [split, setSplit] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ selector: string; offset: number } | null>(null);
@@ -37,32 +39,32 @@ export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
     anchor.current = null;
   }, [split]);
   return (
-    <section className="change-view" aria-label="File changes">
+    <section className="change-view" aria-label={t('File changes')}>
       <div className="change-toolbar">
         <span>
           {parsed.length
-            ? 'Changed sections'
+            ? t('Changed sections')
             : diff.trim()
-              ? 'Original patch · Split view unavailable'
-              : 'No changes recorded'}
+              ? t('Original patch · Split view unavailable')
+              : t('No changes recorded')}
         </span>
         {!!parsed.length && (
-          <div className="change-layout" role="group" aria-label="Diff layout">
+          <div className="change-layout" role="group" aria-label={t('Diff layout')}>
             <button aria-pressed={!split} onClick={() => changeLayout(false)}>
               <Rows3 size={13} />
-              Unified
+              {t('Unified')}
             </button>
             <button aria-pressed={split} onClick={() => changeLayout(true)}>
               <Columns2 size={13} />
-              Split
+              {t('Split')}
             </button>
           </div>
         )}
       </div>
       {split && !!parsed.length && (
         <div className="change-sides">
-          <span>Before</span>
-          <span>After</span>
+          <span>{t('Before')}</span>
+          <span>{t('After')}</span>
         </div>
       )}
       <div className="change-scroll" ref={scroll} data-layout={split ? 'split' : 'unified'}>
@@ -71,7 +73,7 @@ export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
             <section key={index} data-hunk={index}>
               <div className="change-hunk">
                 {hunk.label}
-                {hunk.omitted && <span>Unchanged lines omitted</span>}
+                {hunk.omitted && <span>{t('Unchanged lines omitted')}</span>}
               </div>
               {(split ? hunk.split : hunk.unified).map((row, i) => (
                 <div key={i} className="change-row" data-before={row.before?.number} data-after={row.after?.number}>
@@ -97,7 +99,7 @@ export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
                   )}
                 </div>
               ))}
-              {hunk.noNewline && <div className="change-hunk">No newline at end of file</div>}
+              {hunk.noNewline && <div className="change-hunk">{t('No newline at end of file')}</div>}
             </section>
           ))
         ) : (

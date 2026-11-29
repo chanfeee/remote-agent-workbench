@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { Transfer } from '../bridge/files';
 
 export const finished = (task: Transfer) => task.status === 'completed' || task.status === 'cancelled';
@@ -17,26 +18,26 @@ export function transferSummary(tasks: Transfer[], speed: (id: string) => number
   const unknown = active.some((task) => task.total <= 0 || ['preparing', 'queued'].includes(task.status));
   const direction =
     active.length && active.every((task) => task.direction === active[0].direction) ? active[0].direction : null;
-  let label = 'Transfers';
+  let label = t('Transfers');
   if (active.length === 1) {
     const status = active[0].status;
-    if (status === 'running') label = direction === 'upload' ? 'Uploading' : 'Downloading';
-    else if (status === 'reconnecting') label = 'Reconnecting…';
-    else if (status === 'queued') label = 'Queued';
-    else label = 'Preparing…';
+    if (status === 'running') label = t(direction === 'upload' ? 'Uploading' : 'Downloading');
+    else if (status === 'reconnecting') label = t('Reconnecting…');
+    else if (status === 'queued') label = t('Queued');
+    else label = t('Preparing…');
   } else if (active.length > 1) {
-    label = `${active.length} transfers`;
+    label = t('{count} transfers', { count: active.length });
     if (!running.length) {
-      if (active.every((task) => task.status === 'reconnecting')) label += ' · Reconnecting…';
-      else if (active.every((task) => task.status === 'queued')) label += ' · Queued';
-      else label += ' · Preparing…';
+      if (active.every((task) => task.status === 'reconnecting')) label += t(' · Reconnecting…');
+      else if (active.every((task) => task.status === 'queued')) label += t(' · Queued');
+      else label += t(' · Preparing…');
     }
   } else if (pending.length) {
-    if (attention) label = 'Needs attention';
-    else if (paused === pending.length) label = 'Paused';
-    else if (paused) label = 'Waiting';
-    else label = 'Queued';
-    if (pending.length > 1) label = `${pending.length} transfers · ${label}`;
+    if (attention) label = t('Needs attention');
+    else if (paused === pending.length) label = t('Paused');
+    else if (paused) label = t('Waiting');
+    else label = t('Queued');
+    if (pending.length > 1) label = t('{count} transfers · {label}', { count: pending.length, label });
   }
   return {
     label,

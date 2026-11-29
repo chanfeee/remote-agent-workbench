@@ -46,6 +46,74 @@ it('selects a theme, persists only the changed preference, and updates the selec
   expect(report).not.toHaveBeenCalled();
 });
 
+it('switches the RAW interface between English and Simplified Chinese without reloading', async () => {
+  vi.mocked(attach).mockResolvedValue(null);
+  let saved = { ...defaultAppPreferences, revision };
+  const broadcast = () => {
+    for (const listener of listeners) listener({ kind: 'app_preferences_changed', preferences: saved });
+  };
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case 'app_preferences':
+        if (args && 'patch' in args && args.patch) {
+          saved = { ...saved, ...args.patch, revision: ++revision };
+          broadcast();
+        }
+        return saved;
+      case 'preferences':
+        return preferences;
+      case 'catalog':
+        return { ...catalog, servers: [], workspaces: [], sessions: [] };
+      case 'update_status':
+        return update;
+      case 'transfer_list':
+        return [];
+      default:
+        throw new Error('Unexpected mock bridge command: ' + command);
+    }
+  });
+
+  render(<App />);
+  await expect.element(page.getByRole('heading', { name: 'Welcome to RAW' })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const language = page.getByRole('group', { name: 'Language' });
+  const chinese = language.getByRole('button', { name: '简体中文' });
+  await chinese.click();
+  const settings = page.getByRole('dialog', { name: '设置' });
+  await expect.element(settings.getByRole('button', { name: '通用' })).toBeVisible();
+  await expect.element(settings.getByRole('button', { name: '简体中文' })).toHaveAttribute('aria-pressed', 'true');
+  expect(document.documentElement.lang).toBe('zh-CN');
+  expect(invoke).toHaveBeenCalledWith('app_preferences', { patch: { language: 'zh-CN' } });
+  await settings.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await expect.element(page.getByRole('button', { name: '工作区', exact: true })).toBeVisible();
+  await expect.element(page.getByRole('heading', { name: '欢迎使用 RAW' })).toBeVisible();
+  await expect.element(page.getByLabelText('工作区状态').getByRole('status')).toHaveTextContent('尚未选择工作区');
+  await page.getByRole('button', { name: '添加服务器…', exact: true }).click();
+  const serverDialog = page.getByRole('dialog', { name: '添加服务器' });
+  await expect.element(serverDialog.getByRole('textbox', { name: 'SSH 地址' })).toBeVisible();
+
+  saved = { ...saved, language: 'en', revision: ++revision };
+  broadcast();
+  const englishServer = page.getByRole('dialog', { name: 'Add server' });
+  await expect.element(englishServer.getByRole('textbox', { name: 'SSH address' })).toBeVisible();
+  saved = { ...saved, language: 'zh-CN', revision: ++revision };
+  broadcast();
+  await serverDialog.getByRole('button', { name: '取消' }).click();
+
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('group', { name: '语言' }).getByRole('button', { name: 'English' }).click();
+  const englishSettings = page.getByRole('dialog', { name: 'Settings' });
+  await expect.element(englishSettings.getByRole('button', { name: 'General' })).toBeVisible();
+  expect(document.documentElement.lang).toBe('en');
+  expect(invoke).toHaveBeenCalledWith('app_preferences', { patch: { language: 'en' } });
+  await englishSettings.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.element(page.getByRole('heading', { name: 'Welcome to RAW' })).toBeVisible();
+  await expect
+    .element(page.getByLabelText('Workspace status').getByRole('status'))
+    .toHaveTextContent('No workspace selected');
+});
+
 it('rolls back a conversation detail toggle and reports a failed save', async () => {
   const failure = new Error('Preferences no longer writable');
   invoke.mockRejectedValue(failure);

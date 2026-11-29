@@ -1,3 +1,4 @@
+import { translate, useI18n } from '../../i18n';
 import { useState } from 'react';
 import { Modal } from '../../ui/controls';
 import { ReplySkeleton } from '../ReplySkeleton';
@@ -15,6 +16,7 @@ export function PendingMessage({
   draftKey: string;
   submit: (key: string, action: DraftSubmission) => Promise<void>;
 }) {
+  const { locale, t } = useI18n();
   const [edit, setEdit] = useState<string | null>(null);
   const pending = draft.pending;
   if (!pending) return null;
@@ -31,21 +33,21 @@ export function PendingMessage({
         </time>
       </article>
       {draft.preparing ? (
-        <div aria-busy="true" aria-label="Preparing first message">
+        <div aria-busy="true" aria-label={t('Preparing first message')}>
           <span className="sr-only" role="status">
-            Preparing your session…
+            {t('Preparing your session…')}
           </span>
           <ReplySkeleton />
         </div>
       ) : (
         draft.error && (
           <div className="submission-error" role="alert">
-            <p>{draft.error}</p>
+            <p>{translate(locale, draft.error)}</p>
             <div className="actions start">
-              <button onClick={() => void submit(draftKey, pending.action).catch(() => {})}>Retry</button>
-              <button onClick={() => setEdit(pending.text)}>Edit</button>
+              <button onClick={() => void submit(draftKey, pending.action).catch(() => {})}>{t('Retry')}</button>
+              <button onClick={() => setEdit(pending.text)}>{t('Edit')}</button>
               <button onClick={() => store.update(draftKey, (value) => ({ ...value, pending: null, error: null }))}>
-                Discard
+                {t('Discard')}
               </button>
             </div>
           </div>
@@ -53,22 +55,23 @@ export function PendingMessage({
       )}
       {edit !== null && (
         <Modal
-          title="Edit unsent message"
-          description="Your next draft stays in the composer."
+          closeLabel={t('Close')}
+          title={t('Edit unsent message')}
+          description={t('Your next draft stays in the composer.')}
           onClose={() => setEdit(null)}
         >
           <label className="field">
-            <span>Message</span>
+            <span>{t('Message')}</span>
             <textarea
               autoFocus
-              aria-label="Unsent message"
+              aria-label={t('Unsent message')}
               rows={6}
               value={edit}
               onChange={(event) => setEdit(event.target.value)}
             />
           </label>
           <div className="actions">
-            <button onClick={() => setEdit(null)}>Cancel</button>
+            <button onClick={() => setEdit(null)}>{t('Cancel')}</button>
             <button
               className="primary"
               disabled={!edit.trim()}
@@ -94,7 +97,7 @@ export function PendingMessage({
                 setEdit(null);
               }}
             >
-              Save message
+              {t('Save message')}
             </button>
           </div>
         </Modal>

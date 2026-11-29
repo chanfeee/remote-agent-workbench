@@ -1,3 +1,4 @@
+import { translate, useI18n } from '../i18n';
 import { createContext, useContext, useDeferredValue, useEffect, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import { failure, openLink } from '../bridge/client';
@@ -8,6 +9,7 @@ import { previewType, readPreview } from './preview';
 import type { Buffer } from './tabs';
 
 function RemoteImage({ context, path, alt }: { context: string; path: string; alt?: string }) {
+  const { locale, t } = useI18n();
   const element = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
@@ -47,14 +49,14 @@ function RemoteImage({ context, path, alt }: { context: string; path: string; al
   return (
     <span ref={element}>
       {error ? (
-        <span className="preview-image-error" title={error}>
-          {alt || 'Image unavailable'}
+        <span className="preview-image-error" title={translate(locale, error)}>
+          {alt || t('Image unavailable')}
         </span>
       ) : url ? (
         <img src={url} alt={alt ?? ''} onError={() => setError('Could not decode image')} />
       ) : (
         <span className="preview-image-error" role="status">
-          Loading image…
+          {t('Loading image…')}
         </span>
       )}
     </span>
@@ -95,6 +97,7 @@ const components: Components = {
     );
   },
   img: function FileImage({ src, alt }) {
+    const { locale, t } = useI18n();
     const { file, base, report } = useContext(Document)!;
     if (!src) return null;
     if (linkKind(src) === 'web')
@@ -106,15 +109,15 @@ const components: Components = {
             void openLink(src).catch(report);
           }}
         >
-          {alt || 'External image'}
+          {alt || t('External image')}
         </a>
       );
     try {
       return <RemoteImage context={file.context} path={workspaceFilePath(src, file.root, base)} alt={alt} />;
     } catch (error) {
       return (
-        <span className="preview-image-error" title={failure(error).message}>
-          {alt || 'Image unavailable'}
+        <span className="preview-image-error" title={translate(locale, failure(error).message)}>
+          {alt || t('Image unavailable')}
         </span>
       );
     }
@@ -129,12 +132,13 @@ export function MarkdownPreview({
   onOpenFile: (target: RemoteFileTarget) => Promise<void>;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const text = useDeferredValue(file.text);
   const container = useRef<HTMLDivElement>(null);
   const base = remotePath(file.root, file.path.split('/').slice(0, -1).join('/'));
   return (
     <Document.Provider value={{ file, base, container, onOpenFile, report }}>
-      <div ref={container} className="markdown-rendered message-body" aria-label="Markdown preview">
+      <div ref={container} className="markdown-rendered message-body" aria-label={t('Markdown preview')}>
         <MarkdownBody headingIds text={text} report={report} components={components} />
       </div>
     </Document.Provider>

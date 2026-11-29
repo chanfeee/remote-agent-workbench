@@ -1,6 +1,8 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useCallback, useState } from 'react';
 import { call } from '../bridge/client';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { useWorkspacePages } from './useWorkspacePages';
 
 export function QuickOpen({
@@ -12,6 +14,7 @@ export function QuickOpen({
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const load = useCallback(
     async (cursor?: string) => {
@@ -22,7 +25,7 @@ export function QuickOpen({
   );
   const page = useWorkspacePages(load, 150);
   return (
-    <Modal title="Quick Open" onClose={onClose} className="workspace-tool">
+    <Modal closeLabel={t('Close')} title={t('Quick Open')} onClose={onClose} className="workspace-tool">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -30,27 +33,27 @@ export function QuickOpen({
         }}
       >
         <label className="field">
-          <span>File name or path</span>
+          <span>{t('File name or path')}</span>
           <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
       </form>
       <ErrorText message={page.error} />
-      <ul className="workspace-results" aria-label="Matching files" aria-busy={page.loading}>
+      <ul className="workspace-results" aria-label={t('Matching files')} aria-busy={page.loading}>
         {page.items.map((path) => (
           <li key={path}>
             <button onClick={() => onOpen(path)}>{path}</button>
           </li>
         ))}
       </ul>
-      {page.loading && <p role="status">Finding files…</p>}
-      {!page.loading && !page.error && !page.items.length && <p>No matching files.</p>}
+      {page.loading && <p role="status">{t('Finding files…')}</p>}
+      {!page.loading && !page.error && !page.items.length && <p>{t('No matching files.')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>
-          Load more files
+          {t('Load more files')}
         </button>
       )}
-      {page.truncated && page.next === null && <p>Search limit reached. Narrow your query.</p>}
-      {page.error && page.next === null && <button onClick={page.retry}>Retry</button>}
+      {page.truncated && page.next === null && <p>{t('Search limit reached. Narrow your query.')}</p>}
+      {page.error && page.next === null && <button onClick={page.retry}>{t('Retry')}</button>}
     </Modal>
   );
 }

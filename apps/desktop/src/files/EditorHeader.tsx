@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
 import { ArrowLeft, Save, X, ExternalLink, RefreshCw } from 'lucide-react';
 import { RowMenu } from '../ui/RowMenu';
@@ -29,6 +30,7 @@ export function EditorHeader({
   onCloseDiff: () => void;
   onWindow?: (key: string) => void;
 }) {
+  const { t } = useI18n();
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const list = tabs.current;
@@ -40,16 +42,16 @@ export function EditorHeader({
     else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
   }, [active?.key, diff]);
   return (
-    <header className="editor-header" aria-label="Editor tabs and actions">
+    <header className="editor-header" aria-label={t('Editor tabs and actions')}>
       {diff ? (
         <div className="diff-heading">
-          <IconButton label="Back to editor" onClick={onCloseDiff}>
+          <IconButton label={t('Back to editor')} onClick={onCloseDiff}>
             <ArrowLeft size={15} />
           </IconButton>
-          <span title={diff.path}>Changes · {diff.path.split('/').at(-1)}</span>
+          <span title={diff.path}>{t('Changes · {path}', { path: diff.path.split('/').at(-1) ?? '' })}</span>
         </div>
       ) : active ? (
-        <div className="editor-tabs" ref={tabs} role="tablist" aria-label="Open files">
+        <div className="editor-tabs" ref={tabs} role="tablist" aria-label={t('Open files')}>
           {files.map((buffer) => (
             <RowMenu
               key={buffer.key}
@@ -57,7 +59,7 @@ export function EditorHeader({
                 onWindow
                   ? [
                       {
-                        label: 'Move to New Window',
+                        label: t('Move to New Window'),
                         disabled:
                           buffer.status !== 'ready' ||
                           !!buffer.transferring ||
@@ -81,7 +83,7 @@ export function EditorHeader({
                   {isText(buffer) && buffer.original !== buffer.text && <span className="dirty-dot" />}
                 </button>
                 <IconButton
-                  label={`Close ${buffer.path}`}
+                  label={t('Close {path}', { path: buffer.path })}
                   disabled={buffer.status === 'ready' && !!buffer.transferring}
                   onClick={() => onClose(buffer.key)}
                 >
@@ -95,7 +97,7 @@ export function EditorHeader({
       <div className="editor-actions">
         {!diff && active && onWindow && (
           <IconButton
-            label="Move to New Window"
+            label={t('Move to New Window')}
             disabled={
               active.status !== 'ready' ||
               !!active.transferring ||
@@ -108,20 +110,20 @@ export function EditorHeader({
           </IconButton>
         )}
         {!diff && active && isText(active) && onRefresh && (
-          <IconButton label="Check for remote file changes" onClick={onRefresh}>
+          <IconButton label={t('Check for remote file changes')} onClick={onRefresh}>
             <RefreshCw size={14} />
           </IconButton>
         )}
         {active && isText(active) && !diff && (
           <IconButton
-            label={'Save file (' + modifierKey + 'S)'}
+            label={t('Save file ({shortcut})', { shortcut: modifierKey + 'S' })}
             disabled={!!active.pendingMove || active.saving || !!active.transferring || active.text === active.original}
             onClick={() => onSave(active.key)}
           >
             <Save size={14} />
           </IconButton>
         )}
-        <IconButton label="Hide editor" onClick={onHide}>
+        <IconButton label={t('Hide editor')} onClick={onHide}>
           <X size={15} />
         </IconButton>
       </div>

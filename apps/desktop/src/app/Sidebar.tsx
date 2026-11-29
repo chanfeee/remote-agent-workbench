@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Settings } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { call } from '../bridge/client';
@@ -69,6 +70,7 @@ export function Sidebar({
   onAddWorkspace: (server: Server) => void;
   onTerminal: (workspace: Workspace) => void;
 }) {
+  const { t } = useI18n();
   const area = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(500);
   const [newFolder, setNewFolder] = useState<WorkspaceTarget | null>(null);
@@ -146,7 +148,7 @@ export function Sidebar({
           {bothOpen ? (
             <ResizeHandle
               axis="y"
-              label="Resize sidebar trees"
+              label={t('Resize sidebar trees')}
               value={p.tree_split * usable}
               min={Math.max(36, usable * 0.15)}
               max={Math.min(usable - 36, usable * 0.85)}
@@ -213,7 +215,7 @@ export function Sidebar({
         <div className={styles.footer}>
           <button onClick={() => onSettings()}>
             <Settings size={15} />
-            Settings
+            {t('Settings')}
           </button>
           <AppVersion onOpen={() => onSettings('Updates')} />
         </div>
@@ -223,7 +225,7 @@ export function Sidebar({
       )}
       <ResizeHandle
         axis="x"
-        label="Resize sidebar"
+        label={t('Resize sidebar')}
         value={p.sidebar_width}
         min={180}
         max={500}

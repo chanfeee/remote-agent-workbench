@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { useCallback, useSyncExternalStore } from 'react';
 import { activityTime, activityTimestamp } from './activity';
 import { fullTime } from './time';
@@ -22,6 +23,7 @@ function schedule() {
 
 /** Only time labels subscribe; ticking never rebuilds the workspace tree or fetches data. */
 export function LastActive({ timestamp }: { timestamp: number }) {
+  const { t } = useI18n();
   const valid = activityTimestamp(timestamp);
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -37,7 +39,7 @@ export function LastActive({ timestamp }: { timestamp: number }) {
   );
   const snapshot = useCallback(() => activityTime(timestamp, Date.now() / 1000), [timestamp]);
   const label = useSyncExternalStore(subscribe, snapshot, snapshot);
-  const title = valid ? `Last active: ${fullTime(timestamp)}` : 'Last active: unavailable';
+  const title = valid ? t('Last active: {time}', { time: fullTime(timestamp) }) : t('Last active: unavailable');
   return (
     <time
       className={styles.time}

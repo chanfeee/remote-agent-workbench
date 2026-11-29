@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ListTodo } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useState } from 'react';
@@ -18,6 +19,7 @@ export function JobsButton({
   ask: Ask;
   openSession: (session: CachedSession) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const count = useRunningJobCount(server, revision);
@@ -35,11 +37,11 @@ export function JobsButton({
           type="button"
           className="jobs-trigger"
           disabled={!server}
-          aria-label={count ? `Background Jobs, ${count} running` : 'Background Jobs'}
-          title={server ? 'Background Jobs' : 'Select a server to view background jobs'}
+          aria-label={count ? t('Background Jobs, {count} running', { count }) : t('Background Jobs')}
+          title={server ? t('Background Jobs') : t('Select a server to view background jobs')}
         >
           <ListTodo size={13} />
-          Jobs
+          {t('Jobs')}
           {count > 0 && <span className="jobs-badge">{count}</span>}
         </button>
       </Popover.Trigger>

@@ -205,7 +205,7 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
         }),
       };
     case 'interaction_required':
-      return { ...state, warning: `Unsupported interaction: ${event.kind}` };
+      return { ...state, warning: { key: 'Unsupported interaction: {kind}', vars: { kind: event.kind } } };
     case 'interaction_resolved':
       return { ...state, questions: state.questions.filter((q) => q.id !== event.request_id) };
     case 'turn_started':

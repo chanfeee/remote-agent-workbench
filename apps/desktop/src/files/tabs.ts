@@ -1,3 +1,4 @@
+import { currentLocale, displayText, type LocalizableText } from '../i18n';
 import { failure } from '../bridge/client';
 import type { TextFile } from '../bridge/types';
 import type { FileDocument, EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
@@ -12,7 +13,7 @@ interface FileIdentity {
   root: string;
   path: string;
   owners?: string[];
-  locationError?: string;
+  locationError?: LocalizableText;
   pendingMove?: string;
 }
 export interface Buffer extends FileIdentity, TextFile {
@@ -129,7 +130,7 @@ export class FileTabs {
   };
   assertWritable = (key: string) => {
     const tab = this.get(key);
-    if (tab?.pendingMove) throw new Error(tab.locationError);
+    if (tab?.pendingMove) throw new Error(tab.locationError && displayText(currentLocale(), tab.locationError));
     if (tab?.status === 'ready' && tab.transferring) throw new Error('This file is moving to a new window.');
   };
   adopt = (context: string, file: FileDocument & { kind: 'text' }) => {
@@ -181,7 +182,10 @@ export class FileTabs {
             ? {
                 ...moved,
                 pendingMove: next,
-                locationError: `This file moved to ${next}. Close the conflicting destination tab, then retry.`,
+                locationError: {
+                  key: 'This file moved to {path}. Close the conflicting destination tab, then retry.',
+                  vars: { path: next },
+                },
               }
             : current,
         );

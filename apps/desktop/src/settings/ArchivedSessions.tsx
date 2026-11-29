@@ -1,12 +1,15 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { Archive, RotateCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, failure, listen } from '../bridge/client';
 import type { CachedSession } from '../bridge/types';
 import { LastActive } from '../chat/LastActive';
-import { Empty, ErrorText, IconButton } from '../ui/controls';
+import { Empty, IconButton } from '../ui/controls';
 import styles from './ArchivedSessions.module.css';
 
 export function ArchivedSessions() {
+  const { t } = useI18n();
   const [sessions, setSessions] = useState<CachedSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [restoring, setRestoring] = useState(new Set<string>());
@@ -57,21 +60,21 @@ export function ArchivedSessions() {
     `${item.session.title} ${item.server} ${item.session.cwd}`.toLowerCase().includes(query.toLowerCase()),
   );
   return (
-    <section className={styles.root} aria-label="Archived sessions">
+    <section className={styles.root} aria-label={t('Archived sessions')}>
       <div className={styles.heading}>
-        <h3>Archived sessions</h3>
-        <IconButton label="Refresh archived sessions" disabled={loading} onClick={() => void refresh()}>
+        <h3>{t('Archived sessions')}</h3>
+        <IconButton label={t('Refresh archived sessions')} disabled={loading} onClick={() => void refresh()}>
           <RotateCw size={14} className={loading ? 'spinning' : ''} />
         </IconButton>
       </div>
       <p className="settings-caption">
-        Restore a session to show it in Workspaces. Restoring does not open or connect it.
+        {t('Restore a session to show it in Workspaces. Restoring does not open or connect it.')}
       </p>
       <label className={styles.search}>
         <Search size={14} />
         <input
-          aria-label="Search archived sessions"
-          placeholder="Search sessions, servers or workspaces"
+          aria-label={t('Search archived sessions')}
+          placeholder={t('Search sessions, servers or workspaces')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -80,26 +83,26 @@ export function ArchivedSessions() {
       <div className={styles.list} aria-busy={loading}>
         {!sessions.length && loading ? (
           <p className="muted" role="status">
-            Loading archived sessions…
+            {t('Loading archived sessions…')}
           </p>
         ) : !matches.length ? (
           <Empty
-            title={query ? 'No matching sessions' : 'No archived sessions'}
-            detail={query ? 'Try a different search.' : 'Sessions you archive will appear here.'}
+            title={query ? t('No matching sessions') : t('No archived sessions')}
+            detail={query ? t('Try a different search.') : t('Sessions you archive will appear here.')}
           />
         ) : (
           matches.map(({ session, server }) => (
             <div className={styles.row} key={session.id} data-archived-session={session.id}>
               <Archive size={15} />
               <div className={styles.details}>
-                <strong title={session.title}>{session.title || 'Untitled session'}</strong>
+                <strong title={session.title}>{session.title || t('Untitled session')}</strong>
                 <small title={`${server} · ${session.cwd}`}>
                   {server} · {session.cwd}
                 </small>
                 <LastActive timestamp={session.updated_at} />
               </div>
               <button disabled={restoring.has(session.id)} onClick={() => void restore(session.id)}>
-                {restoring.has(session.id) ? 'Restoring…' : 'Restore'}
+                {restoring.has(session.id) ? t('Restoring…') : t('Restore')}
               </button>
             </div>
           ))

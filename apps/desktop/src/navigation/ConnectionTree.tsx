@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ChevronDown, ChevronRight, Plus, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { Catalog } from '../bridge/types';
@@ -24,6 +25,7 @@ export function ConnectionTree(
       onCollapsed: (nodes: string[]) => void;
     },
 ) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [searchCollapsed, setSearchCollapsed] = useState<string[]>([]);
   const { catalog, hidden, collapsed, pinnedSessions, store } = props;
@@ -66,18 +68,19 @@ export function ConnectionTree(
     });
   }, [currentServer, props.current?.path, props.selected, collapsed]);
   const backgroundItems = [
-    { label: 'Add server…', action: props.onAddServer },
-    { label: 'Refresh', action: props.onRefresh, disabled: props.refreshing },
+    { label: t('Add server…'), action: props.onAddServer },
+    { label: t('Refresh'), action: props.onRefresh, disabled: props.refreshing },
   ];
   return (
     <RowMenu items={backgroundItems} className="tree-context-area">
-      <section className="connections" aria-label="Connections and sessions">
+      <section className="connections" aria-label={t('Connections and sessions')}>
         <div className="section-heading">
           <button className="section-title" aria-expanded={!hidden} onClick={props.onHidden}>
-            {hidden ? <ChevronRight size={12} /> : <ChevronDown size={12} />}Workspaces
+            {hidden ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+            {t('Workspaces')}
           </button>
           <div className="spacer" />
-          <IconButton label="Refresh workspaces" disabled={props.refreshing} onClick={props.onRefresh}>
+          <IconButton label={t('Refresh workspaces')} disabled={props.refreshing} onClick={props.onRefresh}>
             <RefreshCw size={14} className={props.refreshing ? 'spinning' : ''} />
           </IconButton>
         </div>
@@ -86,8 +89,8 @@ export function ConnectionTree(
             <label className="sidebar-search">
               <Search size={14} />
               <input
-                aria-label="Search workspaces and sessions"
-                placeholder="Search"
+                aria-label={t('Search workspaces and sessions')}
+                placeholder={t('Search')}
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value);
@@ -96,7 +99,7 @@ export function ConnectionTree(
               />
             </label>
             <div className="tree-scroll">
-              <div role="tree" aria-label="Connections" onKeyDown={navigateTree}>
+              <div role="tree" aria-label={t('Connections')} onKeyDown={navigateTree}>
                 {trees.map(({ server, nodes }) => (
                   <ServerNode
                     key={server.id}
@@ -109,10 +112,10 @@ export function ConnectionTree(
                     searching={Boolean(query)}
                   />
                 ))}
-                {query && !trees.length && <p className="tree-hint">No matching workspaces or sessions.</p>}
+                {query && !trees.length && <p className="tree-hint">{t('No matching workspaces or sessions.')}</p>}
               </div>
               <button className="tree-add-server" onClick={props.onAddServer}>
-                <Plus size={14} /> Add server…
+                <Plus size={14} /> {t('Add server…')}
               </button>
             </div>
           </>

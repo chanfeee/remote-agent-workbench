@@ -1,6 +1,7 @@
+import { currentLocale, t, translate, type Message } from '../i18n';
 import type { Environment, Progress } from '../bridge/types';
 
-const stages: Record<string, string> = {
+const stages: Partial<Record<string, Message>> = {
   connect_ssh: 'Connecting to SSH',
   inspect_host: 'Checking remote host',
   inspect_runtime: 'Checking execution runtime',
@@ -22,12 +23,15 @@ const stages: Record<string, string> = {
 };
 
 export function operationStatus(event: Progress): { label: string; percent: number | null } {
-  if (event.type === 'stage') return { label: stages[event.data] ?? event.data, percent: null };
+  if (event.type === 'stage') {
+    const stage = stages[event.data];
+    return { label: stage ? t(stage) : event.data, percent: null };
+  }
   const { kind, total_bytes: total, transferred_bytes: transferred } = event.data;
   const percent = total && total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : null;
   const size = `${(transferred / 1048576).toFixed(1)}${total && total > 0 ? ` / ${(total / 1048576).toFixed(1)}` : ''} MiB`;
   return {
-    label: `${kind === 'upload' ? 'Uploading' : 'Downloading'} · ${size}${percent === null ? '' : ` · ${percent}%`}`,
+    label: `${t(kind === 'upload' ? 'Uploading' : 'Downloading')} · ${size}${percent === null ? '' : ` · ${percent}%`}`,
     percent,
   };
 }
@@ -39,7 +43,8 @@ export interface Status {
 }
 
 export function errorStatus(message: string): Status {
-  return { label: message, detail: message, tone: 'attention' };
+  const label = translate(currentLocale(), message);
+  return { label, detail: label, tone: 'attention' };
 }
 
 export function contextStatus(input: {
@@ -54,31 +59,37 @@ export function contextStatus(input: {
 }): Status {
   const environment = input.environment;
   if (environment?.status === 'action_required')
-    return {
-      ...errorStatus(environment.message || 'Connection requires attention'),
-      detail: environment.message || undefined,
-    };
+    return environment.message
+      ? errorStatus(environment.message)
+      : { label: t('Connection requires attention'), tone: 'attention' };
   if (input.fileError) return errorStatus(input.fileError);
-  if (input.busy) return { label: 'Connecting…', tone: 'busy' };
+  if (input.busy) return { label: t('Connecting…'), tone: 'busy' };
   if (input.appError && (!environment || input.closed || environment.status === 'closed'))
     return errorStatus(input.appError);
-  if (!input.ready) return { label: 'Starting…', tone: 'busy' };
-  if (input.closed) return { label: 'Session closed', tone: 'idle' };
+  if (!input.ready) return { label: t('Starting…'), tone: 'busy' };
+  if (input.closed) return { label: t('Session closed'), tone: 'idle' };
   switch (environment?.status) {
     case 'ready':
-      return { label: 'Ready', tone: 'online' };
+      return { label: t('Ready'), tone: 'online' };
     case 'reconnecting':
       return {
-        label: `Reconnecting · attempt ${environment.attempt}/${environment.max_attempts}${environment.retry_in_ms > 0 ? ' · retry in 5s' : ''}`,
+        label: t(
+          environment.retry_in_ms > 0
+            ? 'Reconnecting · attempt {attempt}/{max} · retry in 5s'
+            : 'Reconnecting · attempt {attempt}/{max}',
+          { attempt: environment.attempt, max: environment.max_attempts },
+        ),
         tone: 'busy',
       };
     case 'recovering':
-      return { label: 'Restoring execution environment…', tone: 'busy' };
+      return { label: t('Restoring execution environment…'), tone: 'busy' };
     case 'closed':
-      return { label: 'Disconnected', tone: 'idle' };
+      return { label: t('Disconnected'), tone: 'idle' };
     default:
       return {
-        label: input.workspace ? 'Workspace open' : input.serverFiles ? 'Server files open' : 'No workspace selected',
+        label: t(
+          input.workspace ? 'Workspace open' : input.serverFiles ? 'Server files open' : 'No workspace selected',
+        ),
         tone: 'idle',
       };
   }

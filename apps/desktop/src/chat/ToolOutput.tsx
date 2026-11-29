@@ -1,7 +1,8 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, failure } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
-import { ErrorText } from '../ui/controls';
 import { MarkdownBody } from './MarkdownBody';
 
 /** Mounted only while the tool is expanded; the native session caches the source. */
@@ -14,6 +15,7 @@ export function ToolOutput({
   report: (error: unknown) => void;
   onOpenFile?: (href: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const [text, setText] = useState('');
   const [next, setNext] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
@@ -83,23 +85,23 @@ export function ToolOutput({
   const output = deferred ? text : tool.output;
   if (!deferred && !output) return null;
   return (
-    <section aria-label="Tool output">
+    <section aria-label={t('Tool output')}>
       {tool.kind === 'reasoning' ? (
         <div className="message-body tool-reasoning">
           <MarkdownBody text={output} report={report} onOpenFile={onOpenFile} />
         </div>
       ) : (
         <>
-          <h3>Output</h3>
+          <h3>{t('Output')}</h3>
           {output && <pre ref={viewport}>{output}</pre>}
         </>
       )}
       <div ref={end} />
-      {busy && <small role="status">Loading output…</small>}
+      {busy && <small role="status">{t('Loading output…')}</small>}
       <ErrorText message={error} />
       {deferred && error && next !== null && !busy && (
         <button className="subtle" onClick={() => void load(next)}>
-          Retry loading output
+          {t('Retry loading output')}
         </button>
       )}
     </section>

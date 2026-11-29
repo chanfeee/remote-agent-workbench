@@ -1,6 +1,7 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useState } from 'react';
 import { failure } from '../bridge/client';
-import { ErrorText } from '../ui/controls';
 
 export function NewWorkspaceFolder({
   parent,
@@ -13,12 +14,13 @@ export function NewWorkspaceFolder({
   onCreate: (name: string) => Promise<void>;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   return (
     <form
       className="new-workspace-folder"
-      aria-label="New folder"
+      aria-label={t('New folder')}
       onSubmit={(event) => {
         event.preventDefault();
         if (busy) return;
@@ -31,7 +33,7 @@ export function NewWorkspaceFolder({
       }}
     >
       <label className="field">
-        <span>Folder name</span>
+        <span>{t('Folder name')}</span>
         <input
           autoFocus
           required
@@ -44,15 +46,15 @@ export function NewWorkspaceFolder({
         />
       </label>
       <div className="folder-parent muted" title={parent}>
-        Create in {parent}
+        {t('Create in')} {parent}
       </div>
       <ErrorText message={error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={onCancel}>
-          Cancel new folder
+          {t('Cancel new folder')}
         </button>
         <button className="primary" disabled={busy || !name.trim()}>
-          {busy ? 'Creating…' : 'Create folder'}
+          {busy ? t('Creating…') : t('Create folder')}
         </button>
       </div>
     </form>

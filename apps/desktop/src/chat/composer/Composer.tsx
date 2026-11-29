@@ -1,9 +1,11 @@
+import { ErrorText } from '../../i18n/controls';
+import { useI18n } from '../../i18n';
 import { Activity, ArrowUp, Image, ListTodo, Square, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { failure } from '../../bridge/client';
 import type { ComposerMode, SessionAction } from '../../bridge/session';
-import { ErrorText, IconButton } from '../../ui/controls';
+import { IconButton } from '../../ui/controls';
 import { commandInput, suggestions, type CommandName } from '../commands';
 import { changeMode } from './actions';
 import { GoalProgress } from './GoalProgress';
@@ -38,6 +40,7 @@ export function Composer({
   onAction: (action: SessionAction) => Promise<void>;
   onStatus: () => void;
 }) {
+  const { t } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const attachments = useAttachments(fileContext, area);
@@ -165,17 +168,17 @@ export function Composer({
           <div className="plan-revision" role="status">
             <ListTodo size={15} />
             <span>
-              <strong>Refine this plan</strong>
-              <small>Describe what you’d like to change.</small>
+              <strong>{t('Refine this plan')}</strong>
+              <small>{t('Describe what you’d like to change.')}</small>
             </span>
-            <IconButton label="Cancel plan revision" onClick={onCancelPlanRevision}>
+            <IconButton label={t('Cancel plan revision')} onClick={onCancelPlanRevision}>
               <X size={14} />
             </IconButton>
           </div>
         )}
         {completion.menu}
         {!!attachments.files.length && (
-          <div className="composer-attachments" aria-label="Attached images">
+          <div className="composer-attachments" aria-label={t('Attached images')}>
             {attachments.files.map((path) => (
               <span className="composer-attachment" key={path}>
                 <Image size={14} aria-hidden="true" />
@@ -185,7 +188,7 @@ export function Composer({
                     .at(-1)
                     ?.replace(/^\d+-[a-f0-9-]{36}-/, '')}
                 </span>
-                <IconButton label="Remove attached image" onClick={() => attachments.remove([path])}>
+                <IconButton label={t('Remove attached image')} onClick={() => attachments.remove([path])}>
                   <X size={12} />
                 </IconButton>
               </span>
@@ -194,11 +197,11 @@ export function Composer({
         )}
         {attachments.pending && (
           <small className="composer-uploading" role="status">
-            Uploading images…
+            {t('Uploading images…')}
           </small>
         )}
         {!completion.controls && available.length > 0 && (
-          <div className="slash-menu" role="listbox" id="composer-commands" aria-label="Commands">
+          <div className="slash-menu" role="listbox" id="composer-commands" aria-label={t('Commands')}>
             {available.map((item, index) => (
               <button
                 type="button"
@@ -213,25 +216,25 @@ export function Composer({
                 }}
               >
                 <strong>/{item.name}</strong>
-                <span>{item.description}</span>
+                <span>{t(item.description)}</span>
               </button>
             ))}
           </div>
         )}
         <textarea
           ref={input}
-          aria-label="Message Codex"
+          aria-label={t('Message Codex')}
           rows={1}
           placeholder={
             revisingPlan
-              ? 'What would you like to change in the plan?'
+              ? t('What would you like to change in the plan?')
               : newGoal
-                ? 'Describe a goal…'
+                ? t('Describe a goal…')
                 : chat.composerMode === 'plan'
-                  ? 'What would you like to plan?'
+                  ? t('What would you like to plan?')
                   : chat.turn
-                    ? 'Ask for follow-up changes…'
-                    : 'Ask Codex to build, fix or explore…'
+                    ? t('Ask for follow-up changes…')
+                    : t('Ask Codex to build, fix or explore…')
           }
           aria-controls={completion.controls ?? (available.length ? 'composer-commands' : undefined)}
           aria-expanded={Boolean(completion.controls || available.length)}
@@ -293,7 +296,7 @@ export function Composer({
         />
         <div className="composer-tools">
           <div className="composer-options">
-            <IconButton label="Session status (/status)" onClick={onStatus}>
+            <IconButton label={t('Session status (/status)')} onClick={onStatus}>
               <Activity size={16} />
             </IconButton>
 
@@ -310,7 +313,7 @@ export function Composer({
             {(chat.turn || reconnectingMessage) && (
               <IconButton
                 className={!hasMessage ? 'send' : ''}
-                label={reconnectingMessage ? 'Cancel message' : 'Stop task'}
+                label={reconnectingMessage ? t('Cancel message') : t('Stop task')}
                 disabled={busy && !reconnectingMessage}
                 onClick={() => {
                   if (reconnectingMessage) {
@@ -328,12 +331,12 @@ export function Composer({
                 className="send"
                 label={
                   chat.turn
-                    ? 'Send follow-up'
+                    ? t('Send follow-up')
                     : revisingPlan
-                      ? 'Send plan changes'
+                      ? t('Send plan changes')
                       : newGoal
-                        ? 'Start goal'
-                        : 'Send message'
+                        ? t('Start goal')
+                        : t('Send message')
                 }
                 disabled={
                   busy || preparing || attachments.pending || !hasMessage || (!canSend && !commandInput(chat.draft))

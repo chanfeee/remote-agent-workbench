@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { ChevronDown, ChevronRight, Circle, MessageSquare, Pin } from 'lucide-react';
 import type { CachedSession, Workspace } from '../bridge/types';
 import { LastActive } from '../chat/LastActive';
@@ -8,6 +9,7 @@ import { copyTreeText, type TreeContext } from './treeActions';
 import type { PathNode } from './workspaceTree';
 
 export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: PathNode; level: number }) {
+  const { t } = useI18n();
   const { selection, actions, collapsed, toggle, searching } = tree;
   const workspace = node.workspace;
   const expanded = !collapsed.has(node.key);
@@ -16,23 +18,26 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
   const hostname = current && 'id' in target ? target.hostname : undefined;
   const items: MenuItem[] = workspace
     ? [
-        { label: 'Open workspace', action: () => actions.onSelectWorkspace(workspace) },
-        { label: 'New session', action: () => actions.onNew(workspace) },
-        { label: 'New folder…', action: () => actions.onCreateFolder({ server: node.server, path: node.path }) },
-        { label: 'Refresh', action: actions.onRefresh, disabled: actions.refreshing },
-        { label: 'Open terminal', action: () => actions.onTerminal(workspace) },
+        { label: t('Open workspace'), action: () => actions.onSelectWorkspace(workspace) },
+        { label: t('New session'), action: () => actions.onNew(workspace) },
+        { label: t('New folder…'), action: () => actions.onCreateFolder({ server: node.server, path: node.path }) },
+        { label: t('Refresh'), action: actions.onRefresh, disabled: actions.refreshing },
+        { label: t('Open terminal'), action: () => actions.onTerminal(workspace) },
         {
-          label: 'Open in New Window',
+          label: t('Open in New Window'),
           action: () => actions.onWindow({ kind: 'workspace', server: workspace.server, path: workspace.path }),
         },
-        { label: 'Copy path', action: () => copyTreeText(node.path, actions) },
-        { label: 'Remove workspace…', action: () => actions.onRemoveWorkspace(workspace), danger: true },
+        { label: t('Copy path'), action: () => copyTreeText(node.path, actions) },
+        { label: t('Remove workspace…'), action: () => actions.onRemoveWorkspace(workspace), danger: true },
       ]
     : [
-        { label: 'Open directory', action: () => actions.onSelectDirectory({ server: node.server, path: node.path }) },
-        { label: 'New folder…', action: () => actions.onCreateFolder({ server: node.server, path: node.path }) },
-        { label: expanded ? 'Collapse' : 'Expand', action: () => toggle(node.key) },
-        { label: 'Copy path', action: () => copyTreeText(node.path, actions) },
+        {
+          label: t('Open directory'),
+          action: () => actions.onSelectDirectory({ server: node.server, path: node.path }),
+        },
+        { label: t('New folder…'), action: () => actions.onCreateFolder({ server: node.server, path: node.path }) },
+        { label: t(expanded ? 'Collapse' : 'Expand'), action: () => toggle(node.key) },
+        { label: t('Copy path'), action: () => copyTreeText(node.path, actions) },
       ];
   return (
     <div className="tree-node">
@@ -46,7 +51,7 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
         >
           <button
             className="tree-disclosure"
-            aria-label={workspace ? 'Toggle workspace contents' : 'Toggle directory group'}
+            aria-label={workspace ? t('Toggle workspace contents') : t('Toggle directory group')}
             aria-expanded={expanded}
             onClick={() => toggle(node.key)}
           >
@@ -76,12 +81,12 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
             <FolderIcon expanded={expanded} />
             <span className="path-name">{node.label}</span>
             {hostname && (
-              <span className="workspace-host" title={`Connected to ${hostname}`}>
+              <span className="workspace-host" title={t('Connected to {hostname}', { hostname })}>
                 {hostname}
               </span>
             )}
           </button>
-          <Menu items={items} />
+          <Menu label={t('More actions')} items={items} />
         </div>
       </RowMenu>
       {expanded && (
@@ -99,7 +104,7 @@ export function WorkspaceNodes({ node, level, ...tree }: TreeContext & { node: P
               style={{ marginLeft: 24 + level * 14 }}
               onClick={() => actions.onNew(workspace)}
             >
-              New session
+              {t('New session')}
             </button>
           )}
         </div>
@@ -115,26 +120,31 @@ function SessionRow({
   selection,
   actions,
 }: TreeContext & { entry: CachedSession; workspace: Workspace; level: number }) {
+  const { t } = useI18n();
   const chat = selection.chats[session.id];
   const pinned = selection.pinnedSessions.includes(session.id);
   const items: MenuItem[] = [
-    { label: 'Open session', action: () => actions.onSelectSession(workspace.server, session.id, workspace.path) },
+    { label: t('Open session'), action: () => actions.onSelectSession(workspace.server, session.id, workspace.path) },
     {
-      label: 'Open in New Window',
+      label: t('Open in New Window'),
       action: () => actions.onWindow({ kind: 'session', id: session.id }),
       disabled: selection.openSessions.includes(session.id) || Boolean(chat && !chat.closed),
     },
-    { label: pinned ? 'Unpin' : 'Pin', action: () => actions.onSessionMenu(session.id, 'pin') },
-    { label: 'Fork session', action: () => actions.onSessionMenu(session.id, 'fork'), disabled: !chat || chat.closed },
-    { label: 'Export Markdown', action: () => actions.onSessionMenu(session.id, 'export') },
-    { label: 'Rename…', action: () => actions.onSessionMenu(session.id, 'rename') },
-    { label: 'Archive', action: () => actions.onSessionMenu(session.id, 'archive') },
+    { label: t(pinned ? 'Unpin' : 'Pin'), action: () => actions.onSessionMenu(session.id, 'pin') },
     {
-      label: 'Close session',
+      label: t('Fork session'),
+      action: () => actions.onSessionMenu(session.id, 'fork'),
+      disabled: !chat || chat.closed,
+    },
+    { label: t('Export Markdown'), action: () => actions.onSessionMenu(session.id, 'export') },
+    { label: t('Rename…'), action: () => actions.onSessionMenu(session.id, 'rename') },
+    { label: t('Archive'), action: () => actions.onSessionMenu(session.id, 'archive') },
+    {
+      label: t('Close session'),
       action: () => actions.onSessionMenu(session.id, 'close'),
       disabled: !chat || chat.closed,
     },
-    { label: 'Copy session ID', action: () => copyTreeText(session.id, actions) },
+    { label: t('Copy session ID'), action: () => copyTreeText(session.id, actions) },
   ];
   return (
     <div className="tree-node">
@@ -159,11 +169,11 @@ function SessionRow({
             ) : (
               <MessageSquare size={13} />
             )}
-            <span>{session.title || 'New conversation'}</span>
-            {pinned && <Pin size={12} aria-label="Pinned session" />}
+            <span>{session.title || t('New conversation')}</span>
+            {pinned && <Pin size={12} aria-label={t('Pinned session')} />}
             <LastActive timestamp={session.updated_at} />
           </button>
-          <Menu items={items} />
+          <Menu label={t('More actions')} items={items} />
         </div>
       </RowMenu>
     </div>

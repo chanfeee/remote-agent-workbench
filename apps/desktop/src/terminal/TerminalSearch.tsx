@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import type { Terminal } from '@xterm/xterm';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useEffect, useState, type Ref } from 'react';
@@ -13,6 +14,7 @@ export function TerminalSearch({
   input: Ref<HTMLInputElement>;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<TerminalMatch[]>([]);
   const [index, setIndex] = useState(-1);
@@ -68,7 +70,7 @@ export function TerminalSearch({
     <div
       className="terminal-search"
       role="search"
-      aria-label="Terminal output"
+      aria-label={t('Terminal output')}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -82,8 +84,8 @@ export function TerminalSearch({
       <input
         ref={input}
         autoFocus
-        aria-label="Find in terminal"
-        placeholder="Find in terminal"
+        aria-label={t('Find in terminal')}
+        placeholder={t('Find in terminal')}
         value={query}
         onChange={(event) => {
           const value = event.target.value;
@@ -94,15 +96,18 @@ export function TerminalSearch({
         }}
       />
       <span role="status">
-        {query && (index < 0 ? `${matches.length} matches` : `${index + 1} of ${matches.length}`)}
+        {query &&
+          (index < 0
+            ? t('{count} matches', { count: matches.length })
+            : t('{index} of {total}', { index: index + 1, total: matches.length }))}
       </span>
-      <IconButton label="Previous match" disabled={!matches.length} onClick={() => navigate(-1)}>
+      <IconButton label={t('Previous match')} disabled={!matches.length} onClick={() => navigate(-1)}>
         <ChevronUp size={14} />
       </IconButton>
-      <IconButton label="Next match" disabled={!matches.length} onClick={() => navigate(1)}>
+      <IconButton label={t('Next match')} disabled={!matches.length} onClick={() => navigate(1)}>
         <ChevronDown size={14} />
       </IconButton>
-      <IconButton label="Close terminal search" onClick={close}>
+      <IconButton label={t('Close terminal search')} onClick={close}>
         <X size={14} />
       </IconButton>
     </div>

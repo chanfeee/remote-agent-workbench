@@ -1,7 +1,8 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { MessageCircleQuestion } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { failure } from '../bridge/client';
-import { ErrorText } from '../ui/controls';
 import { QuestionChoice } from './QuestionChoice';
 import { QuestionResult } from './QuestionResult';
 import type { Message } from './state';
@@ -16,6 +17,7 @@ export function AsyncQuestions({
   reply?: string;
   onAnswer?: (message: Message, text: string) => Promise<void>;
 }) {
+  const { t } = useI18n();
   const questions = message.questions ?? [];
   const [answers, setAnswers] = useState(() => questions.map((q) => q.options[0] ?? ''));
   const [busy, setBusy] = useState(false);
@@ -42,7 +44,7 @@ export function AsyncQuestions({
     >
       <div className="question-heading">
         <MessageCircleQuestion size={15} />
-        <strong>Your input is needed</strong>
+        <strong>{t('Your input is needed')}</strong>
       </div>
       {questions.map((q, i) => (
         <QuestionChoice
@@ -58,7 +60,7 @@ export function AsyncQuestions({
       {reply === undefined && (
         <div className="actions">
           <button className="primary" disabled={busy || !onAnswer || answers.some((a) => !a.trim())}>
-            {busy ? 'Submitting…' : 'Submit'}
+            {busy ? t('Submitting…') : t('Submit')}
           </button>
         </div>
       )}

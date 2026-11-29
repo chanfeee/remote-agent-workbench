@@ -1,6 +1,7 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useLayoutEffect, useRef } from 'react';
 import { failure } from '../bridge/client';
-import { ErrorText } from '../ui/controls';
 import type { ChatState, ChatUpdate, MessageEdit } from './state';
 
 export function MessageEditor({
@@ -18,6 +19,7 @@ export function MessageEditor({
   onSend: (text: string, clientId: string) => Promise<void>;
   enabled: boolean;
 }) {
+  const { t } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const busy = !!edit.busy;
@@ -55,17 +57,17 @@ export function MessageEditor({
     >
       <textarea
         ref={input}
-        aria-label="Edit message"
+        aria-label={t('Edit message')}
         rows={4}
         value={edit.text}
         disabled={busy}
         onChange={(e) => change({ text: e.target.value })}
       />
-      <small>Resending replaces the conversation from this message onward. Remote file changes are kept.</small>
+      <small>{t('Resending replaces the conversation from this message onward. Remote file changes are kept.')}</small>
       <ErrorText message={edit.error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => update({ edit: undefined })}>
-          Cancel
+          {t('Cancel')}
         </button>
         {edit.uncertain ? (
           <button
@@ -83,11 +85,11 @@ export function MessageEditor({
             }}
             disabled={busy}
           >
-            Reload history
+            {t('Reload history')}
           </button>
         ) : (
           <button className="primary" disabled={busy || !enabled || !edit.text.trim()}>
-            {busy ? 'Sending…' : edit.reverted ? 'Send message' : 'Save & resend'}
+            {busy ? t('Sending…') : edit.reverted ? t('Send message') : t('Save & resend')}
           </button>
         )}
       </div>

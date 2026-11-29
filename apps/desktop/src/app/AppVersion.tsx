@@ -1,3 +1,4 @@
+import { translate, useI18n } from '../i18n';
 import { CircleArrowUp, RotateCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { attach, call, failure, listen } from '../bridge/client';
@@ -6,6 +7,7 @@ import { IconButton } from '../ui/controls';
 import styles from './Sidebar.module.css';
 
 export function AppVersion({ onOpen }: { onOpen: () => void }) {
+  const { t, locale } = useI18n();
   const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -42,15 +44,17 @@ export function AppVersion({ onOpen }: { onOpen: () => void }) {
   }, []);
   const available = snapshot?.available;
   const label = available
-    ? `Update available${snapshot.latest ? `: v${snapshot.latest.version}` : ''}`
+    ? snapshot.latest
+      ? t('Update available: v{version}', { version: snapshot.latest.version })
+      : t('Update available')
     : snapshot?.restart_required
-      ? `Restart to use v${snapshot.installed_version}`
+      ? t('Restart to use v{version}', { version: snapshot.installed_version })
       : null;
   return (
     <div className={styles.version}>
       <small
-        aria-label="RAW version"
-        title={error || (snapshot ? `RAW v${snapshot.current_version}` : 'Loading app version…')}
+        aria-label={t('RAW version')}
+        title={translate(locale, error) || (snapshot ? `RAW v${snapshot.current_version}` : t('Loading app version…'))}
       >
         {snapshot ? `v${snapshot.current_version}` : error ? '—' : '…'}
       </small>

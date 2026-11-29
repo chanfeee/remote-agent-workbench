@@ -1,3 +1,4 @@
+import { useLocalizedDialog, ErrorText } from '../i18n/controls';
 import '../bridge/platform';
 import { useEffect, useRef, useState } from 'react';
 import { Tooltip } from 'radix-ui';
@@ -10,8 +11,6 @@ import { useFiles } from '../files/useFiles';
 import { WorkspaceTools } from '../files/WorkspaceTools';
 import { useFileActions } from '../files/useFileActions';
 import { Authentication } from '../settings/Authentication';
-import { ErrorText } from '../ui/controls';
-import { useDialog } from '../ui/useDialog';
 import type { useApplication } from './useApplication';
 import styles from './App.module.css';
 import './content-window.css';
@@ -29,7 +28,7 @@ export function ContentWindow({
   target: ContentTarget;
 }) {
   const files = useFiles();
-  const dialog = useDialog();
+  const dialog = useLocalizedDialog();
   const [context, setContext] = useState<FileContext | null>(null);
   const [server, setServer] = useState(target.document.server);
   const windowServer = useRef(server);

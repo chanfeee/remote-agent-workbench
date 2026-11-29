@@ -11,6 +11,7 @@ use tauri::{State, WebviewWindow};
 pub(crate) struct AppPreferences {
     pub revision: u64,
     pub theme: String,
+    pub language: String,
     pub five_hour_limit: bool,
     pub weekly_limit: bool,
     pub context_usage: bool,
@@ -22,6 +23,7 @@ impl Default for AppPreferences {
         Self {
             revision: 0,
             theme: "system".into(),
+            language: "system".into(),
             five_hour_limit: true,
             weekly_limit: false,
             context_usage: true,
@@ -34,6 +36,7 @@ impl Default for AppPreferences {
 #[serde(deny_unknown_fields)]
 pub(crate) struct AppPreferencesPatch {
     theme: Option<String>,
+    language: Option<String>,
     five_hour_limit: Option<bool>,
     weekly_limit: Option<bool>,
     context_usage: Option<bool>,
@@ -43,6 +46,9 @@ pub(crate) struct AppPreferencesPatch {
 fn validate(value: &AppPreferences) -> Result<()> {
     if !["system", "light", "dark"].contains(&value.theme.as_str()) {
         return Err(Error::new("INVALID_PREFERENCES", "Invalid appearance."));
+    }
+    if !["system", "en", "zh-CN"].contains(&value.language.as_str()) {
+        return Err(Error::new("INVALID_PREFERENCES", "Invalid language."));
     }
     Ok(())
 }
@@ -78,6 +84,7 @@ fn apply(value: &AppPreferences, patch: AppPreferencesPatch) -> Result<AppPrefer
     let next = AppPreferences {
         revision: value.revision.checked_add(1).ok_or_else(unavailable)?,
         theme: patch.theme.unwrap_or_else(|| value.theme.clone()),
+        language: patch.language.unwrap_or_else(|| value.language.clone()),
         five_hour_limit: patch.five_hour_limit.unwrap_or(value.five_hour_limit),
         weekly_limit: patch.weekly_limit.unwrap_or(value.weekly_limit),
         context_usage: patch.context_usage.unwrap_or(value.context_usage),
@@ -127,17 +134,32 @@ mod tests {
         std::fs::create_dir(&root)?;
         let initial = load(&root)?;
         assert_eq!(initial.theme, "system");
+        assert_eq!(initial.language, "system");
+        let legacy: AppPreferences = serde_json::from_str(r#"{"theme":"dark"}"#)?;
+        assert_eq!(legacy.language, "system");
         assert!(initial.five_hour_limit && initial.context_usage);
         assert!(!initial.weekly_limit && !initial.session_tokens);
-        let first = apply(&initial, serde_json::from_str(r#"{"weekly_limit":true}"#)?)?;
+        let first = apply(
+            &initial,
+            serde_json::from_str(r#"{"weekly_limit":true,"language":"zh-CN"}"#)?,
+        )?;
         let second = apply(&first, serde_json::from_str(r#"{"theme":"light"}"#)?)?;
         save(&root, &second)?;
         let restored = load(&root)?;
         assert!(restored.weekly_limit);
         assert_eq!(restored.theme, "light");
+        assert_eq!(restored.language, "zh-CN");
         assert_eq!(restored.revision, 2);
         assert!(apply(&restored, serde_json::from_str(r#"{"theme":"invalid"}"#)?).is_err());
         assert_eq!(load(&root)?.theme, "light");
+        let invalid = apply(&restored, serde_json::from_str(r#"{"language":"fr"}"#)?).err();
+        assert_eq!(
+            serde_json::to_value(invalid)?["code"],
+            "INVALID_PREFERENCES"
+        );
+        let english = apply(&restored, serde_json::from_str(r#"{"language":"en"}"#)?)?;
+        save(&root, &english)?;
+        assert_eq!(load(&root)?.language, "en");
         std::fs::remove_dir_all(root)?;
         Ok(())
     }

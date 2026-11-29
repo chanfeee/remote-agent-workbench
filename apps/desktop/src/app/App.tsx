@@ -1,3 +1,5 @@
+import { useLocalizedDialog } from '../i18n/controls';
+import { translate, useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
 import { Cable, ChevronDown, PanelLeft, PanelRight, Terminal as TerminalIcon, X } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
@@ -21,7 +23,6 @@ import { useTerminals } from '../terminal/useTerminals';
 import { TransferButton } from '../transfers/TransferButton';
 import { useTransfers } from '../transfers/useTransfers';
 import { IconButton } from '../ui/controls';
-import { useDialog } from '../ui/useDialog';
 import styles from './App.module.css';
 import { EditorArea, TerminalArea, hasEditorContent } from './ResourcePanels';
 import { SessionHome } from './SessionHome';
@@ -35,13 +36,14 @@ import { ContentWindow } from './ContentWindow';
 import { EditorSkeleton } from '../files/FileLoading';
 
 export default function App() {
+  const { locale } = useI18n();
   const app = useApplication();
   if (!app.ready)
     return (
       <main className={styles.app}>
         <header className={styles.titlebar} data-tauri-drag-region />
         <EditorSkeleton />
-        {app.error && <p role="alert">{app.error}</p>}
+        {app.error && <p role="alert">{translate(locale, app.error)}</p>}
       </main>
     );
   const target = app.startupTarget;
@@ -70,7 +72,8 @@ function WorkspaceApp({
     | 'closeHandler'
   >;
 }) {
-  const dialog = useDialog();
+  const { t, locale } = useI18n();
+  const dialog = useLocalizedDialog();
   const chats = useChats(app.report, dialog.ask);
   const files = useFiles();
   const transfers = useTransfers(files, dialog.ask, app.report);
@@ -96,8 +99,12 @@ function WorkspaceApp({
   const prefs = app.preferences;
   const conversationTarget = nav.opening?.target ?? nav.target;
   const jobsServer = conversationTarget?.server ?? nav.fileContext?.server ?? nav.serverHome?.name;
-  const conversationTitle = nav.opening?.title ?? selected?.session.title ?? 'New conversation';
-  const headingLabel = prefs.conversation_header_collapsed ? 'Show conversation title' : 'Hide conversation title';
+  const conversationTitle = nav.opening
+    ? (nav.opening.title ?? t('Conversation'))
+    : (selected?.session.title ?? t('New conversation'));
+  const headingLabel = prefs.conversation_header_collapsed
+    ? t('Show conversation title')
+    : t('Hide conversation title');
   app.closeHandler.current = () => {
     void resources.closeWindow();
   };
@@ -122,7 +129,7 @@ function WorkspaceApp({
         <header className={styles.titlebar} data-tauri-drag-region>
           <div className={styles.trafficSpace} data-tauri-drag-region />
           <IconButton
-            label={'Toggle sidebar (' + modifierKey + 'B)'}
+            label={t('Toggle sidebar ({shortcut})', { shortcut: modifierKey + 'B' })}
             onClick={() => app.changePreferences({ sidebar_visible: !prefs.sidebar_visible })}
           >
             <PanelLeft size={17} />
@@ -139,14 +146,14 @@ function WorkspaceApp({
             }}
           />
           <IconButton
-            label={hasEditorContent(nav, files) ? 'Toggle editor' : 'Open a file to show the editor'}
+            label={hasEditorContent(nav, files) ? t('Toggle editor') : t('Open a file to show the editor')}
             disabled={!hasEditorContent(nav, files)}
             onClick={() => app.changePreferences({ editor_visible: !prefs.editor_visible })}
           >
             <PanelRight size={17} />
           </IconButton>
           <IconButton
-            label={'Toggle terminal (' + modifierKey + '`)'}
+            label={t('Toggle terminal ({shortcut})', { shortcut: modifierKey + '`' })}
             disabled={Boolean(nav.opening)}
             onClick={toggleTerminal}
           >
@@ -176,9 +183,9 @@ function WorkspaceApp({
             {app.error && (
               <div className={styles.errorBanner} role="alert">
                 <Cable size={16} />
-                <span>{app.error}</span>
-                <button onClick={() => setSettings('General')}>Settings</button>
-                <IconButton label="Dismiss error" onClick={() => app.setError('')}>
+                <span>{translate(locale, app.error)}</span>
+                <button onClick={() => setSettings('General')}>{t('Settings')}</button>
+                <IconButton label={t('Dismiss error')} onClick={() => app.setError('')}>
                   <X size={14} />
                 </IconButton>
               </div>
@@ -188,7 +195,7 @@ function WorkspaceApp({
                 {(nav.opening || nav.selected || nav.draftKey) && (
                   <header
                     className={styles.workspaceToolbar}
-                    aria-label="Conversation heading"
+                    aria-label={t('Conversation heading')}
                     data-collapsed={prefs.conversation_header_collapsed}
                   >
                     <button
@@ -215,7 +222,7 @@ function WorkspaceApp({
                           >
                             {conversationTarget
                               ? `${conversationTarget.server} / ${conversationTarget.path.split('/').filter(Boolean).at(-1) ?? '/'}`
-                              : 'Choose a workspace'}
+                              : t('Choose a workspace')}
                           </small>
                         </span>
                       )}

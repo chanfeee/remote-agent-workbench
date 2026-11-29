@@ -1,3 +1,5 @@
+import { ErrorText } from '../i18n/controls';
+import { displayText, useI18n } from '../i18n';
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor/editor/editor.api.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
@@ -33,7 +35,7 @@ import 'monaco-editor/languages/features/json/register.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { registerEditor } from './editorView';
 import { useTransferLock } from '../transfers/store';
-import { ErrorText, Modal } from '../ui/controls';
+import { Modal } from '../ui/controls';
 import { EditorSkeleton } from './FileLoading';
 import { fileUri } from './context';
 import type { Buffer } from './tabs';
@@ -103,6 +105,7 @@ export default function EditorSurface({
   onDismissConflict: (key: string) => void;
   onDiscardConflict: (key: string) => void;
 }) {
+  const { locale, t } = useI18n();
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   useEffect(() => (editor ? registerEditor(active.key, editor, active.view) : undefined), [editor, active.key]);
   const uploading = useTransferLock(active.server, active.root, active.path);
@@ -112,7 +115,7 @@ export default function EditorSurface({
       {active.pendingMove && (
         <div className="editor-status">
           <ErrorText message={active.locationError} />
-          <button onClick={() => onRetry(active.key)}>Retry move</button>
+          <button onClick={() => onRetry(active.key)}>{t('Retry move')}</button>
         </div>
       )}
       <div className="monaco-surface">
@@ -122,7 +125,7 @@ export default function EditorSurface({
           path={fileUri(active)}
           defaultLanguage={/\.ipynb$/i.test(active.path) ? 'json' : undefined}
           value={active.text}
-          options={{ ...options, readOnly: uploading || !!active.transferring }}
+          options={{ ...options, ariaLabel: t('Editor content'), readOnly: uploading || !!active.transferring }}
           wrapperProps={{ style: { display: 'flex', position: 'absolute', inset: 0 } }}
           onMount={setEditor}
           onChange={(value) => onChange(active.key, value ?? '')}
@@ -132,25 +135,25 @@ export default function EditorSurface({
         <span>UTF-8</span>
         <span>
           {active.transferring ? (
-            'Opening in new window…'
+            t('Opening in new window…')
           ) : active.pendingMove ? (
-            'Move conflict · Changes kept'
+            t('Move conflict · Changes kept')
           ) : !active.context ? (
             active.locationError ? (
-              <button title={active.locationError} onClick={() => onRetry(active.key)}>
-                Reconnect file
+              <button title={displayText(locale, active.locationError)} onClick={() => onRetry(active.key)}>
+                {t('Reconnect file')}
               </button>
             ) : (
-              'Connecting file…'
+              t('Connecting file…')
             )
           ) : uploading ? (
-            'Upload in progress · Read only'
+            t('Upload in progress · Read only')
           ) : active.saving ? (
-            'Saving…'
+            t('Saving…')
           ) : active.text === active.original ? (
-            'Saved'
+            t('Saved')
           ) : (
-            'Unsaved changes'
+            t('Unsaved changes')
           )}
         </span>
       </div>
@@ -183,16 +186,18 @@ export function ConflictModal({
   onDiscard: () => void;
   onSave: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
-      title="This file changed remotely"
-      description="Compare the remote version with your edits before saving."
+      closeLabel={t('Close')}
+      title={t('This file changed remotely')}
+      description={t('Compare the remote version with your edits before saving.')}
       onClose={onClose}
       wide
     >
       <div className="conflict-labels">
-        <span>Remote version</span>
-        <span>Your edits</span>
+        <span>{t('Remote version')}</span>
+        <span>{t('Your edits')}</span>
       </div>
       <div className="conflict-editor">
         <ConflictDiff
@@ -204,10 +209,10 @@ export function ConflictModal({
       </div>
       <div className="actions">
         <button disabled={active.saving || !!active.pendingMove} onClick={onDiscard}>
-          Discard my edits
+          {t('Discard my edits')}
         </button>
         <button className="primary" disabled={active.saving || !!active.pendingMove} onClick={onSave}>
-          Save my version
+          {t('Save my version')}
         </button>
       </div>
     </Modal>

@@ -1,3 +1,4 @@
+import type { LocalizableText } from '../i18n';
 import { emptyStatus, type ComposerMode, type SessionStatus, type TurnState } from '../bridge/session';
 import { reduceBatch } from './batch';
 export { reduceBatch, reduceEvent } from './batch';
@@ -65,7 +66,7 @@ export interface ChatState {
   edit?: MessageEdit;
   scroll: number | null;
   closed: boolean;
-  warning: string | null;
+  warning: LocalizableText | null;
   nextCursor: string | null;
   // Native ownership can be established before the first history read succeeds.
   historyReady: boolean;

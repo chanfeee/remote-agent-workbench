@@ -1,10 +1,12 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { failure } from '../bridge/client';
-import { ErrorText } from '../ui/controls';
 import { readTail } from './preview';
 import type { TailBuffer } from './tabs';
 
 export default function LogTailPreview({ file, actions }: { file: TailBuffer; actions: ReactNode }) {
+  const { t } = useI18n();
   const [chunk, setChunk] = useState(file.tail);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -37,31 +39,34 @@ export default function LogTailPreview({ file, actions }: { file: TailBuffer; ac
   };
   const disabled = busy || !file.context || !!file.transferring || !!file.pendingMove;
   return (
-    <section className="file-preview" aria-label="Read-only log tail">
+    <section className="file-preview" aria-label={t('Read-only log tail')}>
       <div className="preview-toolbar">
         <button disabled={disabled || !chunk.truncated_head} onClick={() => void load(true)}>
-          Load earlier
+          {t('Load earlier')}
         </button>
         <button disabled={disabled} onClick={() => void load(false)}>
-          Refresh tail
+          {t('Refresh tail')}
         </button>
         <input
           type="search"
-          aria-label="Filter lines in this chunk"
-          placeholder="Filter lines"
+          aria-label={t('Filter lines in this chunk')}
+          placeholder={t('Filter lines')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
         <span className="preview-range" role="status">
-          Bytes {chunk.start_offset.toLocaleString()}–{chunk.end_offset.toLocaleString()} of{' '}
-          {chunk.total_bytes.toLocaleString()}
+          {t('Bytes {start}–{end} of {total}', {
+            start: chunk.start_offset.toLocaleString(),
+            end: chunk.end_offset.toLocaleString(),
+            total: chunk.total_bytes.toLocaleString(),
+          })}
         </span>
         <span className="spacer" />
         {actions}
       </div>
       <ErrorText message={error} />
       <pre className="log-tail-text" tabIndex={0} ref={viewport}>
-        {text || (search ? 'No matching lines.' : '')}
+        {text || (search ? t('No matching lines.') : '')}
       </pre>
     </section>
   );

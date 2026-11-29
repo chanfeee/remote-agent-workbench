@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { visibleIn } from '../files/context';
 import EditorPane from '../files/Editor';
 import type { useFileActions } from '../files/useFileActions';
@@ -40,6 +41,7 @@ export function hasEditorContent(nav: Props['nav'], files: Props['files']) {
 }
 
 export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' | 'nav' | 'files' | 'fileActions'>) {
+  const { t } = useI18n();
   const prefs = app.preferences;
   const run = (promise: Promise<unknown>) => void promise.catch(app.report);
   return (
@@ -49,13 +51,13 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
           <ResizeHandle
             axis="x"
             reverse
-            label="Resize editor"
+            label={t('Resize editor')}
             value={prefs.editor_width}
             min={280}
             max={1000}
             onChange={(editor_width) => app.changePreferences({ editor_width })}
           />
-          <aside className={styles.editor} aria-label="Editor sidebar" style={{ width: prefs.editor_width }}>
+          <aside className={styles.editor} aria-label={t('Editor sidebar')} style={{ width: prefs.editor_width }}>
             <EditorPane
               context={nav.fileContext}
               tabs={files.tabs}
@@ -89,6 +91,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
   );
 }
 export function TerminalArea({ app, nav, terminals }: Pick<Props, 'app' | 'nav' | 'terminals'>) {
+  const { t } = useI18n();
   const prefs = app.preferences;
   const run = (promise: Promise<unknown>) => void promise.catch(app.report);
   const server = nav.workspace?.server ?? nav.target?.server ?? nav.serverHome?.name ?? null;
@@ -100,7 +103,7 @@ export function TerminalArea({ app, nav, terminals }: Pick<Props, 'app' | 'nav' 
         <ResizeHandle
           axis="y"
           reverse
-          label="Resize terminal"
+          label={t('Resize terminal')}
           value={prefs.terminal_height}
           min={100}
           max={700}

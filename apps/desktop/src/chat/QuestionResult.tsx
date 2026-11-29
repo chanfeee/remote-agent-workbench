@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Check } from 'lucide-react';
 import type { AsyncQuestion } from '../bridge/types';
 
@@ -19,21 +20,24 @@ function questionAnswers(questions: AsyncQuestion[], text: string): string[] | n
   return answers;
 }
 export function QuestionResult({ questions = [], text }: { questions?: AsyncQuestion[]; text: string }) {
+  const { t } = useI18n();
   const answers = questions.length ? questionAnswers(questions, text) : null;
   const count = answers?.filter(Boolean).length;
   return (
-    <section className="question question-result" aria-label="Question results">
+    <section className="question question-result" aria-label={t('Question results')}>
       <div className="question-heading">
         <Check size={15} />
-        <strong>Questions</strong>
-        <small>{count === undefined ? 'Answered' : `${count}/${questions.length} answered`}</small>
+        <strong>{t('Questions')}</strong>
+        <small>
+          {count === undefined ? t('Answered') : t('{count}/{total} answered', { count, total: questions.length })}
+        </small>
       </div>
       {answers ? (
         <dl>
           {questions.map((q, i) => (
             <div key={i}>
               <dt>{q.title}</dt>
-              <dd>{answers[i] || 'Unanswered'}</dd>
+              <dd>{answers[i] || t('Unanswered')}</dd>
             </div>
           ))}
         </dl>

@@ -1,6 +1,7 @@
+import { useI18n } from '../i18n';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { Switch } from 'radix-ui';
-import type { AppPreferences } from '../bridge/preferences';
+import type { AppLanguage, AppPreferences } from '../bridge/preferences';
 import { changeAppPreferences, useAppPreferences } from './preferences';
 
 const details = [
@@ -9,18 +10,22 @@ const details = [
   ['context_usage', 'Context usage', 'How much of this conversation’s context is in use.'],
   ['session_tokens', 'Session tokens', 'Total tokens reported for this conversation.'],
 ] as const;
+const themes = { system: 'System', light: 'Light', dark: 'Dark' } as const;
+const languages: AppLanguage[] = ['system', 'en', 'zh-CN'];
+
 export function GeneralSettings({ report }: { report: (error: unknown) => void }) {
+  const { t } = useI18n();
   const preferences = useAppPreferences();
   return (
     <div className="general-settings">
       <section className="settings-group">
-        <h3>Appearance</h3>
+        <h3>{t('Appearance')}</h3>
         <div className="setting-row">
           <div>
-            <strong>Theme</strong>
-            <small>Choose how RAW looks.</small>
+            <strong>{t('Theme')}</strong>
+            <small>{t('Choose how RAW looks.')}</small>
           </div>
-          <div className="theme-options" role="group" aria-label="Appearance">
+          <div className="theme-options" role="group" aria-label={t('Appearance')}>
             {(['system', 'light', 'dark'] as const).map((theme) => {
               const Icon = { system: Monitor, light: Sun, dark: Moon }[theme];
               return (
@@ -30,7 +35,7 @@ export function GeneralSettings({ report }: { report: (error: unknown) => void }
                   onClick={() => void changeAppPreferences({ theme }).catch(report)}
                 >
                   <Icon size={14} />
-                  {theme[0].toUpperCase() + theme.slice(1)}
+                  {t(themes[theme])}
                 </button>
               );
             })}
@@ -38,13 +43,34 @@ export function GeneralSettings({ report }: { report: (error: unknown) => void }
         </div>
       </section>
       <section className="settings-group">
-        <h3>Conversation details</h3>
-        <p className="settings-caption">Choose what appears below the message box.</p>
+        <div className="setting-row">
+          <div>
+            <strong>{t('Language')}</strong>
+            <small>{t('Choose the language used in RAW.')}</small>
+          </div>
+          <div className="theme-options" role="group" aria-label={t('Language')}>
+            {languages.map((language) => (
+              <button
+                key={language}
+                lang={language === 'system' ? undefined : language}
+                aria-label={language === 'system' ? t('Match device language') : undefined}
+                aria-pressed={preferences.language === language}
+                onClick={() => void changeAppPreferences({ language }).catch(report)}
+              >
+                {language === 'system' ? t('System') : language === 'en' ? 'English' : '简体中文'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+      <section className="settings-group">
+        <h3>{t('Conversation details')}</h3>
+        <p className="settings-caption">{t('Choose what appears below the message box.')}</p>
         {details.map(([key, label, description]) => (
           <div className="setting-row" key={key}>
             <label htmlFor={`setting-${key}`}>
-              <strong>{label}</strong>
-              <small>{description}</small>
+              <strong>{t(label)}</strong>
+              <small>{t(description)}</small>
             </label>
             <Switch.Root
               id={`setting-${key}`}
@@ -59,7 +85,7 @@ export function GeneralSettings({ report }: { report: (error: unknown) => void }
           </div>
         ))}
       </section>
-      <p className="settings-caption">Applies to all windows. Changes are saved automatically.</p>
+      <p className="settings-caption">{t('Applies to all windows. Changes are saved automatically.')}</p>
     </div>
   );
 }

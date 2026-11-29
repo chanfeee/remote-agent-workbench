@@ -1,3 +1,4 @@
+import { useI18n } from '../i18n';
 import { Check, Copy } from 'lucide-react';
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { TurnState } from '../bridge/session';
@@ -123,6 +124,7 @@ const TurnFooter = memo(function TurnFooter({
   answer: string | undefined;
   report: (error: unknown) => void;
 }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (copied) {
@@ -133,10 +135,10 @@ const TurnFooter = memo(function TurnFooter({
   const timing = turn.timing;
   const elapsed = timing.duration_ms == null ? null : duration(timing.duration_ms / 1000);
   return (
-    <div className="turn-footer" aria-label="Turn details">
+    <div className="turn-footer" aria-label={t('Turn details')}>
       {answer && (
         <IconButton
-          label="Copy response"
+          label={t('Copy response')}
           onClick={() => {
             void navigator.clipboard
               .writeText(answer)
@@ -154,14 +156,16 @@ const TurnFooter = memo(function TurnFooter({
       )}
       {elapsed && (
         <span>
-          {timing.completed_at != null ? '· ' : ''}Worked for {elapsed}
+          {timing.completed_at != null ? '· ' : ''}
+          {t('Worked for {duration}', { duration: elapsed })}
         </span>
       )}
-      {turn.status !== 'completed' && <span>{turn.status === 'interrupted' ? '· Stopped' : '· Failed'}</span>}
+      {turn.status !== 'completed' && <span>{turn.status === 'interrupted' ? t('· Stopped') : t('· Failed')}</span>}
     </div>
   );
 });
 export function Working({ turn, waiting }: { turn: TurnState | undefined; waiting: boolean }) {
+  const { t } = useI18n();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -171,7 +175,7 @@ export function Working({ turn, waiting }: { turn: TurnState | undefined; waitin
   return (
     <div className="working" role="status">
       <span className="pulse" />
-      {waiting ? 'Waiting for your input' : 'Working'}
+      {waiting ? t('Waiting for your input') : t('Working')}
       {started != null && <span>· {duration(now / 1000 - started)}</span>}
     </div>
   );

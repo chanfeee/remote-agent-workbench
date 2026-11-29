@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import type { Session } from '../bridge/types';
 
 export function activityTimestamp(value: number): number {
@@ -8,10 +9,10 @@ export function activityTimestamp(value: number): number {
 export function activityTime(timestamp: number, now: number): string {
   if (!activityTimestamp(timestamp)) return '—';
   const seconds = Math.max(0, Math.floor(now - timestamp));
-  if (seconds < 60) return `${seconds}s`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
-  return `${Math.floor(seconds / 86400)}d`;
+  if (seconds < 60) return t('{count}s', { count: seconds });
+  if (seconds < 3600) return t('{count}m', { count: Math.floor(seconds / 60) });
+  if (seconds < 86400) return t('{count}h', { count: Math.floor(seconds / 3600) });
+  return t('{count}d', { count: Math.floor(seconds / 86400) });
 }
 
 export function compareActivity(a: Session, b: Session): number {

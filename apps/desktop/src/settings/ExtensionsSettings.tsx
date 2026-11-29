@@ -1,3 +1,5 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useEffect, useState } from 'react';
 import { call, failure, operationId } from '../bridge/client';
 import type {
@@ -10,12 +12,11 @@ import type {
   McpRoute,
   SkillRoute,
 } from '../bridge/types';
-import { ErrorText } from '../ui/controls';
 import { SelectField } from '../ui/SelectField';
 
-const scopeLabels = { global: 'Global', server: 'Current Server', workspace: 'Current Workspace' };
-const sourceLabels = { local: 'Local', remote_user: 'Remote user', remote_workspace: 'Remote workspace' };
-const routeLabels = { local: 'Local', remote: 'Remote', local_sync: 'Local sync', off: 'Off' };
+const scopeLabels = { global: 'Global', server: 'Current Server', workspace: 'Current Workspace' } as const;
+const sourceLabels = { local: 'Local', remote_user: 'Remote user', remote_workspace: 'Remote workspace' } as const;
+const routeLabels = { local: 'Local', remote: 'Remote', local_sync: 'Local sync', off: 'Off' } as const;
 const mcpOptions: McpRoute[] = ['remote', 'local', 'off'];
 const skillOptions: SkillRoute[] = ['remote', 'local_sync', 'off'];
 
@@ -30,6 +31,7 @@ export function ExtensionsSettings({
   onDirty: (value: boolean) => void;
   onBusy: (value: boolean) => void;
 }) {
+  const { t } = useI18n();
   const [catalog, setCatalog] = useState<ExtensionCatalog | null>(null);
   const [scope, setScope] = useState<ExtensionScope>(workspace ? 'workspace' : server ? 'server' : 'global');
   const [changes, setChanges] = useState<Partial<Record<ExtensionScope, ExtensionRouteChange[]>>>({});
@@ -62,7 +64,7 @@ export function ExtensionsSettings({
   useEffect(() => onDirty(routingDirty || localDirty), [routingDirty, localDirty, onDirty]);
 
   if (!catalog || !selection)
-    return loading ? <p className="muted">Loading extensions…</p> : <ErrorText message={error} />;
+    return loading ? <p className="muted">{t('Loading extensions…')}</p> : <ErrorText message={error} />;
 
   const scopes: ExtensionScope[] = [
     'global',
@@ -152,20 +154,23 @@ export function ExtensionsSettings({
   return (
     <>
       <label className="field">
-        <span>Routing scope</span>
+        <span>{t('Routing scope')}</span>
         <SelectField
-          label="Extension routing scope"
+          label={t('Extension routing scope')}
+          placeholder={t('Choose…')}
           value={scope}
-          options={scopes.map((value) => ({ value, label: scopeLabels[value] }))}
+          options={scopes.map((value) => ({ value, label: t(scopeLabels[value]) }))}
           disabled={busy}
           onValueChange={(value) => setScope(value as ExtensionScope)}
         />
       </label>
-      <p className="muted">Workspace rules override server and global rules. Reopen a session to apply changes.</p>
+      <p className="muted">
+        {t('Workspace rules override server and global rules. Reopen a session to apply changes.')}
+      </p>
       {catalog.warnings.length === 1 && <p className="muted">{catalog.warnings[0]}</p>}
       {catalog.warnings.length > 1 && (
         <details className="settings-group">
-          <summary>Discovery warnings ({catalog.warnings.length})</summary>
+          <summary>{t('Discovery warnings ({count})', { count: catalog.warnings.length })}</summary>
           <ul>
             {catalog.warnings.map((warning, index) => (
               <li key={index}>{warning}</li>
@@ -184,7 +189,7 @@ export function ExtensionsSettings({
           edit={(name, route) => edit({ kind: 'skill', name, route })}
         />
         <RoutingSection
-          title="MCP servers"
+          title={t('MCP servers')}
           entries={catalog.mcp}
           rules={drafts[scope].mcp}
           inherited={inherited.mcp}
@@ -193,7 +198,7 @@ export function ExtensionsSettings({
           edit={(name, route) => edit({ kind: 'mcp', name, route })}
         />
         <details className="settings-group">
-          <summary>Local Codex preferences</summary>
+          <summary>{t('Local Codex preferences')}</summary>
           {(
             [
               { title: 'Local Skills', entries: catalog.local.skills, key: 'disabled_skills' },
@@ -201,8 +206,8 @@ export function ExtensionsSettings({
             ] as const
           ).map(({ title, entries, key }) => (
             <section key={key} className="settings-group">
-              <h3>{title}</h3>
-              {entries.length === 0 && <p className="muted">None found.</p>}
+              <h3>{t(title)}</h3>
+              {entries.length === 0 && <p className="muted">{t('None found.')}</p>}
               {entries.map(({ id, name, enabled_in_codex }) => (
                 <label className="check-field" key={id} title={id}>
                   <input
@@ -218,7 +223,7 @@ export function ExtensionsSettings({
                   />
                   <span>
                     {name}
-                    {!enabled_in_codex && <small className="muted"> · Disabled in Codex</small>}
+                    {!enabled_in_codex && <small className="muted"> {t('· Disabled in Codex')}</small>}
                   </span>
                 </label>
               ))}
@@ -229,7 +234,7 @@ export function ExtensionsSettings({
       <ErrorText message={error} />
       <div className="actions">
         <button className="primary" disabled={busy || (!routingDirty && !localDirty)} onClick={() => void save()}>
-          {busy ? 'Saving…' : 'Save extension settings'}
+          {busy ? t('Saving…') : t('Save extension settings')}
         </button>
       </div>
     </>
@@ -257,6 +262,7 @@ function RoutingSection<T extends McpRoute | SkillRoute>({
   busy: boolean;
   edit: (name: string, route: T | null) => void;
 }) {
+  const { t } = useI18n();
   const grouped = new Map(Object.keys(rules).map((name) => [name, [] as ExtensionEntry[]]));
   for (const entry of entries) {
     const sources = grouped.get(entry.name) ?? [];
@@ -266,7 +272,7 @@ function RoutingSection<T extends McpRoute | SkillRoute>({
   return (
     <section className="settings-group">
       <h3>{title}</h3>
-      {grouped.size === 0 && <p className="muted">None found.</p>}
+      {grouped.size === 0 && <p className="muted">{t('None found.')}</p>}
       {[...grouped]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([name, sources]) => {
@@ -282,20 +288,24 @@ function RoutingSection<T extends McpRoute | SkillRoute>({
                       key={JSON.stringify([entry.source, entry.path])}
                       title={[entry.path, entry.description].filter(Boolean).join('\n')}
                     >
-                      {sourceLabels[entry.source]}
-                      {!entry.enabled && ' · Disabled'}
+                      {t(sourceLabels[entry.source])}
+                      {!entry.enabled && t(' · Disabled')}
                     </span>
                   ))}
-                  {sources.length === 0 && <small className="muted">Unavailable in this context</small>}
+                  {sources.length === 0 && <small className="muted">{t('Unavailable in this context')}</small>}
                 </div>
               </div>
               <SelectField
-                label={`${title} routing for ${name}`}
+                label={t('{title} routing for {name}', { title, name })}
+                placeholder={t('Choose…')}
                 value={lookup(rules, name) ?? 'inherit'}
                 disabled={busy}
                 options={[
-                  { value: 'inherit', label: fallback ? `Inherit (${routeLabels[fallback]})` : 'Default' },
-                  ...options.map((value) => ({ value, label: routeLabels[value] })),
+                  {
+                    value: 'inherit',
+                    label: fallback ? t('Inherit ({route})', { route: t(routeLabels[fallback]) }) : t('Default'),
+                  },
+                  ...options.map((value) => ({ value, label: t(routeLabels[value]) })),
                 ]}
                 onValueChange={(value) => edit(name, value === 'inherit' ? null : (value as T))}
               />

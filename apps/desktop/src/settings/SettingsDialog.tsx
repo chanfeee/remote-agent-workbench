@@ -1,17 +1,20 @@
+import { useLocalizedDialog, ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { useState } from 'react';
 import type { CurrentWorkspace } from '../bridge/files';
 import type { Catalog, Preferences } from '../bridge/types';
 import { SelectField } from '../ui/SelectField';
 
 import { call, failure, operationId } from '../bridge/client';
-import { ErrorText, Modal } from '../ui/controls';
-import { useDialog } from '../ui/useDialog';
+import { Modal } from '../ui/controls';
 import { ArchivedSessions } from './ArchivedSessions';
 import { CodexSettings } from './CodexSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { ExtensionsSettings } from './ExtensionsSettings';
 import { UpdatesSettings } from './UpdatesSettings';
 import { McpSettings } from './McpSettings';
+
+const tabs = ['General', 'Codex', 'Extensions', 'MCP', 'Sessions', 'Updates'] as const;
 
 export function SettingsDialog({
   preferences,
@@ -32,12 +35,13 @@ export function SettingsDialog({
   session: string | null;
   initialTab?: 'General' | 'Updates';
 }) {
-  const [tab, setTab] = useState<string>(initialTab);
+  const { t } = useI18n();
+  const [tab, setTab] = useState<(typeof tabs)[number]>(initialTab);
   const [bound, setBound] = useState(workspace);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const dialog = useDialog();
+  const dialog = useLocalizedDialog();
   const leave = async () =>
     !dirty ||
     Boolean(
@@ -54,12 +58,19 @@ export function SettingsDialog({
   };
   return (
     <>
-      <Modal title="Settings" className="settings-modal" onClose={close} closeDisabled={busy} wide>
+      <Modal
+        closeLabel={t('Close')}
+        title={t('Settings')}
+        className="settings-modal"
+        onClose={close}
+        closeDisabled={busy}
+        wide
+      >
         <div className="settings-layout">
-          <nav className="settings-nav" aria-label="Settings sections">
-            {['General', 'Codex', 'Extensions', 'MCP', 'Sessions', 'Updates'].map((name) => (
+          <nav className="settings-nav" aria-label={t('Settings sections')}>
+            {tabs.map((name) => (
               <button
-                key={name}
+                key={name === 'Codex' || name === 'MCP' ? name : t(name)}
                 className={tab === name ? 'selected' : ''}
                 aria-current={tab === name ? 'page' : undefined}
                 disabled={busy}
@@ -73,7 +84,7 @@ export function SettingsDialog({
                     });
                 }}
               >
-                {name}
+                {name === 'Codex' || name === 'MCP' ? name : t(name)}
               </button>
             ))}
           </nav>
@@ -94,10 +105,10 @@ export function SettingsDialog({
             {tab === 'MCP' && (
               <>
                 <label className="field">
-                  <span>Workspace</span>
+                  <span>{t('Workspace')}</span>
                   <SelectField
-                    label="MCP workspace"
-                    placeholder="Choose a workspace"
+                    label={t('MCP workspace')}
+                    placeholder={t('Choose a workspace')}
                     options={catalog.workspaces.map((w) => ({
                       value: JSON.stringify([w.server, w.path]),
                       label: `${w.server} · ${w.path}`,
@@ -136,7 +147,7 @@ export function SettingsDialog({
                     onBusy={setBusy}
                   />
                 ) : (
-                  <p className="muted">Choose a workspace to manage its remote MCP servers.</p>
+                  <p className="muted">{t('Choose a workspace to manage its remote MCP servers.')}</p>
                 )}
               </>
             )}

@@ -1,9 +1,11 @@
+import { ErrorText } from '../i18n/controls';
+import { useI18n } from '../i18n';
 import { lazy, Suspense, useState } from 'react';
 import type { MarkdownMode, PreviewView, EditorView } from '../bridge/editor';
 import { call, failure } from '../bridge/client';
 import { previewType } from './preview';
 import type { FileContext } from '../bridge/files';
-import { Empty, ErrorText } from '../ui/controls';
+import { Empty } from '../ui/controls';
 import { EditorHeader } from './EditorHeader';
 import { EditorSkeleton } from './FileLoading';
 import { visibleIn } from './context';
@@ -54,11 +56,12 @@ export default function EditorPane({
   onPreviewView: (key: string, view: PreviewView) => void;
   onOpenFile: OpenFileTarget;
 }) {
+  const { t } = useI18n();
   const [downloadError, setDownloadError] = useState<{ key: string; message: string } | null>(null);
   const visible = tabs.filter((buffer) => visibleIn(context, buffer));
   const active = visible.find((buffer) => buffer.key === selected) ?? visible.at(-1);
   return (
-    <section className="editor-pane" aria-label="File editor">
+    <section className="editor-pane" aria-label={t('File editor')}>
       <EditorHeader
         tabs={visible}
         active={active}
@@ -76,7 +79,7 @@ export default function EditorPane({
       ) : active?.status === 'loading' ? (
         <EditorSkeleton />
       ) : active?.status === 'failed' ? (
-        <Empty title="Could not open file">
+        <Empty title={t('Could not open file')}>
           <ErrorText message={active.locationError ?? active.error} />
           <ErrorText message={downloadError?.key === active.key ? downloadError.message : undefined} />
           <div className="actions">
@@ -88,11 +91,11 @@ export default function EditorPane({
                     .catch((error) => setDownloadError({ key: active.key, message: failure(error).message }));
                 }}
               >
-                Download
+                {t('Download')}
               </button>
             )}
-            <button onClick={() => onClose(active.key)}>Close file</button>
-            <button onClick={() => onRetry(active.key)}>Retry</button>
+            <button onClick={() => onClose(active.key)}>{t('Close file')}</button>
+            <button onClick={() => onRetry(active.key)}>{t('Retry')}</button>
           </div>
         </Empty>
       ) : active?.status === 'ready' && context ? (
