@@ -61,7 +61,7 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/remote-codex-server
           if-no-files-found: error
 
-  release:
+  macos:
     needs: execution-service
     runs-on: macos-15
     environment: release-acceptance
@@ -170,7 +170,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [execution-service, release, windows]
+    needs: [execution-service, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

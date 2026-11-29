@@ -118,7 +118,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-  desktop:
+  macos:
     needs: rust
     env:
       REMOTE_CODEX_SERVER_ARTIFACT: ${{ github.workspace }}/target/execution-service/remote-codex-server
