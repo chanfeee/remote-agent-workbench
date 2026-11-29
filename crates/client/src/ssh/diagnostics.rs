@@ -1,3 +1,4 @@
+#[cfg(any(unix, test))]
 pub(super) fn failure_message(status: i32, detail: &str) -> String {
     let summary = summarize(status, detail);
     truncate(&format!("SSH connection failed: {summary}"), 240)
@@ -11,6 +12,7 @@ pub(super) fn operation_error(status: i32, stderr: &[u8]) -> crate::ClientError 
     crate::ClientError::SshOperation(status, truncate(&summarize_lines(status, &detail), 180))
 }
 
+#[cfg(unix)]
 pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
     let detail = strip_terminal_controls(detail);
     let mut failures = Vec::new();
@@ -35,6 +37,7 @@ pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
     (!failures.is_empty()).then(|| truncate(&failures.join(" "), 180))
 }
 
+#[cfg(any(unix, test))]
 fn summarize(status: i32, detail: &str) -> String {
     let detail = strip_terminal_controls(detail);
     let lower = detail
