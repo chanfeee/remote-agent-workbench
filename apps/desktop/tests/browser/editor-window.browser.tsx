@@ -34,7 +34,7 @@ const document = {
   root: context.path,
   path: 'handoff.md',
   mode: 'preview',
-  text: '# Unsaved handoff fixture',
+  text: '# Unsaved handoff fixture\n\n[External report](/reports/results.csv)',
   original: '# Saved fixture',
   revision: 'handoff-revision',
 } satisfies FileDocument;
@@ -143,6 +143,22 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
     .toHaveAttribute('aria-pressed', 'true');
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(['file_context_open', 'editor_window_ready']);
   expect(invoke).toHaveBeenLastCalledWith('editor_window_ready', { error: null });
+
+  const reports = { ...context, id: 'report-context', path: '/reports' };
+  invoke
+    .mockResolvedValueOnce(reports)
+    .mockResolvedValueOnce({ path: 'results.csv', text: 'Run,Result\nOne,Passed', revision: 'report' });
+  await page.getByRole('link', { name: 'External report' }).click();
+  await expect.element(page.getByRole('tab', { name: 'results.csv' })).toHaveAttribute('aria-selected', 'true');
+  await expect.element(page.getByRole('cell', { name: 'Passed' })).toBeVisible();
+  expect(invoke).toHaveBeenCalledWith('file_context_open', {
+    operationId: expect.any(String),
+    server: context.server,
+    path: reports.path,
+  });
+  invoke.mockResolvedValueOnce(undefined);
+  await page.getByRole('button', { name: 'Close results.csv' }).click();
+  await expect.poll(() => invoke.mock.calls.at(-1)).toEqual(['file_context_close', { id: reports.id }]);
 
   const renamed = { ...context, id: 'renamed-context', server: 'renamed-fixture' };
   invoke.mockResolvedValueOnce(renamed).mockResolvedValueOnce('saved-revision').mockResolvedValue(undefined);

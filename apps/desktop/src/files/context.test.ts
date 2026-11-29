@@ -5,6 +5,18 @@ import { accept, transferStore } from '../transfers/store';
 import { fileUri, remotePath, visibleIn } from './context';
 
 describe('files shared by server and workspace contexts', () => {
+  it('shows external tabs only in their owning workspaces and enclosing directories on the same server', () => {
+    const root = { id: 'root', server: 'fixture', path: '/', kind: 'server' as const };
+    const workspace = { ...root, id: 'workspace', path: '/projects/alpha', kind: 'workspace' as const };
+    const file = { server: root.server, root: '/reports', path: 'note.md', owners: [workspace.path] };
+    expect(visibleIn(workspace, file)).toBe(true);
+    expect(visibleIn(root, file)).toBe(true);
+    expect(visibleIn({ ...workspace, path: file.root }, file)).toBe(true);
+    expect(visibleIn({ ...workspace, path: '/projects/beta' }, file)).toBe(false);
+    expect(visibleIn({ ...workspace, server: 'other' }, file)).toBe(false);
+    expect(visibleIn(null, file)).toBe(false);
+  });
+
   it('recognizes the same file and protects overlapping uploads across roots', () => {
     const root = { id: 'root', server: 'dev', path: '/', kind: 'server' as const };
     const workspace = { ...root, id: 'workspace', path: '/workspace/test', kind: 'workspace' as const };

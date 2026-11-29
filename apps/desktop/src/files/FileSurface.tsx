@@ -4,6 +4,7 @@ import { call, failure } from '../bridge/client';
 import { captureView } from './editorView';
 import { EditorSkeleton } from './FileLoading';
 import { MarkdownPreview } from './MarkdownPreview';
+import type { RemoteFileTarget } from './links';
 import LogTailPreview from './LogTailPreview';
 import { isMarkdown, scientificPreview } from './preview';
 import { isText, type ReadyFile } from './tabs';
@@ -40,7 +41,7 @@ export default function FileSurface({
   onDiscardConflict: (key: string) => void;
   onMode: (key: string, mode: MarkdownMode, view?: EditorView) => void;
   onPreviewView: (key: string, view: PreviewView) => void;
-  onOpenFile: (path: string) => Promise<void>;
+  onOpenFile: (target: RemoteFileTarget) => Promise<void>;
 }) {
   const [error, setError] = useState('');
   const [compare, setCompare] = useState(false);

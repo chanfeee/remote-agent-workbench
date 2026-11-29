@@ -6,7 +6,7 @@ import { DraftStore } from '../chat/drafts/store';
 import { submitDraft, type DraftSubmission } from '../chat/drafts/submit';
 import type { useChats } from '../chat/useChats';
 import type { useFiles } from '../files/useFiles';
-import { conversationFilePath } from '../files/links';
+import { conversationFileTarget } from '../files/links';
 import { useDirectoryFiles } from '../files/useDirectoryFiles';
 import { workspaceAncestorKeys } from '../navigation/workspaceTree';
 import type { useDialog } from '../ui/useDialog';
@@ -24,7 +24,7 @@ export function useNavigation(
     'store' | 'chats' | 'register' | 'action' | 'update' | 'close' | 'loadHistory' | 'fork'
   >,
   dialog: Pick<ReturnType<typeof useDialog>, 'ask'>,
-  files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts' | 'open' | 'invalidateServer'>,
+  files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts' | 'openTarget' | 'invalidateServer'>,
 ) {
   const [drafts] = useState(() => new DraftStore());
   const [location, setLocation] = useState<NavigationLocation>({ kind: 'home' });
@@ -36,8 +36,8 @@ export function useNavigation(
   const selected = location.kind === 'session' ? location.id : null;
   const serverHome =
     location.kind === 'server' ? (app.catalog.servers.find((s) => s.id === location.serverId) ?? null) : null;
-  const currentView = useRef({ target, server: serverHome?.name });
-  currentView.current = { target, server: serverHome?.name };
+  const currentView = useRef({ target, server: serverHome?.name, selected });
+  currentView.current = { target, server: serverHome?.name, selected };
   const browsing = location.kind === 'directory';
   const directoryFiles = useDirectoryFiles(
     browsing ? target : serverHome ? { server: serverHome.name, path: '/' } : null,
@@ -165,7 +165,7 @@ export function useNavigation(
       server !== nextName &&
       (current.target?.server === server || current.server === server || opening?.target.server === server)
     ) {
-      currentView.current = { target: null, server: undefined };
+      currentView.current = { target: null, server: undefined, selected: null };
       goHome();
     }
   };
@@ -276,10 +276,18 @@ export function useNavigation(
     },
     openSessionFile: async (id: string, href: string) => {
       if (location.kind !== 'session' || location.id !== id) return;
-      const context = await connect(location.target.server, location.target.path);
-      const relative = conversationFilePath(href, context.path);
-      app.changePreferences({ editor_visible: true });
-      await files.open(context.id, relative, context.server, context.path);
+      const epoch = selection.current;
+      const isCurrent = () => epoch === selection.current && currentView.current.selected === id;
+      if (!isCurrent()) return;
+      try {
+        const context = await connect(location.target.server, location.target.path);
+        if (!isCurrent()) return;
+        const target = conversationFileTarget(href, context.path);
+        app.changePreferences({ editor_visible: true });
+        await files.openTarget(context, context.id, target, isCurrent);
+      } catch (error) {
+        if (isCurrent()) throw error;
+      }
     },
     submitDraft: (key: string, action: DraftSubmission) => {
       if (activeDraft.current === key) setBusy(true);

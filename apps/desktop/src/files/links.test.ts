@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { conversationFilePath, conversationLinkHref, linkKind, workspaceFilePath } from './links';
+import { conversationFileTarget, conversationLinkHref, linkKind, remoteFileTarget, workspaceFilePath } from './links';
 
 const workspace = '/home/fixture/project';
 
@@ -12,13 +12,34 @@ it('removes source locations from conversation references before reading the fil
     'decision.md#L12',
   ]) {
     expect(linkKind(conversationLinkHref(href))).toBe('file');
-    expect(conversationFilePath(href, workspace)).toBe('decision.md');
+    expect(conversationFileTarget(href, workspace)).toEqual({ root: workspace, path: 'decision.md', external: false });
   }
-  expect(conversationFilePath('notes/meeting%3A12.md:8', workspace)).toBe('notes/meeting:12.md');
-  expect(conversationFilePath('notes/meeting%3A12', workspace)).toBe('notes/meeting:12');
+  expect(conversationFileTarget('notes/meeting%3A12.md:8', workspace).path).toBe('notes/meeting:12.md');
+  expect(conversationFileTarget('notes/meeting%3A12', workspace).path).toBe('notes/meeting:12');
   expect(workspaceFilePath('notes/meeting:12', workspace)).toBe('notes/meeting:12');
-  expect(() => conversationFilePath('../private.md:42', workspace)).toThrow();
-  expect(() => conversationFilePath('javascript:42', workspace)).toThrow();
+  expect(() => conversationFileTarget('javascript:42', workspace)).toThrow();
+});
+
+it('roots external targets at their parent directory and decodes each path once', () => {
+  const external = { root: '/home/fixture', path: 'private.md', external: true };
+  expect(conversationFileTarget('../private.md:42', workspace)).toEqual(external);
+  expect(conversationFileTarget('/home/fixture/private.md', workspace)).toEqual(external);
+  expect(() => remoteFileTarget('tauri://localhost%2fprivate.md', workspace)).toThrow('supported remote file link');
+  expect(remoteFileTarget('tauri://localhost/home/fixture/%2e%2e%2Ffixture/private.md', workspace)).toEqual(external);
+  expect(remoteFileTarget('../../private.md', workspace, `${workspace}/notes`)).toEqual(external);
+  expect(remoteFileTarget('../../../../root%252Fname.md', workspace)).toEqual({
+    root: '/',
+    path: 'root%2Fname.md',
+    external: true,
+  });
+});
+
+it('rejects links that identify directories', () => {
+  expect(() => conversationFileTarget('/', workspace)).toThrow('This link points to a directory, not a file.');
+  expect(() => conversationFileTarget('.', workspace)).toThrow(
+    'This link points to the workspace directory, not a file.',
+  );
+  expect(() => remoteFileTarget('../reports/', workspace)).toThrow('This link points to a directory, not a file.');
 });
 it('resolves conversation file links against the remote workspace', () => {
   for (const href of [
@@ -60,4 +81,25 @@ it('rejects escaped roots, malformed paths and non-file protocols before reading
     expect(() => workspaceFilePath(href, workspace), href).toThrow();
   expect(linkKind('https://example.com/report.md')).toBe('web');
   expect(linkKind('http://localhost/report.md')).toBe('web');
+});
+
+it.each([
+  'file:///etc/passwd',
+  'javascript:alert(1)',
+  'data:text/plain,message',
+  'tauri://other/project/note.md',
+  '//example.invalid/note.md',
+  '#heading',
+  'bad%ZZ.md',
+  'bad%E0%A4.md',
+  'bad.md#%ZZ',
+  'bad\\name.md',
+  'bad%5cname.md',
+  'bad\u007fname.md',
+  'bad%00.md',
+  'https://example.invalid/bad%ZZ',
+])('rejects unsupported links (%s)', (href) => {
+  expect(linkKind(href)).toBe('unsupported');
+  expect(() => conversationFileTarget(href, workspace)).toThrow();
+  expect(() => remoteFileTarget(href, workspace)).toThrow();
 });

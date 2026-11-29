@@ -18,7 +18,10 @@ const invoke = vi.mocked(call);
 const context = 'preview-fixture';
 
 beforeEach(() => {
-  invoke.mockReset();
+  invoke.mockReset().mockImplementation(async (command) => {
+    if (command === 'file_context_close') return undefined;
+    throw new Error(`Unexpected fixture command: ${command}`);
+  });
 });
 
 function mountFile(path: string) {
@@ -41,7 +44,7 @@ function mountFile(path: string) {
               onDiscardConflict={files.discard}
               onMode={(key, mode, view) => files.update(key, { mode, view })}
               onPreviewView={files.setPreviewView}
-              onOpenFile={open}
+              onOpenFile={(target) => files.openTarget({ ...workspace, id: context }, active.context, target)}
             />
           )}
         </div>
@@ -73,7 +76,10 @@ it('renders notebook cells and safe outputs and switches between preview and sou
   const path = 'analysis.ipynb';
   const source = JSON.stringify({
     cells: [
-      { cell_type: 'markdown', source: ['## Analysis summary\n\n', 'A **markdown** cell.\n\n', script] },
+      {
+        cell_type: 'markdown',
+        source: ['## Analysis summary\n\n', 'A **markdown** cell.\n\n', '[Report](../report.md)\n\n', script],
+      },
       {
         cell_type: 'code',
         execution_count: 3,
@@ -104,6 +110,16 @@ it('renders notebook cells and safe outputs and switches between preview and sou
   await expect.element(notebook.getByText('Unsafe rich output')).not.toBeInTheDocument();
   await switchToEditAndBack('Notebook preview', source);
   await expect.element(notebook.getByRole('heading', { name: 'Analysis summary' })).toBeVisible();
+  invoke.mockResolvedValueOnce({ id: 'reports', server: workspace.server, path: '/projects', kind: 'server' });
+  invoke.mockResolvedValueOnce({ path: 'report.md', text: '# Linked report', revision: 'report' });
+  await notebook.getByRole('link', { name: 'Report' }).click();
+  await expect.element(page.getByRole('textbox', { name: 'Source editor' })).toHaveValue('# Linked report');
+  expect(invoke).toHaveBeenCalledWith('file_context_open', {
+    operationId: expect.any(String),
+    server: workspace.server,
+    path: '/projects',
+  });
+  expect(invoke).toHaveBeenCalledWith('file_read', { context: 'reports', path: 'report.md' });
 });
 
 it.each([

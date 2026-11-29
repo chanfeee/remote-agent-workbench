@@ -29,9 +29,14 @@ export async function filePreviews() {
         );
         if (
           (url.protocol !== 'ipc:' && url.origin !== 'http://ipc.localhost') ||
-          !['/file_read', '/file_preview_read', '/file_write', '/cancel_operation', '/file_context_open'].includes(
-            url.pathname,
-          )
+          ![
+            '/file_read',
+            '/file_preview_read',
+            '/file_write',
+            '/cancel_operation',
+            '/file_context_open',
+            '/file_context_close',
+          ].includes(url.pathname)
         )
           return original.call(window, input, init);
         const args = JSON.parse(init!.body as string);
@@ -43,9 +48,15 @@ export async function filePreviews() {
         }
         if (url.pathname === '/file_context_open')
           return new Response(
-            JSON.stringify({ id: 'preview-fixture', server: 'fixture', path: '/project', kind: 'workspace' }),
+            JSON.stringify({
+              id: args.path === '/project' ? 'preview-fixture' : 'preview-external',
+              server: args.server,
+              path: args.path,
+              kind: 'server',
+            }),
             { headers },
           );
+        if (url.pathname === '/file_context_close') return new Response('null', { headers });
         if (url.pathname === '/file_read' && args.path === 'retry.md' && !retryRead) {
           retryRead = true;
           return new Response(JSON.stringify({ code: 'READ_FAILED', message: 'Temporary read failure' }), {
@@ -131,7 +142,8 @@ export async function filePreviews() {
     await $('button[aria-label^="Save file ("]').click();
     expect(await browser.execute(() => window.previewFixture.writes[0])).toContain('Draft retained');
     await $('.markdown-rendered').$('a=Outside').click();
-    await expect($('.file-surface [role="alert"]')).toHaveText(expect.stringContaining('outside'));
+    await expect($('.editor-tab.selected')).toHaveText(expect.stringContaining('private.md'));
+    await $('button[role="tab"][title$="/notes/readme.md"]').click();
     await $('.markdown-rendered').$('a=Next').click();
     await expect($('.editor-tab.selected')).toHaveText(expect.stringContaining('next.md'));
     await $('button=Open broken.pdf').click();

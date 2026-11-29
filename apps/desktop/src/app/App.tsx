@@ -295,7 +295,9 @@ function WorkspaceApp({
               serverFiles={nav.fileContext?.kind === 'server'}
               chat={nav.opening ? undefined : selected}
               openingPhase={nav.opening?.phase}
-              error={app.error || nav.fileError}
+              openingError={nav.opening?.error}
+              appError={app.error}
+              fileError={nav.fileError}
               authenticating={app.prompts.length > 0}
               report={app.report}
             />

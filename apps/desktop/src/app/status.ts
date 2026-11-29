@@ -34,7 +34,12 @@ export function operationStatus(event: Progress): { label: string; percent: numb
 
 export interface Status {
   label: string;
+  detail?: string;
   tone: 'idle' | 'busy' | 'online' | 'attention';
+}
+
+export function errorStatus(message: string): Status {
+  return { label: message, detail: message, tone: 'attention' };
 }
 
 export function contextStatus(input: {
@@ -42,26 +47,33 @@ export function contextStatus(input: {
   busy: boolean;
   workspace: boolean;
   serverFiles?: boolean;
-  error: string;
+  appError: string;
+  fileError: string;
   closed?: boolean;
   environment?: Environment;
 }): Status {
+  const environment = input.environment;
+  if (environment?.status === 'action_required')
+    return {
+      ...errorStatus(environment.message || 'Connection requires attention'),
+      detail: environment.message || undefined,
+    };
+  if (input.fileError) return errorStatus(input.fileError);
   if (input.busy) return { label: 'Connecting…', tone: 'busy' };
-  if (input.error) return { label: 'Attention required', tone: 'attention' };
+  if (input.appError && (!environment || input.closed || environment.status === 'closed'))
+    return errorStatus(input.appError);
   if (!input.ready) return { label: 'Starting…', tone: 'busy' };
   if (input.closed) return { label: 'Session closed', tone: 'idle' };
-  switch (input.environment?.status) {
+  switch (environment?.status) {
     case 'ready':
       return { label: 'Ready', tone: 'online' };
     case 'reconnecting':
       return {
-        label: `Reconnecting · attempt ${input.environment.attempt}/${input.environment.max_attempts}${input.environment.retry_in_ms > 0 ? ' · retry in 5s' : ''}`,
+        label: `Reconnecting · attempt ${environment.attempt}/${environment.max_attempts}${environment.retry_in_ms > 0 ? ' · retry in 5s' : ''}`,
         tone: 'busy',
       };
     case 'recovering':
       return { label: 'Restoring execution environment…', tone: 'busy' };
-    case 'action_required':
-      return { label: 'Connection requires attention', tone: 'attention' };
     case 'closed':
       return { label: 'Disconnected', tone: 'idle' };
     default:

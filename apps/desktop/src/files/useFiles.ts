@@ -3,6 +3,7 @@ import { call, failure, listen, operationId } from '../bridge/client';
 import { transferStore } from '../transfers/store';
 import { overlaps, remotePath, within } from './context';
 import type { FileContext } from '../bridge/files';
+import type { RemoteFileTarget } from './links';
 import { readFile } from './preview';
 import { FileTabs, fileKey, isText, type Buffer } from './tabs';
 import { useFileWindows } from './useFileWindows';
@@ -10,6 +11,11 @@ export interface FileChange {
   path: string;
   diff: string;
   workspace?: string;
+}
+interface RootConnection {
+  server: string;
+  task: Promise<FileContext>;
+  pending: number;
 }
 export function useFiles() {
   const [store] = useState(() => new FileTabs(readFile));
@@ -22,7 +28,40 @@ export function useFiles() {
   const [diff, setDiff] = useState<FileChange | null>(null);
   const update = store.update;
   const moving = useRef<{ server: string; paths: string[] } | null>(null);
-  const roots = useRef(new Map<string, { server: string; task: Promise<FileContext> }>());
+  const roots = useRef(new Map<string, RootConnection>());
+  const releaseRoot = useCallback(
+    (key: string, entry: RootConnection, id: string) => {
+      if (roots.current.get(key) !== entry || entry.pending || store.retainedContexts().has(id)) return;
+      roots.current.delete(key);
+      void call('file_context_close', { id }).catch(() => {
+        /* Window shutdown also releases native contexts. */
+      });
+    },
+    [store],
+  );
+  const withRoot = useCallback(
+    async (server: string, root: string, use: (id: string) => void | Promise<void>) => {
+      const key = fileKey(server, root, '');
+      let entry = roots.current.get(key);
+      if (!entry) {
+        const task = call('file_context_open', { operationId: operationId(), server, path: root });
+        entry = { server, task, pending: 0 };
+        roots.current.set(key, entry);
+      }
+      entry.pending++;
+      let context: FileContext | undefined;
+      try {
+        context = await entry.task;
+        if (roots.current.get(key) !== entry) throw new Error('The file connection changed. Retry the operation.');
+        return use(context.id);
+      } finally {
+        entry.pending--;
+        if (context) releaseRoot(key, entry, context.id);
+        else if (roots.current.get(key) === entry) roots.current.delete(key);
+      }
+    },
+    [releaseRoot],
+  );
   const invalidateServer = useCallback(
     (server: string, nextName = server) => {
       for (const [root, entry] of roots.current) {
@@ -56,26 +95,14 @@ export function useFiles() {
       store.assertWritable(key);
       const tab = store.get(key);
       if (!tab || tab.context) return;
-      const root = fileKey(tab.server, tab.root, '');
-      let entry = roots.current.get(root);
-      if (!entry) {
-        const task = call('file_context_open', { operationId: operationId(), server: tab.server, path: tab.root });
-        entry = { server: tab.server, task };
-        roots.current.set(root, entry);
-      }
       try {
-        const context = await entry.task;
-        if (roots.current.get(root) !== entry) throw new Error('The file connection changed. Retry the operation.');
-        store.bind(key, context.id);
+        await withRoot(tab.server, tab.root, (id) => store.bind(key, id));
       } catch (error) {
-        if (roots.current.get(root) === entry) {
-          roots.current.delete(root);
-          store.locationFailed(key, failure(error).message);
-        }
+        if (store.get(key) === tab) store.locationFailed(key, failure(error).message);
         throw error;
       }
     },
-    [store],
+    [store, withRoot],
   );
   const retry = useCallback(
     async (key: string) => {
@@ -103,20 +130,12 @@ export function useFiles() {
     [invalidateServer, relocate, retry],
   );
   useEffect(() => {
-    const retained = store.retainedContexts();
-    for (const [root, entry] of roots.current)
+    for (const [key, entry] of roots.current)
       void entry.task.then(
-        (context) => {
-          if (retained.has(context.id) || store.retainedContexts().has(context.id) || roots.current.get(root) !== entry)
-            return;
-          roots.current.delete(root);
-          void call('file_context_close', { id: context.id }).catch(() => {
-            /* Window shutdown also releases native contexts. */
-          });
-        },
+        (context) => releaseRoot(key, entry, context.id),
         () => {},
       );
-  }, [tabs, store]);
+  }, [tabs, releaseRoot]);
   useEffect(
     () => () => {
       for (const tab of store.snapshot()) store.close(tab.key);
@@ -125,6 +144,7 @@ export function useFiles() {
           (context) => call('file_context_close', { id: context.id }).catch(() => {}),
           () => {},
         );
+      roots.current.clear();
     },
     [],
   );
@@ -157,14 +177,39 @@ export function useFiles() {
     }
   };
 
+  const select = useCallback((context: string, key: string) => {
+    setSelected((previous) => ({ ...previous, [context]: key }));
+    setDiff(null);
+  }, []);
   const open = useCallback(
     (context: string, path: string, server: string, root: string) => {
       const key = fileKey(server, root, path);
-      setSelected((previous) => ({ ...previous, [context]: key }));
-      setDiff(null);
+      select(context, key);
       return store.open({ key, context, path, server, root });
     },
-    [store],
+    [select, store],
+  );
+  const openTarget = useCallback(
+    async (
+      owner: Pick<FileContext, 'id' | 'path' | 'server'>,
+      sourceContext: string,
+      { root, path, external }: RemoteFileTarget,
+      isCurrent: () => boolean = () => true,
+    ) => {
+      const { server } = owner;
+      const key = fileKey(server, root, path);
+      const owners = within(owner.path, remotePath(root, path)) ? undefined : [owner.path];
+      const openIn = (context: string) => {
+        if (!isCurrent()) return;
+        select(owner.id, key);
+        return store.open({ key, context, server, root, path, owners });
+      };
+      const existing = store.get(key);
+      if (existing) await openIn(existing.context);
+      else if (!external && sourceContext) await openIn(sourceContext);
+      else if (isCurrent()) await withRoot(server, root, openIn);
+    },
+    [select, store, withRoot],
   );
   const write = useCallback(
     async (key: string, resolve = false) => {
@@ -248,10 +293,6 @@ export function useFiles() {
     },
     [store],
   );
-  const select = useCallback((context: string, key: string) => {
-    setSelected((previous) => ({ ...previous, [context]: key }));
-    setDiff(null);
-  }, []);
   const checkRevision = useCallback(
     async (buffer: Buffer) => {
       const { key, context, path, revision } = buffer;
@@ -359,6 +400,7 @@ export function useFiles() {
     setDiff,
     update,
     open,
+    openTarget,
     save,
     close,
     select,

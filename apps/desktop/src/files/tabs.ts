@@ -11,6 +11,7 @@ interface FileIdentity {
   server: string;
   root: string;
   path: string;
+  owners?: string[];
   locationError?: string;
   pendingMove?: string;
 }
@@ -216,7 +217,13 @@ export class FileTabs {
     new Set([...this.tabs.map((tab) => tab.context), ...[...this.requests.values()].map((request) => request.context)]);
   open = (file: FileIdentity): Promise<void> => {
     const existing = this.get(file.key);
-    if (existing) return this.requests.get(this.generations.get(file.key)!)?.task ?? Promise.resolve();
+    if (existing) {
+      if (file.owners?.some((owner) => !existing.owners?.includes(owner))) {
+        const owners = [...new Set([...(existing.owners ?? []), ...file.owners])];
+        this.publish(this.tabs.map((tab) => (tab === existing ? { ...tab, owners } : tab)));
+      }
+      return this.requests.get(this.generations.get(file.key)!)?.task ?? Promise.resolve();
+    }
     return this.load(file);
   };
   retry = (key: string): Promise<void> => {
@@ -225,16 +232,16 @@ export class FileTabs {
       ? this.load(tab)
       : Promise.resolve();
   };
-  private load({ key, context, server, root, path }: FileIdentity) {
+  private load({ key, context, server, root, path, owners }: FileIdentity) {
     const token = Symbol(key);
     const controller = new AbortController();
-    const file = { key, context, server, root, path };
+    const file = { key, context, server, root, path, owners };
     this.generations.set(key, token);
     const settle = (tab: FileTab) => {
       this.requests.delete(token);
       if (this.generations.get(key) === token) {
         this.generations.delete(key);
-        this.publish(this.tabs.map((current) => (current.key === key ? tab : current)));
+        this.publish(this.tabs.map((current) => (current.key === key ? { ...tab, owners: current.owners } : current)));
       } else {
         // A closed or moved tab may still retain its context until this read settles.
         this.publish();

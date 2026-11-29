@@ -5,6 +5,7 @@ import { call, failure, listen, operationId } from '../bridge/client';
 import type { ContentTarget } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import { EditorSkeleton } from '../files/FileLoading';
+import { remotePath, visibleIn } from '../files/context';
 import { useFiles } from '../files/useFiles';
 import { WorkspaceTools } from '../files/WorkspaceTools';
 import { useFileActions } from '../files/useFileActions';
@@ -43,7 +44,12 @@ export function ContentWindow({
     () => {},
     () => {},
   );
-  const active = files.tabs.find((file) => file.key === files.selected[selectionContext.current]) ?? files.tabs.at(-1);
+  const doc = target.document;
+  const displayContext =
+    context ??
+    (files.tabs.length ? { id: selectionContext.current, kind: 'server' as const, server, path: doc.root } : null);
+  const visible = files.tabs.filter((file) => visibleIn(displayContext, file));
+  const active = visible.find((file) => file.key === files.selected[selectionContext.current]) ?? visible.at(-1);
   const run = (task: Promise<unknown>) => void task.catch(app.report);
   useEffect(
     () =>
@@ -122,9 +128,6 @@ export function ContentWindow({
     document.addEventListener('keydown', key, true);
     return () => document.removeEventListener('keydown', key, true);
   });
-  const doc = target.document;
-  const displayContext =
-    context ?? (files.tabs.length ? { id: '', kind: 'server' as const, server, path: doc.root } : null);
   return (
     <Tooltip.Provider delayDuration={400}>
       <main className={`${styles.app} content-window`}>
@@ -133,11 +136,11 @@ export function ContentWindow({
           <div
             className="content-title"
             data-tauri-drag-region
-            title={`${server} · ${doc.root}/${active?.path ?? doc.path}`}
+            title={`${server} · ${active ? remotePath(active.root, active.path) : remotePath(doc.root, doc.path)}`}
           >
             <strong data-tauri-drag-region>{(active?.path ?? doc.path).split('/').at(-1)}</strong>
             <small data-tauri-drag-region>
-              {server} · {doc.path}
+              {server} · {active?.path ?? doc.path}
             </small>
           </div>
           <div className={styles.dragSpace} data-tauri-drag-region />
@@ -170,7 +173,7 @@ export function ContentWindow({
             onChange={(key, text) => files.update(key, { text })}
             onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}
             onPreviewView={files.setPreviewView}
-            onOpenFile={files.open}
+            onOpenFile={files.openTarget}
             onDismissConflict={(key) => files.update(key, { conflict: undefined })}
             onDiscardConflict={(key) => {
               files.discard(key);

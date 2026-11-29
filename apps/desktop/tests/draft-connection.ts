@@ -57,6 +57,8 @@ export async function draftConnection(invoke: Invoke, remote: string) {
     await expect(files.$('[role="alert"]')).toHaveText('Fixture file operation interrupted.');
     await expect($(input)).toHaveValue('Keep this draft while connecting.');
     await expect($('footer [role="status"]')).toHaveAttribute('data-state', 'attention');
+    await expect($('footer [role="status"] [title]')).toHaveAttribute('title', 'Fixture file operation interrupted.');
+    await expect($('footer [role="status"]')).toHaveText('Fixture file operation interrupted.');
     await files.$('button=Retry').click();
     const retry = await heldFile('workspace_open', remote, first);
     await choose(`${remote}/second`);

@@ -3,7 +3,7 @@ import type { Components } from 'react-markdown';
 import { failure, openLink } from '../bridge/client';
 import { MarkdownBody } from '../chat/MarkdownBody';
 import { remotePath } from './context';
-import { linkKind, workspaceFilePath } from './links';
+import { linkKind, remoteFileTarget, workspaceFilePath, type RemoteFileTarget } from './links';
 import { previewType, readPreview } from './preview';
 import type { Buffer } from './tabs';
 
@@ -64,7 +64,7 @@ interface DocumentContext {
   file: Buffer;
   base: string;
   container: React.RefObject<HTMLDivElement | null>;
-  onOpenFile: (path: string) => Promise<void>;
+  onOpenFile: (target: RemoteFileTarget) => Promise<void>;
   report: (error: unknown) => void;
 }
 const Document = createContext<DocumentContext | null>(null);
@@ -84,7 +84,7 @@ const components: Components = {
                 ?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
                 ?.scrollIntoView({ block: 'start' });
             } else if (linkKind(href) === 'web') void openLink(href).catch(report);
-            else void onOpenFile(workspaceFilePath(href, file.root, base)).catch(report);
+            else void onOpenFile(remoteFileTarget(href, file.root, base)).catch(report);
           } catch (error) {
             report(error);
           }
@@ -126,7 +126,7 @@ export function MarkdownPreview({
   report,
 }: {
   file: Buffer;
-  onOpenFile: (path: string) => Promise<void>;
+  onOpenFile: (target: RemoteFileTarget) => Promise<void>;
   report: (error: unknown) => void;
 }) {
   const text = useDeferredValue(file.text);

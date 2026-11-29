@@ -9,8 +9,15 @@ export function within(directory: string, path: string) {
 export function overlaps(a: string, b: string) {
   return within(a, b) || within(b, a);
 }
-export function visibleIn(context: FileContext | null, file: { server: string; root: string; path: string }) {
-  return Boolean(context && context.server === file.server && within(context.path, remotePath(file.root, file.path)));
+export function visibleIn(
+  context: FileContext | null,
+  file: { server: string; root: string; path: string; owners?: string[] },
+) {
+  return Boolean(
+    context &&
+    context.server === file.server &&
+    (within(context.path, remotePath(file.root, file.path)) || file.owners?.includes(context.path)),
+  );
 }
 
 export function fileUri(file: { server: string; root: string; path: string }) {

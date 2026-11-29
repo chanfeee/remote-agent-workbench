@@ -2,18 +2,80 @@ import { Tooltip } from 'radix-ui';
 import { useSyncExternalStore } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
+import { StatusBar } from '../../src/app/StatusBar';
 import { call } from '../../src/bridge/client';
-import type { CachedSession, Catalog, Goal } from '../../src/bridge/types';
+import type { CachedSession, Catalog, Environment, Goal } from '../../src/bridge/types';
 import { GoalProgress } from '../../src/chat/composer/GoalProgress';
 import { PendingMessage } from '../../src/chat/drafts/PendingMessage';
 import { DraftStore } from '../../src/chat/drafts/store';
+import { initialChat } from '../../src/chat/state';
 import { ArchivedSessions } from '../../src/settings/ArchivedSessions';
+import { opened, workspace } from './app-fixture';
 import { render } from './render';
 
 vi.mock(import('../../src/bridge/client'), async (original) => ({ ...(await original()), call: vi.fn() }));
 const invoke = vi.mocked(call);
 beforeEach(() => {
   invoke.mockReset();
+});
+
+function mountStatus({
+  appError = '',
+  fileError = '',
+  environment,
+}: {
+  appError?: string;
+  fileError?: string;
+  environment?: Environment;
+}) {
+  const chat = environment
+    ? { ...initialChat(opened.session, workspace.server, opened.settings, []), environment }
+    : undefined;
+  render(
+    <StatusBar
+      progress={{}}
+      transfers={null}
+      drafts={new DraftStore()}
+      draftKey={null}
+      busy={false}
+      ready
+      workspace={Boolean(chat)}
+      chat={chat}
+      appError={appError}
+      fileError={fileError}
+      authenticating={false}
+      report={vi.fn()}
+    />,
+  );
+  return page.getByLabelText('Workspace status').getByRole('status');
+}
+
+it.each([
+  { fileError: 'Fixture workspace could not be opened', environment: undefined },
+  { fileError: 'Fixture file connection failed', environment: { status: 'ready' } },
+  {
+    fileError: '',
+    environment: { status: 'action_required', code: 'FIXTURE_AUTH', message: 'Fixture identity needs verification' },
+  },
+] as const)('shows connection diagnostics in the status label and tooltip', async ({ fileError, environment }) => {
+  const status = mountStatus({ fileError, environment, appError: 'Unrelated fixture action failed' });
+  const message = environment?.status === 'action_required' ? environment.message : fileError;
+  await expect.element(status).toHaveAttribute('data-state', 'attention');
+  await expect.element(status.getByText(message, { exact: true })).toHaveAttribute('title', message);
+});
+
+it.each([
+  [{ status: 'ready' }, 'online', 'Ready'],
+  [
+    { status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 5000 },
+    'busy',
+    'Reconnecting · attempt 1/3 · retry in 5s',
+  ],
+  [{ status: 'recovering', reason: 'fixture recovery' }, 'busy', 'Restoring execution environment…'],
+] as const)('keeps live session status when an unrelated action fails (%j)', async (environment, tone, label) => {
+  const status = mountStatus({ environment, appError: 'Unrelated fixture action failed' });
+  await expect.element(status).toHaveAttribute('data-state', tone);
+  await expect.element(status.getByText(label, { exact: true })).toHaveAttribute('title', label);
 });
 
 const archived = (id: string, title: string, cwd: string): CachedSession => ({

@@ -8,9 +8,10 @@ import { EditorHeader } from './EditorHeader';
 import { EditorSkeleton } from './FileLoading';
 import { visibleIn } from './context';
 import type { FileTab } from './tabs';
-import type { FileChange } from './useFiles';
+import type { FileChange, useFiles } from './useFiles';
 import { ChangeView } from './ChangeView';
 const FileSurface = lazy(() => import('./FileSurface'));
+type OpenFileTarget = ReturnType<typeof useFiles>['openTarget'];
 
 export default function EditorPane({
   context,
@@ -51,7 +52,7 @@ export default function EditorPane({
   onWindow?: (key: string) => void;
   onMode: (key: string, mode: MarkdownMode, view?: EditorView) => void;
   onPreviewView: (key: string, view: PreviewView) => void;
-  onOpenFile: (context: string, path: string, server: string, root: string) => Promise<void>;
+  onOpenFile: OpenFileTarget;
 }) {
   const [downloadError, setDownloadError] = useState<{ key: string; message: string } | null>(null);
   const visible = tabs.filter((buffer) => visibleIn(context, buffer));
@@ -94,13 +95,13 @@ export default function EditorPane({
             <button onClick={() => onRetry(active.key)}>Retry</button>
           </div>
         </Empty>
-      ) : active?.status === 'ready' ? (
+      ) : active?.status === 'ready' && context ? (
         <Suspense fallback={<EditorSkeleton />}>
           <FileSurface
             key={active.key}
             onMode={onMode}
             onPreviewView={onPreviewView}
-            onOpenFile={(path) => onOpenFile(active.context, path, active.server, active.root)}
+            onOpenFile={(target) => onOpenFile(context, active.context, target)}
             active={active}
             onRetry={onRetry}
             dark={dark}

@@ -83,7 +83,8 @@ export function TransferProgressFixture() {
           busy
           ready
           workspace={false}
-          error=""
+          appError=""
+          fileError=""
           authenticating={false}
           report={report}
           progress={{

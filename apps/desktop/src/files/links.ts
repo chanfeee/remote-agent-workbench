@@ -8,49 +8,79 @@ export function conversationLinkHref(href: string): string {
   return /^[a-z][a-z\d+.-]*\.[a-z\d+.-]+:/i.test(path) && lineReference.test(path) ? `./${href}` : href;
 }
 
-export function linkKind(href: string): 'web' | 'file' | 'unsupported' {
-  if (!href || /[\x00-\x20\\]/.test(href) || href.startsWith('#') || href.startsWith('//')) return 'unsupported';
+const localTauri = /^tauri:\/\/localhost(?=\/|[?#]|$)/i;
+const invalidPath = /[\x00-\x1f\x7f\\]/;
+
+function linkProtocol(href: string): 'web' | 'file' | 'unsupported' {
+  if (!href || invalidPath.test(href) || href.includes(' ') || href.startsWith('#') || href.startsWith('//'))
+    return 'unsupported';
   if (/^https?:\/\//i.test(href)) return 'web';
-  if (/^tauri:/i.test(href)) {
-    try {
-      const url = new URL(href);
-      return url.hostname === 'localhost' && !url.username && !url.password && !url.port ? 'file' : 'unsupported';
-    } catch {
-      return 'unsupported';
-    }
-  }
+  if (localTauri.test(href)) return 'file';
   return /^[a-z][a-z\d+.-]*:/i.test(href) ? 'unsupported' : 'file';
 }
 
-// Resolve only within the conversation's remote workspace, never the WebView's
-// origin or this computer's filesystem. Decode once before checking traversal.
+export function linkKind(href: string): 'web' | 'file' | 'unsupported' {
+  const kind = linkProtocol(href);
+  try {
+    if (kind === 'file') decodeFilePath(href, false);
+    if (kind === 'web' && invalidPath.test(decodeURIComponent(href))) return 'unsupported';
+    return kind;
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export interface RemoteFileTarget {
+  root: string;
+  path: string;
+  external: boolean;
+}
+
 export function workspaceFilePath(href: string, workspace: string, base = workspace): string {
-  return resolveFilePath(href, workspace, base, false);
+  const target = remoteFileTarget(href, workspace, base);
+  if (target.external) throw new Error('This file is outside the current workspace.');
+  return target.path;
 }
 
-export function conversationFilePath(href: string, workspace: string): string {
-  return resolveFilePath(conversationLinkHref(href), workspace, workspace, true);
+export function conversationFileTarget(href: string, workspace: string): RemoteFileTarget {
+  return resolveFileTarget(conversationLinkHref(href), workspace, workspace, true);
 }
 
-function resolveFilePath(href: string, workspace: string, base: string, hasLineReference: boolean): string {
-  if (linkKind(href) !== 'file') throw new Error('This is not a supported remote file link.');
-  const encoded = /^tauri:/i.test(href) ? new URL(href).pathname : href.split(/[?#]/, 1)[0];
+export function remoteFileTarget(href: string, root: string, base = root): RemoteFileTarget {
+  return resolveFileTarget(href, root, base, false);
+}
+
+function decodeFilePath(href: string, hasLineReference: boolean): string {
+  const head = href.split(/[?#]/, 1)[0];
+  const encoded = localTauri.test(head) ? head.replace(localTauri, '') || '/' : head;
   let path: string;
+  let suffix: string;
   try {
     // Encoded colons belong to the file name. Strip the source location before decoding it.
     path = decodeURIComponent(hasLineReference ? encoded.replace(lineReference, '') : encoded);
+    suffix = decodeURIComponent(href.slice(head.length));
   } catch {
     throw new Error('The file link contains invalid URL encoding.');
   }
-  if (!path || /[\x00-\x1f\x7f\\]/.test(path)) throw new Error('The file link contains an invalid path.');
+  if (!path || invalidPath.test(path) || invalidPath.test(suffix) || path.startsWith('//'))
+    throw new Error('The file link contains an invalid path.');
+  return path;
+}
+
+function resolveFileTarget(href: string, root: string, base: string, hasLineReference: boolean): RemoteFileTarget {
+  if (linkProtocol(href) !== 'file') throw new Error('This is not a supported remote file link.');
+  const path = decodeFilePath(href, hasLineReference);
   const parts: string[] = [];
   for (const part of (path.startsWith('/') ? path : `${base}/${path}`).split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') parts.pop();
     else parts.push(part);
   }
-  const relative = relativePath(workspace, `/${parts.join('/')}`);
-  if (relative === undefined) throw new Error('This file is outside the current conversation workspace.');
-  if (!relative) throw new Error('This link points to the workspace directory, not a file.');
-  return relative;
+  const relative = relativePath(root, `/${parts.join('/')}`);
+  if (!parts.length) throw new Error('This link points to a directory, not a file.');
+  if (relative === '') throw new Error('This link points to the workspace directory, not a file.');
+  if (/(?:^|\/)\.{1,2}$|\/$/.test(path)) throw new Error('This link points to a directory, not a file.');
+  if (relative !== undefined) return { root, path: relative, external: false };
+  const name = parts.pop()!;
+  return { root: `/${parts.join('/')}`, path: name, external: true };
 }

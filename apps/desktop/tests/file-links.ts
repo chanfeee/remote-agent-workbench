@@ -5,6 +5,8 @@ declare global {
   interface Window {
     linkFixture: {
       reads: { context: string; path: string }[];
+      roots: { server: string; path: string }[];
+      closed: string[];
       external: string[];
       release?: () => void;
       restore: () => void;
@@ -18,6 +20,8 @@ export async function fileLinks() {
     const original = window.fetch;
     const state = (window.linkFixture = {
       reads: [],
+      roots: [],
+      closed: [],
       external: [],
       restore: () => {
         window.fetch = original;
@@ -30,13 +34,23 @@ export async function fileLinks() {
       );
       if (
         (url.protocol !== 'ipc:' && url.origin !== 'http://ipc.localhost') ||
-        !['/workspace_open', '/file_read', '/external_link'].includes(url.pathname)
+        !['/workspace_open', '/file_read', '/external_link', '/file_context_open', '/file_context_close'].includes(
+          url.pathname,
+        )
       )
         return original.call(window, input, init);
       const args = JSON.parse(init!.body as string);
       let result: unknown = null;
       let failed = false;
-      if (url.pathname === '/workspace_open') result = { id: args.server, server: args.server, path: args.path };
+      if (url.pathname === '/workspace_open') {
+        const id = args.path.endsWith('/sibling') ? 'sibling' : args.server;
+        result = { id, server: args.server, path: args.path };
+      }
+      if (url.pathname === '/file_context_open') {
+        state.roots.push({ server: args.server, path: args.path });
+        result = { id: 'external-files', server: args.server, path: args.path, kind: 'server' };
+      }
+      if (url.pathname === '/file_context_close') state.closed.push(args.id);
       if (url.pathname === '/external_link') state.external.push(args.url);
       if (url.pathname === '/file_read') {
         state.reads.push(args);
@@ -73,8 +87,24 @@ export async function fileLinks() {
     await $('a=Encoded').click();
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/中文\sfile\.md/));
     await $('a=Outside').click();
-    await expect($('#link-error')).toHaveText('This file is outside the current conversation workspace.');
-    expect(await browser.execute(() => window.linkFixture.reads.length)).toBe(2);
+    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external-files:\sprivate\.md/));
+    await enterEditorText('external draft');
+    await $('a=Outside with line').click();
+    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('external draft'));
+    expect(await browser.execute(() => window.linkFixture.roots)).toEqual([{ server: 'alpha', path: '/home/fixture' }]);
+    await $('button=Open sibling').click();
+    await expect($('#link-session')).toHaveText('sibling');
+    await expect($('button[role="tab"][title$="/private.md"]')).not.toExist();
+    await $('button=Open alpha').click();
+    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('external draft'));
+    await $('button[aria-label="Close private.md"]').click();
+    await browser.waitUntil(() => browser.execute(() => window.linkFixture.closed.includes('external-files')));
+    await $('a=Root directory').click();
+    await expect($('#link-error')).toHaveText('This link points to a directory, not a file.');
+    await $('a=Workspace directory').click();
+    await expect($('#link-error')).toHaveText('This link points to the workspace directory, not a file.');
+    for (const link of ['Local URL', 'Script URL', 'Other Tauri']) await expect($(`a=${link}`)).not.toExist();
+    expect(await browser.execute(() => window.linkFixture.reads.length)).toBe(3);
     await $('a=Website').click();
     expect(await browser.execute(() => window.linkFixture.external)).toEqual(['https://example.com/reference']);
     await $('a=Missing').click();

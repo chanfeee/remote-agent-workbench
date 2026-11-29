@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo } from 'react';
 import { ErrorText } from '../ui/controls';
 import { MarkdownPreview } from './MarkdownPreview';
+import type { RemoteFileTarget } from './links';
 import { parseNotebook } from './notebook';
 import type { Buffer } from './tabs';
 
@@ -10,7 +11,7 @@ export default function NotebookPreview({
   report,
 }: {
   file: Buffer;
-  onOpenFile: (path: string) => Promise<void>;
+  onOpenFile: (target: RemoteFileTarget) => Promise<void>;
   report: (error: unknown) => void;
 }) {
   const source = useDeferredValue(file.text);

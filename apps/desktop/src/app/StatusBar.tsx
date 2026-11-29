@@ -6,8 +6,14 @@ import type { Progress } from '../bridge/types';
 import type { DraftStore } from '../chat/drafts/store';
 import type { ChatSummary } from '../chat/store';
 import { IconButton } from '../ui/controls';
-import { contextStatus, operationStatus, type Status } from './status';
+import { contextStatus, errorStatus, operationStatus, type Status } from './status';
 import styles from './StatusBar.module.css';
+
+const draftProgress = {
+  connecting: { label: 'Preparing session…', tone: 'busy' },
+  settings: { label: 'Applying session settings…', tone: 'busy' },
+  submitting: { label: 'Sending first message…', tone: 'busy' },
+} as const;
 
 export function StatusBar({
   progress,
@@ -17,11 +23,13 @@ export function StatusBar({
   draftKey,
   busy,
   openingPhase,
+  openingError,
   ready,
   workspace,
   serverFiles,
   chat,
-  error,
+  appError,
+  fileError,
   authenticating,
   report,
 }: {
@@ -32,19 +40,21 @@ export function StatusBar({
   draftKey: string | null;
   busy: boolean;
   openingPhase?: 'opening' | 'history' | 'failed';
+  openingError?: string | null;
   ready: boolean;
   workspace: boolean;
   serverFiles?: boolean;
   chat?: ChatSummary;
-  error: string;
+  appError: string;
+  fileError: string;
   authenticating: boolean;
   report: (error: unknown) => void;
 }) {
-  const phase = useSyncExternalStore(
+  const draftStatus = useSyncExternalStore(
     useCallback((listener) => (draftKey ? drafts.subscribe(draftKey, listener) : () => {}), [drafts, draftKey]),
     useCallback(() => {
       const draft = draftKey ? drafts.get(draftKey) : null;
-      return draft?.preparing ? draft.phase : draft?.error ? 'failed' : null;
+      return draft?.preparing ? draftProgress[draft.phase] : (draft?.error ?? null);
     }, [drafts, draftKey]),
   );
   // Updating an existing operation preserves its insertion order.
@@ -56,30 +66,23 @@ export function StatusBar({
     : transfer
       ? { label: transfer.label, tone: 'busy' }
       : openingPhase
-        ? {
-            label: {
-              opening: 'Opening conversation…',
-              history: 'Loading conversation history…',
-              failed: 'Conversation could not be loaded',
-            }[openingPhase],
-            tone: openingPhase === 'failed' ? 'attention' : 'busy',
-          }
-        : phase
-          ? {
-              label: {
-                connecting: 'Preparing session…',
-                settings: 'Applying session settings…',
-                submitting: 'Sending first message…',
-                failed: 'Message not sent',
-              }[phase],
-              tone: phase === 'failed' ? 'attention' : 'busy',
+        ? openingPhase === 'failed'
+          ? errorStatus(openingError || 'Conversation could not be loaded')
+          : {
+              label: openingPhase === 'opening' ? 'Opening conversation…' : 'Loading conversation history…',
+              tone: 'busy',
             }
+        : draftStatus
+          ? typeof draftStatus === 'string'
+            ? errorStatus(draftStatus)
+            : draftStatus
           : contextStatus({
               ready,
               busy,
               workspace,
               serverFiles,
-              error,
+              appError,
+              fileError,
               closed: chat?.closed,
               environment: chat?.environment,
             });
@@ -90,7 +93,7 @@ export function StatusBar({
           aria-hidden="true"
           className={status.tone === 'busy' ? 'pulse' : `status-dot ${status.tone === 'online' ? 'online' : ''}`}
         />
-        <span className={styles.label} title={status.label}>
+        <span className={styles.label} title={status.detail ?? status.label}>
           {status.label}
         </span>
       </div>

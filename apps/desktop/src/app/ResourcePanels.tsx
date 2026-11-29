@@ -14,7 +14,7 @@ interface Props {
   files: Pick<
     ReturnType<typeof useFiles>,
     | 'tabs'
-    | 'open'
+    | 'openTarget'
     | 'setPreviewView'
     | 'selected'
     | 'diff'
@@ -71,7 +71,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
               onSave={(key, resolve) => run(fileActions.save(key, resolve))}
               onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}
               onPreviewView={files.setPreviewView}
-              onOpenFile={files.open}
+              onOpenFile={files.openTarget}
               onChange={(key, text) => files.update(key, { text })}
               onHide={() => app.changePreferences({ editor_visible: false })}
               onCloseDiff={() => files.setDiff(null)}

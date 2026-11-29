@@ -62,24 +62,27 @@ it('loads a local image fixture and preserves fit, zoom and actual-size choices'
   await expect.element(fit).toHaveAttribute('aria-pressed', 'true');
 });
 
-it('reads Markdown images and file links relative to the fixture workspace and reports links outside it', async () => {
+it('resolves clicked Markdown links across roots while keeping image reads within the workspace', async () => {
   invoke.mockResolvedValue(previewSvg.buffer);
   const report = vi.fn();
   const openFile = vi.fn().mockResolvedValue(undefined);
-  render(<MarkdownPreview file={note} onOpenFile={openFile} report={report} />);
+  const file = { ...note, text: `${note.text}\n![Outside diagram](../../diagram.svg)` };
+  render(<MarkdownPreview file={file} onOpenFile={openFile} report={report} />);
   await expect.element(page.getByRole('img', { name: 'Diagram' })).toBeVisible();
   expect(invoke).toHaveBeenCalledWith('file_preview_read', {
     context: identity.context,
     path: 'notes/diagram.svg',
     operationId: expect.any(String),
   });
+  await expect
+    .element(page.getByText('Outside diagram', { exact: true }))
+    .toHaveAttribute('title', expect.stringContaining('outside'));
+  expect(invoke).toHaveBeenCalledTimes(1);
   await page.getByRole('link', { name: 'Next' }).click();
-  expect(openFile).toHaveBeenCalledExactlyOnceWith('notes/next.md');
+  expect(openFile).toHaveBeenCalledExactlyOnceWith({ root: note.root, path: 'notes/next.md', external: false });
   await page.getByRole('link', { name: 'Outside' }).click();
-  expect(report).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ message: expect.stringMatching(/outside/i) }),
-  );
-  expect(openFile).toHaveBeenCalledTimes(1);
+  expect(openFile).toHaveBeenLastCalledWith({ root: '/', path: 'private.md', external: true });
+  expect(report).not.toHaveBeenCalled();
 });
 
 it('shows a PDF page, navigation bounds, zoom and fit-width controls using synthetic bytes', async () => {

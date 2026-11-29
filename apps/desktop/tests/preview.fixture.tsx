@@ -76,7 +76,7 @@ export function PreviewFixture({ app }: { app: Pick<ReturnType<typeof useApplica
           onChange={(key, text) => files.update(key, { text })}
           onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}
           onPreviewView={files.setPreviewView}
-          onOpenFile={files.open}
+          onOpenFile={files.openTarget}
           onDismissConflict={(key) => files.update(key, { conflict: undefined })}
           onDiscardConflict={files.discard}
         />
