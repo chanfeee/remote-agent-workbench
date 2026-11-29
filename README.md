@@ -1,12 +1,14 @@
+English | [简体中文](README.zh-CN.md)
+
 <p align="center">
   <img src="apps/desktop/src-tauri/icons/icon.png" width="96" alt="RAW logo">
 </p>
 <h1 align="center">RAW</h1>
 <p align="center"><strong>Local Codex. Remote execution.</strong></p>
 <p align="center">
-  <a href="https://github.com/touale/remote-codex/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/touale/remote-codex/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
-  <a href="https://github.com/touale/remote-codex/releases/latest"><img src="https://img.shields.io/github/v/release/touale/remote-codex?label=Release&amp;style=flat" height="20" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/touale/remote-codex?label=License&amp;style=flat" height="20" alt="License"></a>
+  <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
+  <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="License"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%20x64-555555?style=flat" height="20" alt="Platform: macOS ARM64 and Windows x64"></a>
 </p>
 
@@ -16,19 +18,23 @@ remain local, while project files and command execution reside on the remote ser
 Saved servers and sessions are shared between the desktop application and CLI.
 
 <p align="center">
-  <a href="https://github.com/touale/remote-codex/releases">Download</a> ·
+  <a href="https://github.com/chanfeee/remote-agent-workbench/releases">Download</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#usage">Usage</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
 ## Features
 
-- **Workspaces and sessions:** manage remote servers, workspaces, and conversations across the desktop app and CLI.
-- **Files and terminals:** edit and compare files, transfer folders, and work in integrated remote terminals.
-- **Planning and goals:** revise plans and continue persistent goals with optional token budgets.
-- **Skills and MCP:** optionally sync local Skills and run MCP servers locally or remotely.
-- **Connection recovery:** reconnect automatically and restore sessions after execution environment interruptions.
+See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
+
+- **Workspaces and sessions.** Manage workspaces across multiple servers and edit saved servers in Desktop. Pin, search, fork, and export conversations. Opt in to atomically push or pull session history and reconnect imported sessions to local workspaces.
+- **Files, search, Git, and terminals.** Edit and compare remote files, transfer folders, and search for files or text in a workspace. Browse Git Changes and open files from diffs. Open files outside a workspace on the same server, with access scoped to each file's parent directory. Use rich previews, attach files in the Composer, complete references with `@`, and search output in integrated remote terminals.
+- **Background jobs, planning, and goals.** Use the persistent Jobs drawer to page through background jobs and cancel them. Choose the Fast service tier, set reasoning effort in Plan mode, route work to subagents, and approve file access while responses stream. Revise plans and continue persistent goals with optional token budgets.
+- **Extensions, Skills, and MCP.** Discover remote Skills and scoped rules, and optionally sync local Codex Skills to a server. Layer MCP configuration from local, remote user, and workspace settings, with support for HTTP/SSE and stdio transports.
+- **SSH, clusters, and reliability.** On macOS, use standard `~/.ssh/config` and SSH agent authentication with RAW-managed OpenSSH `ControlMaster` connections. Set environment passthrough presets for cluster workloads or configure Bubblewrap in Desktop. Shared cluster filesystems benefit from atomic deployment and host-local sockets and locks. RAW reconnects automatically, restores sessions after interruptions, and shows SSH diagnostics in the desktop status bar.
+- **Localization.** Choose English or Simplified Chinese in **Settings → General → Language**.
 
 <table align="center">
   <tr>
@@ -75,21 +81,21 @@ Saved servers and sessions are shared between the desktop application and CLI.
 
 ### Prebuilt binaries
 
-Get the latest release from [GitHub Releases](https://github.com/touale/remote-codex/releases).
+Get the latest release from [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases).
 
 #### macOS desktop app
 
-Download [remote-codex-app-macos-arm64.dmg](https://github.com/touale/remote-codex/releases/latest/download/remote-codex-app-macos-arm64.dmg),
+Download [remote-codex-app-macos-arm64.dmg](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-app-macos-arm64.dmg),
 open it, and drag **RAW** into **Applications**.
 
 #### macOS CLI
 
-Download [remote-codex-cli-macos-arm64.tar.gz](https://github.com/touale/remote-codex/releases/latest/download/remote-codex-cli-macos-arm64.tar.gz).
+Download [remote-codex-cli-macos-arm64.tar.gz](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-cli-macos-arm64.tar.gz).
 Alternatively, use `wget`:
 
 ```sh
 wget -O remote-codex-cli-macos-arm64.tar.gz \
-  https://github.com/touale/remote-codex/releases/latest/download/remote-codex-cli-macos-arm64.tar.gz
+  https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-cli-macos-arm64.tar.gz
 ```
 
 In the download directory, extract and install:
@@ -108,18 +114,20 @@ export PATH="$HOME/.local/bin:$PATH"
 
 #### Windows
 
-Download **remote-codex-app-windows-x64.exe** from [GitHub Releases](https://github.com/touale/remote-codex/releases/latest) and run the per-user installer.
+Download **remote-codex-app-windows-x64.exe** from [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases/latest) and run the per-user installer.
 For the CLI, extract **remote-codex-cli-windows-x64.zip** and add its directory to the user PATH, then open a new terminal:
 
 ```powershell
 remote-codex --help
 ```
 
-The Windows release supports passwords and RSA/Ed25519 keys, including encrypted keys,
-and basic `Host`, `HostName`, `User`, `Port`, and `IdentityFile` SSH configuration.
-ProxyJump, ProxyCommand, SSH agents, hardware keys, MFA, and SSH host certificates
-are not supported by the Windows backend. Unsupported configuration produces an explicit error.
-The initial Windows installer is not Authenticode signed; update packages use the project's update signature.
+The Windows SSH backend supports passwords, RSA and Ed25519 keys (including
+encrypted private keys), and keyboard-interactive authentication, including
+two-factor prompts offered by the server. It accepts basic `Host`, `HostName`,
+`User`, `Port`, and `IdentityFile` directives and reports unsupported configuration
+with an explicit error. The backend does not support `ProxyJump`, `ProxyCommand`,
+SSH agents, hardware keys, or SSH host certificates. The initial Windows installer
+is unsigned by Authenticode. Update packages use the project's update signature.
 
 ### Build from source
 
@@ -159,7 +167,7 @@ To resume a conversation, click its session in the sidebar.
 Add a server and start a session, replacing the example host and workspace path:
 
 ```sh
-remote-codex server add -n dev --addr developer@host -p 22
+remote-codex server add -n dev --addr developer@dev.example -p 22
 remote-codex -n dev --path /workspace/project
 ```
 
@@ -198,7 +206,7 @@ in **Add server** or **Server settings**. In the CLI:
 
 ```sh
 # Set the path before the first connection and package setup.
-remote-codex server add -n dev --addr developer@host --remote-codex /shared/bin/codex
+remote-codex server add -n dev --addr developer@dev.example --remote-codex /shared/bin/codex
 
 # Change the path for an existing server, or restore automatic installation.
 remote-codex config set execution.codex_path /shared/bin/codex -n dev
@@ -256,7 +264,7 @@ or its official execution package is unavailable, Remote Codex reports an error.
 
 - **Codex history:** `~/.codex` by default, or the directory specified by `CODEX_HOME`. Codex manages its own login credentials locally.
 - **Saved servers, workspace and session indexes, and caches:** `~/Library/Application Support/remote-codex` on macOS or `%LOCALAPPDATA%\remote-codex` on Windows, unless a custom data directory is configured.
-- **Saved SSH passwords:** macOS Keychain or Windows Credential Manager.
+- **Saved SSH passwords.** The CLI command `remote-codex server auth` saves SSH passwords in macOS Keychain or Windows Credential Manager. Desktop prompts interactively when SSH requires a password and never reads or saves SSH passwords in either credential store.
 
 Project files are accessed on the remote server. Conversation history can include
 remote file contents and command output; local history is not limited to chat text.
@@ -272,9 +280,10 @@ the session can be restored, but the original running processes cannot survive.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for source builds, development setup, project
 structure, and validation. Report reproducible problems through
-[Issues](https://github.com/touale/remote-codex/issues) and submit changes through
-[Pull requests](https://github.com/touale/remote-codex/pulls).
+[Issues](https://github.com/chanfeee/remote-agent-workbench/issues) and submit changes through
+[Pull requests](https://github.com/chanfeee/remote-agent-workbench/pulls).
 
 ## License
 
-[MIT](LICENSE) © 2026 Touale. Third-party dependencies retain their own licenses.
+[MIT](LICENSE) © 2026 Touale. This project builds on [touale/remote-codex](https://github.com/touale/remote-codex).
+Third-party dependencies retain their own licenses.
