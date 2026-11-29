@@ -90,13 +90,13 @@ export async function fileLinks() {
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external-files:\sprivate\.md/));
     await enterEditorText('external draft');
     await $('a=Outside with line').click();
-    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('external draft'));
+    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external\s+draft/));
     expect(await browser.execute(() => window.linkFixture.roots)).toEqual([{ server: 'alpha', path: '/home/fixture' }]);
     await $('button=Open sibling').click();
     await expect($('#link-session')).toHaveText('sibling');
     await expect($('button[role="tab"][title$="/private.md"]')).not.toExist();
     await $('button=Open alpha').click();
-    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('external draft'));
+    await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external\s+draft/));
     await $('button[aria-label="Close private.md"]').click();
     await browser.waitUntil(() => browser.execute(() => window.linkFixture.closed.includes('external-files')));
     await $('a=Root directory').click();

@@ -17,6 +17,7 @@ describe('RAW desktop', () => {
   );
   it('removes traffic light spacing only while each native window is fullscreen', fullscreenTitlebar);
   it('offers RAW update settings without connecting a server', async () => {
+    const label = await browser.getWindowHandle();
     await $('button=Settings').waitForDisplayed();
     await $('button=Settings').click();
     await $('button=Updates').click();
@@ -26,19 +27,13 @@ describe('RAW desktop', () => {
     await $('#update-mode').click();
     await $('[role="option"]=Check manually').click();
     await expect($('#update-mode')).toHaveText('Check manually');
-    await browser.waitUntil(
-      async () =>
-        (await browser.tauri.execute(async ({ core }) => (await core.invoke('update_status')) as { mode: string }))
-          .mode === 'manual',
-    );
+    expect((await invokeWindow<UpdateSnapshot>(label, 'update_status')).mode).toBe('manual');
     await $('[role=dialog] button[aria-label=Close]').click();
     await $('button=Settings').click();
     await $('button=Updates').click();
     await expect($('#update-mode')).toHaveText('Check manually');
     await browser.saveScreenshot(artifactPath('updates.png'));
-    await browser.tauri.execute(async ({ core }) => {
-      await core.invoke('update_configure', { mode: 'notify' });
-    });
+    await invokeWindow<UpdateSnapshot>(label, 'update_configure', { mode: 'notify' });
     await expect($('#update-mode')).toHaveText('Check automatically');
     await $('[role=dialog] button[aria-label=Close]').click();
   });
@@ -130,6 +125,7 @@ describe('RAW desktop', () => {
     const label = await browser.getWindowHandle();
     await $('button=Settings').click();
     await $('button=Updates').click();
+    await $('button=Check for Updates').waitForEnabled();
     await $('button=Check for Updates').click();
     const prompt = $('h2=Update available');
     await prompt.waitForDisplayed();

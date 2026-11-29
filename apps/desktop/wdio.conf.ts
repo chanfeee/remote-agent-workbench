@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { browser } from '@wdio/globals';
 import { artifactPath } from './tests/e2e-artifacts';
+import { invokeWindow } from './tests/invoke';
 
 const e2eDir = fileURLToPath(new URL('../../.artifacts/test/desktop-e2e/', import.meta.url));
 const runs = path.join(e2eDir, 'runs');
@@ -19,7 +20,8 @@ const artifacts = path.join(run, 'reports');
 fs.mkdirSync(artifacts, { recursive: true });
 process.env.REMOTE_CODEX_E2E_ARTIFACTS = artifacts;
 process.env.REMOTE_CODEX_DATA_DIR = path.join(root, 'state');
-process.env.REMOTE_CODEX_DESKTOP_STATE_DIR = path.join(root, 'preferences');
+const preferences = path.join(root, 'preferences');
+process.env.REMOTE_CODEX_DESKTOP_STATE_DIR = preferences;
 process.env.CODEX_HOME = path.join(root, 'codex');
 process.env.REMOTE_CODEX_SSH_HOME = path.join(run, 'ssh-profile');
 const sshConfig = path.join(process.env.REMOTE_CODEX_SSH_HOME, '.ssh', 'config');
@@ -60,6 +62,19 @@ export const config = {
   connectionRetryTimeout: 30000,
   connectionRetryCount: 0,
   mochaOpts: { timeout: 45000 },
+  onPrepare: () => {
+    // The specs use English labels even when WKWebView inherits a different system language.
+    fs.mkdirSync(preferences, { recursive: true });
+    const file = path.join(preferences, 'app-preferences.json');
+    if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ language: 'en' }));
+  },
+  beforeTest: async () => {
+    if (process.platform !== 'darwin') return;
+    // WebDriver selects a WebView without necessarily bringing its native window forward.
+    const label = await browser.getWindowHandle();
+    await invokeWindow(label, 'plugin:window|set_focus', { label });
+    await browser.waitUntil(() => browser.execute(() => !document.hidden));
+  },
   afterTest: async (test: { title: string }, _context: unknown, result: { passed: boolean }) => {
     if (result.passed) return;
     const name = test.title.replace(/[^a-z0-9]+/gi, '-').slice(0, 80);
