@@ -92,9 +92,13 @@ impl Recipe {
         progress(PrepareEvent::Stage(PrepareStage::ConnectExecution));
         let approvals = Arc::new(approvals::Approvals::default());
         let permissions = Arc::new(permissions::Permissions::default());
+        // An older sandboxed session still needs remote sandbox checks even
+        // when the latest server default permits unrestricted execution.
+        let require_sandbox =
+            self.mode == "sandboxed" && execution_mode(&self.config)? == "unrestricted";
         let bridge = Bridge::start(
             remote.clone(),
-            self.revision,
+            (self.revision, require_sandbox),
             runtime,
             mcp.commands,
             approvals.clone(),

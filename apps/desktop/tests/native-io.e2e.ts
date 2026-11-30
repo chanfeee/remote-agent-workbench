@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import type { FileContext, Transfer } from '../src/bridge/files';
-import type { SessionSnapshot, TextFile } from '../src/bridge/types';
+import type { ConfigReport, HistoryPage, SessionOpened, SessionSnapshot, TextFile } from '../src/bridge/types';
 import { closeContentTestWindow, contentWindows } from './content-windows';
 import { invokeWindow } from './invoke';
 import { loopbackSsh } from './loopback-ssh';
@@ -112,7 +112,7 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
 
   const codex = process.env.REMOTE_CODEX_E2E_CODEX;
   if (codex) {
-    it('automatically restores the selected conversation after an SSH disconnect and retains its draft', async function () {
+    it('restores a conversation after an SSH disconnect and a server default permission change', async function () {
       this.timeout(90000);
       let requests = 0;
       const reply = 'Fixture conversation is ready.';
@@ -201,6 +201,52 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         await expect(input).toHaveValue('Unsent draft across the fixture outage');
         await expect($('.messages')).toHaveText(expect.stringContaining(reply));
         expect(requests).toBe(1);
+
+        const setMode = async (mode: 'sandboxed' | 'unrestricted') => {
+          const report = await invokeWindow<ConfigReport>(windowLabel, 'server_config', { name: server });
+          await invokeWindow(windowLabel, 'server_config', {
+            name: server,
+            updates: [['execution.mode', mode]],
+            revision: report.saved_revision,
+          });
+        };
+        const open = (resume: string | null) =>
+          invokeWindow<SessionOpened>(windowLabel, 'session_open', {
+            operationId: crypto.randomUUID(),
+            input: { server, path: ssh.workspace, resume, takeover: false },
+          });
+        const history = (sessionId: string) =>
+          invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
+        await invokeWindow(windowLabel, 'session_close', { id });
+        await setMode('unrestricted');
+        try {
+          const reopened = await open(id);
+          expect(reopened).toMatchObject({
+            status: 'open',
+            has_history: true,
+            session: { id },
+            settings: { full_access: false },
+          });
+          expect((await history(id)).turns[0]?.items).toContainEqual(expect.objectContaining({ text: reply }));
+          expect(requests).toBe(1);
+
+          const fresh = await open(null);
+          if (fresh.status !== 'open') throw new Error('Unexpected trust prompt in fixture workspace');
+          try {
+            expect(fresh.settings.full_access).toBe(true);
+            expect(fresh.session.id).not.toBe(id);
+          } finally {
+            await invokeWindow(windowLabel, 'session_close', { id: fresh.session.id });
+          }
+          await invokeWindow(windowLabel, 'session_action', {
+            id,
+            action: { action: 'submit', text: 'Continue the existing fixture conversation.' },
+          });
+          await browser.waitUntil(async () => requests === 2 && (await snapshot()).turn === null);
+          expect((await history(id)).turns).toHaveLength(2);
+        } finally {
+          await setMode('sandboxed');
+        }
       } finally {
         try {
           if (id) await invokeWindow(windowLabel, 'session_close', { id });

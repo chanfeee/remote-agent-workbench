@@ -110,6 +110,67 @@ done
 }
 
 #[tokio::test]
+async fn a_resumed_sandboxed_channel_can_restrict_an_unrestricted_default() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let program = fixture_executor(root.path())?;
+    let service = Service::open(&root.path().join("state")).await?;
+    let socket = root.path().join("peer.sock");
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let task = tokio::spawn(service.clone().serve(listener));
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        call(
+            &service,
+            Request::Configure(RemoteConfig {
+                revision: 2,
+                values: BTreeMap::from([("execution.mode".into(), "unrestricted".into())]),
+            }),
+        )
+        .await?;
+        let runtime = support::runtime(root.path(), &program)?;
+        let sandboxed = |channel: &str| Request::OpenSandboxedExecution {
+            channel: channel.into(),
+            runtime: runtime.clone(),
+            revision: 2,
+            mcp: vec![],
+        };
+        for require_sandbox in [true, false] {
+            let channel = uuid::Uuid::new_v4().to_string();
+            let request = if require_sandbox {
+                sandboxed(&channel)
+            } else {
+                Request::OpenExecution {
+                    channel: channel.clone(),
+                    runtime: runtime.clone(),
+                    revision: 2,
+                    mcp: vec![],
+                }
+            };
+            call(&service, request).await?;
+            let mut peer = Peer::attach(&socket, &service.store.identity, &channel, 0).await?;
+            let write = peer.call("fs/writeFile", json!({})).await;
+            if require_sandbox {
+                assert!(write.is_err_and(|error| error.to_string().contains("SANDBOX_REQUIRED")));
+                peer.call(
+                    "fs/writeFile",
+                    json!({"sandbox":{"permissions":{"type":"managed","file_system":{"type":"restricted"}}}}),
+                )
+                .await?;
+            } else {
+                write?;
+                assert!(call(&service, sandboxed(&channel))
+                    .await
+                    .is_err_and(|error| error.code == "EXECUTION_CONFLICT"));
+            }
+        }
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await;
+    service.shutdown().await;
+    task.abort();
+    result?
+}
+
+#[tokio::test]
 async fn cancel_job_terminates_a_live_process_and_retains_its_output() -> TestResult {
     let root = tempfile::tempdir()?;
     let program = fixture_executor(root.path())?;

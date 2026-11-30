@@ -2,7 +2,7 @@ mod relay;
 
 use super::Remote;
 use crate::{ClientError, Result};
-use remote_codex_protocol::{MAX_FRAME, Request};
+use remote_codex_protocol::{Fault, MAX_FRAME, Request, SANDBOXED_CHANNEL_CAPABILITY};
 use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::watch};
 use tokio_tungstenite::{
@@ -26,13 +26,26 @@ pub(crate) struct Bridge {
 impl Bridge {
     pub(crate) async fn start(
         remote: Arc<Remote>,
-        revision: i64,
+        (revision, require_sandbox): (i64, bool),
         runtime: remote_codex_protocol::ExecutionRuntime,
         mcp: Vec<remote_codex_protocol::ExecutionCommand>,
         approvals: Arc<crate::local::approvals::Approvals>,
         permissions: Arc<crate::local::permissions::Permissions>,
         recovery: Arc<super::recovery::Recovery>,
     ) -> Result<Self> {
+        if require_sandbox
+            && !remote
+                .identity
+                .capabilities
+                .iter()
+                .any(|capability| capability == SANDBOXED_CHANNEL_CAPABILITY)
+        {
+            return Err(Fault::new(
+                "SERVICE_UPDATE_REQUIRED",
+                "update the remote execution service to resume this session with its saved sandbox",
+            )
+            .into());
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let capability = format!(
             "/{}{}",
@@ -41,14 +54,22 @@ impl Bridge {
         );
         let url = format!("ws://{}{}", listener.local_addr()?, capability);
         let channel = uuid::Uuid::new_v4().to_string();
-        remote
-            .call(Request::OpenExecution {
+        let request = if require_sandbox {
+            Request::OpenSandboxedExecution {
                 channel: channel.clone(),
                 revision,
                 runtime,
                 mcp,
-            })
-            .await?;
+            }
+        } else {
+            Request::OpenExecution {
+                channel: channel.clone(),
+                revision,
+                runtime,
+                mcp,
+            }
+        };
+        remote.call(request).await?;
         let (stop, mut stopped) = watch::channel(false);
         let connection = remote.clone();
         let id = channel.clone();

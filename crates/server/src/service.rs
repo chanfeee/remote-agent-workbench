@@ -115,6 +115,7 @@ impl Service {
                     remote_codex_protocol::transfer::CAPABILITY.into(),
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
+                    remote_codex_protocol::SANDBOXED_CHANNEL_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
                     remote_codex_protocol::UPDATE_FENCE_CAPABILITY.into(),
                     remote_codex_protocol::CLUSTER_STORAGE_CAPABILITY.into(),
@@ -237,7 +238,15 @@ impl Service {
                 runtime: selected,
                 revision,
                 mcp,
+            }
+            | Request::OpenSandboxedExecution {
+                channel,
+                runtime: selected,
+                revision,
+                mcp,
             } => {
+                let require_sandbox =
+                    matches!(&call.request, Request::OpenSandboxedExecution { .. });
                 uuid::Uuid::parse_str(channel)
                     .map_err(|_| Fault::new("INVALID_EXECUTION", "invalid execution identity"))?;
                 let mut executions = self.executions.lock().await;
@@ -251,10 +260,12 @@ impl Service {
                         ));
                     }
                     if let Some(execution) = executions.get(channel) {
-                        if execution.runtime != *selected {
+                        if execution.runtime != *selected
+                            || (require_sandbox && execution.unrestricted)
+                        {
                             return Err(Fault::new(
                                 "EXECUTION_CONFLICT",
-                                "execution channel already uses another runtime",
+                                "execution channel already uses different runtime settings",
                             ));
                         }
                         return Ok(json!({"channel":channel}));
@@ -283,6 +294,7 @@ impl Service {
                 {
                     return Err(Fault::new("INVALID_MCP", "invalid authorized MCP command"));
                 }
+                runtime.unrestricted &= !require_sandbox;
                 runtime.mcp = mcp.clone();
                 let execution = Execution::start(
                     &self.root,

@@ -150,6 +150,7 @@ impl LocalRuntime {
                 crate::config::ConfigKey::Background
                     | crate::config::ConfigKey::DisconnectGraceSeconds
                     | crate::config::ConfigKey::ReconnectMaxAttempts
+                    | crate::config::ConfigKey::ExecutionMode
             ) {
                 continue;
             }
@@ -165,6 +166,7 @@ impl LocalRuntime {
         self.remote.synchronize(&self.store).await?;
         let mut recipe = self.recipe.clone();
         recipe.revision = snapshot.revision.saved;
+        recipe.config = snapshot.effective;
         let mut generation = recipe
             .open(
                 self.remote.clone(),

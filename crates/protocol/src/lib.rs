@@ -19,6 +19,7 @@ pub use skills::*;
 pub const VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const BACKGROUND_JOBS_CAPABILITY: &str = "background-jobs-v1";
+pub const SANDBOXED_CHANNEL_CAPABILITY: &str = "sandboxed-execution-channel-v1";
 
 #[derive(Serialize, Deserialize)]
 pub struct Call {
@@ -91,6 +92,13 @@ pub enum Request {
         digest: String,
     },
     OpenExecution {
+        channel: String,
+        runtime: ExecutionRuntime,
+        revision: i64,
+        mcp: Vec<ExecutionCommand>,
+    },
+    /// Keep sandbox checks enabled for this channel under an unrestricted default.
+    OpenSandboxedExecution {
         channel: String,
         runtime: ExecutionRuntime,
         revision: i64,

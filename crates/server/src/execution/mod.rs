@@ -37,6 +37,7 @@ pub(crate) enum Input {
 
 pub(crate) struct Execution {
     pub(crate) runtime: remote_codex_protocol::ExecutionRuntime,
+    pub(crate) unrestricted: bool,
     sender: mpsc::Sender<Input>,
     pub(crate) changed: Notify,
     pub(crate) alive: AtomicBool,
@@ -77,6 +78,7 @@ impl Execution {
         let (sender, receiver) = mpsc::channel(64);
         let execution = Arc::new(Self {
             runtime: selected.clone(),
+            unrestricted: runtime.unrestricted,
             sender,
             changed: Notify::new(),
             alive: AtomicBool::new(true),

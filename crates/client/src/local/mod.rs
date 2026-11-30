@@ -83,10 +83,13 @@ impl LocalRuntime {
     ) -> Result<Arc<Self>> {
         let home = options.home;
         let snapshot = store.config_snapshot(&remote.server.id).await?;
-        let mode = execution_mode(&snapshot.effective)?.to_owned();
-        if let Some(binding) = &options.existing {
-            binding::validate(binding, &remote, &home, &mode)?;
-        }
+        let mode = match &options.existing {
+            Some(binding) => {
+                binding::validate(binding, &remote, &home)?;
+                binding.execution_mode.clone()
+            }
+            None => execution_mode(&snapshot.effective)?.to_owned(),
+        };
         let lease = match &options.existing {
             Some(binding) => Some(
                 lease::Lease::acquire(options.directory, &binding.session.id, options.takeover)

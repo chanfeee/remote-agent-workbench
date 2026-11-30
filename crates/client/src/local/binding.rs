@@ -1,11 +1,6 @@
 use super::*;
 
-pub(super) fn validate(
-    binding: &SessionBinding,
-    remote: &Remote,
-    home: &Path,
-    mode: &str,
-) -> Result<()> {
+pub(super) fn validate(binding: &SessionBinding, remote: &Remote, home: &Path) -> Result<()> {
     if binding.server_id != remote.server.id || binding.remote_identity != remote.identity.identity
     {
         return Err(ClientError::Argument(
@@ -17,9 +12,12 @@ pub(super) fn validate(
             "session belongs to a different local CODEX_HOME",
         ));
     }
-    if binding.execution_mode != mode {
+    if !matches!(
+        binding.execution_mode.as_str(),
+        "sandboxed" | "unrestricted"
+    ) {
         return Err(ClientError::Argument(
-            "environment execution mode changed; create a new session to use the new permissions",
+            "invalid saved session execution mode",
         ));
     }
     Ok(())
