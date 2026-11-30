@@ -5,7 +5,12 @@ import { invokeWindow } from './invoke';
 import { contextAt } from './interaction-controls';
 
 export async function conversationHeading() {
+  const started = performance.now();
+  const mark = (stage: string) =>
+    console.info(`[conversation heading +${Math.round(performance.now() - started)}ms] ${stage}`);
+  mark('Waiting for main window');
   await $('button=Settings').waitForDisplayed();
+  mark('Reading original window preferences and size');
   const preferences = await invokeWindow<Preferences>('main', 'preferences', { value: null });
   const size = await browser.getWindowSize();
   const settings = {
@@ -64,6 +69,7 @@ export async function conversationHeading() {
     ],
   };
   const install = async () => {
+    mark('Installing fixture and refreshing workspaces');
     await browser.execute(
       ({ catalog, snapshot, history }) => {
         const original = window.fetch;
@@ -128,6 +134,7 @@ export async function conversationHeading() {
       return { top: view.scrollTop, height: view.clientHeight };
     });
   try {
+    mark('Setting narrow window size and writing test preferences');
     await browser.setWindowSize(900, 700);
     await invokeWindow('main', 'preferences', {
       value: {
@@ -138,10 +145,12 @@ export async function conversationHeading() {
         collapsed_nodes: [],
       },
     });
+    mark('Reloading window with test preferences');
     await browser.refresh();
     await $('button=Settings').waitForDisplayed();
     await expect($('[aria-label="Conversation heading"]')).not.toExist();
     await install();
+    mark('Opening first session and loading history');
     await $('[aria-label="Recent sessions"] button').click();
     await $('[data-message-id="message-0"]').waitForExist();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
@@ -174,6 +183,7 @@ export async function conversationHeading() {
     await expect($(input)).toHaveValue('Keep this draft.');
     await toggle().click();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    mark('Opening second session, then a new conversation');
     await $('.session-row[data-session-id="second"] .tree-label').click();
     await expect($(input)).toHaveValue('');
     await expect(toggle()).toHaveAttribute('aria-expanded', 'false');
@@ -181,18 +191,22 @@ export async function conversationHeading() {
     await $('[role="menuitem"]=New session').click();
     await expect($('section[aria-label="New conversation"]')).toBeDisplayed();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    mark('Waiting for collapsed preference to persist');
     await browser.waitUntil(
       async () =>
         (await invokeWindow<Preferences>('main', 'preferences', { value: null })).conversation_header_collapsed,
     );
+    mark('Reloading window to verify persisted layout');
     await browser.refresh();
     await $('button=Settings').waitForDisplayed();
     await install();
+    mark('Reopening session and checking persisted layout');
     await $('[aria-label="Recent sessions"] button').click();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     await toggle().click();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
   } finally {
+    mark('Restoring original preferences and window size');
     await invokeWindow('main', 'preferences', { value: preferences });
     await browser.refresh();
     await $('button=Settings').waitForDisplayed();

@@ -8,9 +8,11 @@ import { restartCloseGuards } from './restart-close';
 import { fullscreenTitlebar } from './fullscreen';
 import { conversationHeading } from './conversation-heading';
 import { invokeWindow } from './invoke';
+import { waitForMainWindow } from './e2e-startup';
 import type { UpdateSnapshot } from '../src/bridge/updates';
 
 describe('RAW desktop', () => {
+  if (process.platform === 'win32') before(waitForMainWindow);
   it(
     'collapses the conversation heading without losing reading position and remembers the window layout',
     conversationHeading,

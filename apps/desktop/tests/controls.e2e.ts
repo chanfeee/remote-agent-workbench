@@ -3,6 +3,7 @@ import { $, browser, expect } from '@wdio/globals';
 import { withExecuteOptions } from '@wdio/tauri-service';
 import { writeFileSync } from 'node:fs';
 import { invokeWindow } from './invoke';
+import { waitForMainWindow } from './e2e-startup';
 import { edgeScrollbar, holdScrollbar, openSelect, pointerAt } from './scroll-controls';
 import { toolRecords } from './tool-records';
 import { activityTimes } from './activity';
@@ -35,7 +36,7 @@ describe('Shared controls in native WebKit', () => {
     if (main) await browser.switchToWindow(main);
   });
   before(async () => {
-    await $('button=Settings').waitForDisplayed();
+    await waitForMainWindow();
     main = await browser.getWindowHandle();
     label = await invokeWindow<string>('main', 'new_window');
     await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
