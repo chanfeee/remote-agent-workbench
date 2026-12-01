@@ -150,20 +150,77 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         await $('button[aria-label="Send message"]').click();
         await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.initial), { wait: 35000 });
         const footer = $('footer[data-session-id]');
-        id = (await footer.getAttribute('data-session-id')) ?? undefined;
-        if (!id) throw new Error('Fixture conversation ID was not visible');
+        const sessionId = await footer.getAttribute('data-session-id');
+        if (!sessionId) throw new Error('Fixture conversation ID was not visible');
+        id = sessionId;
         const snapshot = () => invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', { id });
+        const expectSettings = async (
+          expected: Pick<SessionSnapshot['settings'], 'full_access' | 'approval_policy' | 'reviewer'>,
+        ) => {
+          await browser.waitUntil(
+            async () => {
+              const settings = (await snapshot()).settings;
+              return (
+                settings.full_access === expected.full_access &&
+                settings.approval_policy === expected.approval_policy &&
+                settings.reviewer === expected.reviewer
+              );
+            },
+            { timeout: 10000, timeoutMsg: `Session settings did not become ${JSON.stringify(expected)}` },
+          );
+          expect((await snapshot()).settings).toMatchObject(expected);
+        };
+        const chooseReviewer = async (label: 'Ask for approval' | 'Auto-review') => {
+          await $('button[aria-label="Permissions"]').click();
+          await $('.permissions-menu').waitForDisplayed();
+          await $('.permissions-menu').$(`button*=${label}`).click();
+          await $('.permissions-menu').waitForExist({ reverse: true });
+        };
+        const chooseFullAccess = async () => {
+          await $('button[aria-label="Permissions"]').click();
+          await $('.permissions-menu').waitForDisplayed();
+          await $('.permissions-menu').$('button*=Full Access').click();
+          const confirmation = $('[role="dialog"]');
+          await expect(confirmation).toHaveText(expect.stringContaining('Enable Full Access?'));
+          await confirmation.$('button=Enable Full Access').click();
+          await confirmation.waitForExist({ reverse: true });
+          await $('button[aria-label="Permissions"]').waitForEnabled();
+        };
         const history = (sessionId: string) =>
           invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
-        const open = (resume: string | null) =>
+        const openFresh = () =>
           invokeWindow<SessionOpened>(windowLabel, 'session_open', {
             operationId: crypto.randomUUID(),
-            input: { server, path: ssh.workspace, resume, takeover: false },
+            input: { server, path: ssh.workspace, resume: null, takeover: false, mcp_source: null },
           });
-        const sessionFooter = $(`footer[data-session-id="${id}"]`);
-        const status = sessionFooter.$('[role="status"]');
+        const sessionFooter = () => $(`footer[data-session-id="${id}"]`);
+        const status = () => sessionFooter().$('[role="status"]');
+        const sessionRow = `.session-row[data-session-id="${id}"]`;
+        const sessionLabel = () => $(`${sessionRow} .tree-label`);
+        const closeSelectedSession = async () => {
+          await expect(sessionLabel()).toHaveAttribute('aria-selected', 'true');
+          await browser.execute((selector) => {
+            document
+              .querySelector(selector)!
+              .dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 220 }),
+              );
+          }, sessionRow);
+          await $('[role="menuitem"]=Close session').click();
+          await $('button=Resume session').waitForDisplayed();
+        };
+        const resumeSelectedSession = async (label: 'Auto-review' | 'Full Access') => {
+          await $('button=Resume session').click();
+          await expect(sessionLabel()).toHaveAttribute('aria-selected', 'true');
+          await expect($('footer[data-session-id]')).toHaveAttribute('data-session-id', sessionId);
+          await expect(status()).toHaveText('Ready', { wait: 25000 });
+          const permissions = $('.chat button[aria-label="Permissions"]');
+          await expect(permissions).toBeEnabled();
+          await expect(permissions).toHaveText(label);
+          expect(await snapshot()).toMatchObject({ closed: false, turn: null, environment: { status: 'ready' } });
+        };
         const disconnectSession = async (turn: string | null) => {
-          await sessionFooter.$('button[aria-label="Disconnect session"]').click();
+          await sessionFooter().$('button[aria-label="Disconnect session"]').click();
           if (turn) {
             const confirmation = $('[role="dialog"]');
             await expect(confirmation).toHaveText(expect.stringContaining('Disconnect this session?'));
@@ -179,8 +236,8 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
               timeoutMsg: 'The selected session did not enter its manually disconnected state.',
             },
           );
-          await expect(status).toHaveText('Manually disconnected');
-          await sessionFooter.$('button[aria-label="Reconnect session"]').waitForDisplayed();
+          await expect(status()).toHaveText('Manually disconnected');
+          await sessionFooter().$('button[aria-label="Reconnect session"]').waitForDisplayed();
         };
         const holdManualDisconnect = async (turn: string | null, otherSession?: string) => {
           const started = Date.now();
@@ -210,10 +267,10 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
           expect(remainedDisconnected).toBe(true);
           expect(remainedWithoutToolResult).toBe(true);
           expect(otherRemainedReady).toBe(true);
-          await expect(status).toHaveText('Manually disconnected');
+          await expect(status()).toHaveText('Manually disconnected');
         };
         const reconnectSession = async (turn: string | null, allowTurnFinish = false) => {
-          await sessionFooter.$('button[aria-label="Reconnect session"]').click();
+          await sessionFooter().$('button[aria-label="Reconnect session"]').click();
           await browser.waitUntil(
             async () => {
               const state = await snapshot();
@@ -225,12 +282,12 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
               timeoutMsg: 'Reconnect did not restore the selected session.',
             },
           );
-          await expect(status).toHaveText('Ready');
-          await sessionFooter.$('button[aria-label="Disconnect session"]').waitForDisplayed();
+          await expect(status()).toHaveText('Ready');
+          await sessionFooter().$('button[aria-label="Disconnect session"]').waitForDisplayed();
         };
         await browser.waitUntil(async () => (await snapshot()).turn === null);
         expect(model.requestCount()).toBe(1);
-        await expect(status).toHaveText('Ready');
+        await expect(status()).toHaveText('Ready');
 
         await input.setValue('Keep this turn active while SSH reconnects.');
         await $('button[aria-label="Send message"]').click();
@@ -243,17 +300,17 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         const count = ssh.connections();
         ssh.disconnect();
         try {
-          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
+          await expect(status()).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
             wait: 15000,
           });
           model.sendActiveDelta();
           await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.partial), { wait: 10000 });
-          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'));
+          await expect(status()).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'));
           await browser.saveScreenshot(artifactPath('active-turn-ssh-reconnecting.png'));
         } finally {
           ssh.reconnect();
         }
-        await expect(status).toHaveText('Ready', { wait: 25000 });
+        await expect(status()).toHaveText('Ready', { wait: 25000 });
         expect(await snapshot()).toMatchObject({
           closed: false,
           turn: activeTurnId,
@@ -275,13 +332,13 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         const idleCount = ssh.connections();
         ssh.disconnect();
         try {
-          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
+          await expect(status()).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
             wait: 15000,
           });
         } finally {
           ssh.reconnect();
         }
-        await expect(status).toHaveText('Ready', { wait: 25000 });
+        await expect(status()).toHaveText('Ready', { wait: 25000 });
         expect(await snapshot()).toMatchObject({ closed: false, turn: null, environment: { status: 'ready' } });
         expect(ssh.connections()).toBeGreaterThan(idleCount);
         await expect(input).toHaveValue('Unsent draft across the fixture outage');
@@ -289,7 +346,14 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         await expect($('.messages')).toHaveText(expect.stringContaining(activeReply));
         expect(model.requestCount()).toBe(2);
 
-        const other = await open(null);
+        // Change the reviewer away from and back to the user choice before the
+        // explicit pause, so reconnect checks an observed session preference.
+        await chooseReviewer('Auto-review');
+        await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'auto_review' });
+        await chooseReviewer('Ask for approval');
+        await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'user' });
+
+        const other = await openFresh();
         if (other.status !== 'open') throw new Error('The second fixture session did not open');
         otherId = other.session.id;
         expect(otherId).not.toBe(id);
@@ -303,6 +367,7 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         await expect(footer).toHaveAttribute('data-session-id', id);
 
         await disconnectSession(null);
+        await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'user' });
         await holdManualDisconnect(null, otherId);
         expect(model.requestCount()).toBe(2);
         await expect(input).toHaveValue('Unsent draft across the fixture outage');
@@ -313,6 +378,7 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
           turn: null,
           environment: { status: 'ready' },
         });
+        await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'user' });
         await expect(input).toHaveValue('Unsent draft across the fixture outage');
         const afterManualIdleHistory = await history(id);
         expect(afterManualIdleHistory.session.id).toBe(id);
@@ -379,6 +445,11 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         );
         expect(manualCommandOutputs.filter((output) => output === nativeIoText.manualMarker)).toHaveLength(1);
 
+        // The final persisted session settings use a different reviewer from
+        // the previous reconnect, making reopen prove the selected value stuck.
+        await chooseReviewer('Auto-review');
+        await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'auto_review' });
+
         const setMode = async (mode: 'sandboxed' | 'unrestricted') => {
           const report = await invokeWindow<ConfigReport>(windowLabel, 'server_config', { name: server });
           await invokeWindow(windowLabel, 'server_config', {
@@ -387,16 +458,12 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             revision: report.saved_revision,
           });
         };
-        await invokeWindow(windowLabel, 'session_close', { id });
+        await closeSelectedSession();
         await setMode('unrestricted');
         try {
-          const reopened = await open(id);
-          expect(reopened).toMatchObject({
-            status: 'open',
-            has_history: true,
-            session: { id },
-            settings: { full_access: false },
-          });
+          await resumeSelectedSession('Auto-review');
+          await expectSettings({ full_access: false, approval_policy: 'on-request', reviewer: 'auto_review' });
+          await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.manualFinal));
           const reopenedHistory = await history(id);
           expect(reopenedHistory.session.id).toBe(id);
           const reopenedText = reopenedHistory.turns.flatMap((turn) => turn.items.map((item) => item.text));
@@ -406,22 +473,50 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
           expect(reopenedText).toContain(nativeIoText.manualFinal);
           expect(model.requestCount()).toBe(manualModelRequestCount);
 
-          const fresh = await open(null);
+          const fresh = await openFresh();
           if (fresh.status !== 'open') throw new Error('Unexpected trust prompt in fixture workspace');
           try {
-            expect(fresh.settings.full_access).toBe(true);
+            expect(fresh.settings).toMatchObject({
+              full_access: true,
+              approval_policy: 'on-request',
+              reviewer: 'user',
+            });
             expect(fresh.session.id).not.toBe(id);
           } finally {
             await invokeWindow(windowLabel, 'session_close', { id: fresh.session.id });
           }
-          await invokeWindow(windowLabel, 'session_action', {
-            id,
-            action: { action: 'submit', text: 'Continue the existing fixture conversation.' },
-          });
+          await $('textarea[aria-label="Message Codex"]').setValue('Continue the existing fixture conversation.');
+          await $('button[aria-label="Send message"]').click();
+          await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.resumed), { wait: 15000 });
           await browser.waitUntil(
             async () => model.requestCount() === manualModelRequestCount + 1 && (await snapshot()).turn === null,
           );
-          expect((await history(id)).turns).toHaveLength(afterManualActiveHistory.turns.length + 1);
+          const afterContinuationHistory = await history(id);
+          expect(afterContinuationHistory.session.id).toBe(id);
+          expect(afterContinuationHistory.turns).toHaveLength(afterManualActiveHistory.turns.length + 1);
+
+          await chooseFullAccess();
+          const fullAccessSettings = {
+            full_access: true,
+            approval_policy: 'never',
+            reviewer: 'auto_review',
+          } as const;
+          await expectSettings(fullAccessSettings);
+          await disconnectSession(null);
+          await expectSettings(fullAccessSettings);
+          await reconnectSession(null);
+          await expectSettings(fullAccessSettings);
+
+          await closeSelectedSession();
+          await resumeSelectedSession('Full Access');
+          await expectSettings(fullAccessSettings);
+          await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.resumed));
+          const fullAccessHistory = await history(id);
+          expect(fullAccessHistory.session.id).toBe(id);
+          expect(fullAccessHistory.turns.map((turn) => turn.id)).toEqual(
+            afterContinuationHistory.turns.map((turn) => turn.id),
+          );
+          expect(model.requestCount()).toBe(manualModelRequestCount + 1);
         } finally {
           await setMode('sandboxed');
         }

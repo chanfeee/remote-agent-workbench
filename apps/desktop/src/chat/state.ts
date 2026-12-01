@@ -1,6 +1,6 @@
 import type { LocalizableText } from '../i18n';
 import { emptyStatus, type ComposerMode, type SessionStatus, type TurnState } from '../bridge/session';
-import { reduceBatch } from './batch';
+import { composerModeAfterSettings, reduceBatch } from './batch';
 export { reduceBatch, reduceEvent } from './batch';
 import type {
   AsyncQuestion,
@@ -107,19 +107,25 @@ export function applySnapshot(
   {
     usage = chat.status.usage,
     environment = chat.environment,
+    settings = chat.settings,
   }: {
     usage?: SessionStatus['usage'];
     environment?: Environment;
+    settings?: Settings;
   } = {},
 ): ChatState {
   const discarded = !!snapshot.current_turn && chat.discardedTurns.includes(snapshot.current_turn.id);
   const current = discarded ? null : snapshot.current_turn;
+  const useSnapshotSettings = chat.settings === settings;
   return reduceBatch(
     {
       ...chat,
       goal: snapshot.goal,
       plan: snapshot.plan && !chat.discardedTurns.includes(snapshot.plan.turn) ? snapshot.plan : null,
-      settings: snapshot.settings,
+      settings: useSnapshotSettings ? snapshot.settings : chat.settings,
+      composerMode: useSnapshotSettings
+        ? composerModeAfterSettings(snapshot.settings.mode, chat.composerMode)
+        : chat.composerMode,
       // A live transition can arrive before an out-of-band snapshot returns.
       environment: chat.environment === environment ? snapshot.environment : chat.environment,
       status: {

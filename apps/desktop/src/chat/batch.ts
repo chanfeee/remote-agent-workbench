@@ -1,7 +1,13 @@
 import { emptyTiming } from '../bridge/session';
+import type { ComposerMode } from '../bridge/session';
 import type { SessionEvent } from '../bridge/types';
 import type { ChatState, Message, Question } from './state';
 import { mergeTool } from './toolState';
+
+export function composerModeAfterSettings(mode: 'agent' | 'plan', current: ComposerMode): ComposerMode {
+  if (mode === 'plan') return 'plan';
+  return current === 'plan' ? 'code' : current;
+}
 
 export function reduceEvent(state: ChatState, event: SessionEvent): ChatState {
   return reduceBatch(state, [event]);
@@ -236,8 +242,7 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
       return {
         ...state,
         settings: event.settings,
-        composerMode:
-          event.settings.mode === 'plan' ? 'plan' : state.composerMode === 'plan' ? 'code' : state.composerMode,
+        composerMode: composerModeAfterSettings(event.settings.mode, state.composerMode),
       };
     case 'environment_changed':
       return { ...state, environment: event.state };

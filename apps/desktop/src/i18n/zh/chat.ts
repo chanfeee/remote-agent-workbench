@@ -194,6 +194,8 @@ export const chat = {
   'Keep working toward an objective': '持续推进指定目标',
   'Ask for approval': '请求批准',
   'Auto-review': '自动审核',
+  'Full Access · Ask for approval': '完全访问 · 请求批准',
+  'Full Access · Auto-review': '完全访问 · 自动审核',
   'You approve restricted actions': '由你批准受限操作',
   'Codex reviews approval requests': '由 Codex 审核审批请求',
   'Run with the remote user’s full permissions': '使用远程用户的完整权限运行',

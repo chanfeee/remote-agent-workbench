@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { emptyTiming } from '../bridge/session';
-import type { HistoryPage, SessionEvent } from '../bridge/types';
+import type { HistoryPage, SessionEvent, SessionSnapshot } from '../bridge/types';
 import { mergeHistory, replaceHistory } from './history';
-import { initialChat, reduceBatch, reduceEvent } from './state';
+import { applySnapshot, initialChat, reduceBatch, reduceEvent } from './state';
 const session = {
   id: 'thread',
   title: '',
@@ -21,6 +21,24 @@ const settings = {
   reviewer: 'user',
 };
 describe('native session projection', () => {
+  it('preserves Goal composer mode when a snapshot reports agent mode', () => {
+    const chat = initialChat(session, 'dev', settings, []);
+    chat.composerMode = 'goal';
+    const snapshot: SessionSnapshot = {
+      status: chat.status,
+      current_turn: null,
+      goal: null,
+      plan: null,
+      settings: { ...settings, mode: 'agent' },
+      environment: chat.environment,
+      turn: null,
+      pending: [],
+      closed: false,
+    };
+
+    expect(applySnapshot(chat, snapshot).composerMode).toBe('goal');
+  });
+
   it('replaces reverted turns without resurrecting late messages and retains async choices', () => {
     let state = initialChat(session, 'dev', settings, []);
     state.draft = 'Keep the composer draft';

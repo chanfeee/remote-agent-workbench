@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { call } from '../bridge/client';
 import type { Environment, HistoryPage, SessionSnapshot } from '../bridge/types';
 import { mergeHistory } from './history';
+import { permissionLabel } from './permissions';
 import { initialChat } from './state';
 import { useChats } from './useChats';
 
@@ -31,14 +32,17 @@ const settings = {
   approval_policy: 'on-request',
   reviewer: 'user',
 };
-function snapshot(environment: Environment): SessionSnapshot {
+function snapshot(
+  environment: Environment,
+  settingsValue: SessionSnapshot['settings'] = { ...settings, model: 'snapshot-model' },
+): SessionSnapshot {
   const base = initialChat(session, 'dev', settings, []);
   return {
     status: base.status,
     current_turn: null,
     goal: null,
     plan: null,
-    settings: { ...settings, model: 'snapshot-model' },
+    settings: settingsValue,
     environment,
     turn: null,
     pending: [],
@@ -205,6 +209,98 @@ it.each([
 
   expect(chats.store.get(session.id)?.environment).toBe(live);
   expect(chats.store.get(session.id)?.settings.model).toBe('snapshot-model');
+  chats.store.dispose();
+});
+
+it('keeps newer live permissions when an earlier snapshot would show Custom permissions', async () => {
+  const chats = mountChats();
+  chats.store.set(session.id, initialChat(session, 'dev', settings, []));
+
+  let resolveSnapshot!: (value: SessionSnapshot) => void;
+  vi.mocked(call).mockReset();
+  vi.mocked(call).mockResolvedValueOnce(undefined as never);
+  vi.mocked(call).mockImplementationOnce(() => new Promise((resolve) => (resolveSnapshot = resolve)) as never);
+  const action = chats.action(session.id, { action: 'settings', settings: { model: 'requested-model' } });
+  await Promise.resolve();
+  expect(resolveSnapshot).toBeTypeOf('function');
+
+  const updated = {
+    ...settings,
+    mode: 'plan' as const,
+    model: 'live-model',
+    reviewer: 'auto_review',
+  };
+  chats.store.receive(session.id, { type: 'settings_changed', settings: updated });
+  const stale = { ...settings, model: 'stale-model', full_access: false, approval_policy: 'never' };
+  expect(permissionLabel(stale)).toBe('Custom permissions');
+  resolveSnapshot(snapshot(ready, stale));
+  await action;
+
+  expect(chats.store.get(session.id)?.settings).toEqual(updated);
+  expect(permissionLabel(chats.store.get(session.id)!.settings)).toBe('Auto-review');
+  expect(chats.store.get(session.id)?.composerMode).toBe('plan');
+  chats.store.dispose();
+});
+
+it('accepts snapshot permissions and synchronizes composer mode when no live update arrived', async () => {
+  const chats = mountChats();
+  chats.store.set(session.id, initialChat(session, 'dev', settings, []));
+
+  vi.mocked(call).mockReset();
+  vi.mocked(call).mockResolvedValueOnce(undefined as never);
+  vi.mocked(call).mockResolvedValueOnce(
+    snapshot(ready, {
+      ...settings,
+      mode: 'plan',
+      model: 'confirmed-model',
+      full_access: true,
+      approval_policy: 'never',
+    }) as never,
+  );
+  await chats.action(session.id, { action: 'settings', settings: { model: 'requested-model' } });
+
+  expect(chats.store.get(session.id)?.settings).toMatchObject({
+    model: 'confirmed-model',
+    mode: 'plan',
+    full_access: true,
+    approval_policy: 'never',
+  });
+  expect(permissionLabel(chats.store.get(session.id)!.settings)).toBe('Full Access');
+  expect(chats.store.get(session.id)?.composerMode).toBe('plan');
+  chats.store.dispose();
+});
+
+it.each(['revert', 'reloadEdit'] as const)('keeps live permissions over a stale %s snapshot', async (operation) => {
+  const chats = mountChats();
+  chats.store.set(session.id, initialChat(session, 'dev', settings, []));
+  vi.mocked(call).mockReset();
+
+  const updated = { ...settings, mode: 'plan' as const, model: 'live-model', reviewer: 'auto_review' };
+  const stale = { ...settings, model: 'stale-model', full_access: true };
+  let pending: Promise<void>;
+  if (operation === 'revert') {
+    let finishRevert!: (value: { history: HistoryPage; snapshot: SessionSnapshot }) => void;
+    vi.mocked(call).mockImplementationOnce(() => new Promise((resolve) => (finishRevert = resolve)) as never);
+    pending = chats.revert(session.id, 'turn');
+    await Promise.resolve();
+    chats.store.receive(session.id, { type: 'settings_changed', settings: updated });
+    finishRevert({ history: page(['reverted']), snapshot: snapshot(ready, stale) });
+  } else {
+    let finishSnapshot!: (value: SessionSnapshot) => void;
+    vi.mocked(call).mockResolvedValueOnce(page(['reloaded']) as never);
+    vi.mocked(call).mockImplementationOnce(() => new Promise((resolve) => (finishSnapshot = resolve)) as never);
+    pending = chats.reloadEdit(session.id);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(finishSnapshot).toBeTypeOf('function');
+    chats.store.receive(session.id, { type: 'settings_changed', settings: updated });
+    finishSnapshot(snapshot(ready, stale));
+  }
+
+  await pending;
+  expect(chats.store.get(session.id)?.settings).toEqual(updated);
+  expect(permissionLabel(chats.store.get(session.id)!.settings)).toBe('Auto-review');
+  expect(chats.store.get(session.id)?.composerMode).toBe('plan');
   chats.store.dispose();
 });
 
