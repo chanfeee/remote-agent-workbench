@@ -24,6 +24,7 @@ pub enum ConfigurationSyncStatus {
     Applied,
     Conflict,
     Failed,
+    Unconfirmed,
 }
 
 impl ClientNotice {
@@ -50,6 +51,10 @@ impl ClientNotice {
                 status: ConfigurationSyncStatus::Failed,
                 ..
             } => "Server settings were saved locally. Remote synchronization could not complete.",
+            Self::ConfigurationSync {
+                status: ConfigurationSyncStatus::Unconfirmed,
+                ..
+            } => "Server settings were saved locally. Remote application could not be confirmed.",
         }
     }
 }

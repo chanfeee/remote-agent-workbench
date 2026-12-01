@@ -272,7 +272,7 @@ export type AppEvent =
       server_id: string;
       server: string;
       revision: number;
-      status: 'pending' | 'applied' | 'conflict' | 'failed';
+      status: 'pending' | 'applied' | 'conflict' | 'failed' | 'unconfirmed';
       message: string;
     }
   | {

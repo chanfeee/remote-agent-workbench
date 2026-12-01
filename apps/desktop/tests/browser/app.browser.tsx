@@ -121,8 +121,13 @@ it('keeps configuration outcomes separate by server and ignores older revisions'
   const pending = 'Server settings saved locally. Remote synchronization is pending.';
   const applied = 'Server settings applied remotely.';
   const conflict = 'Server settings were saved locally, but the remote configuration revision conflicts with them.';
-  const sync = (server: string, revision: number, status: 'pending' | 'applied' | 'conflict', message: string) =>
-    emit({ kind: 'configuration_sync', server_id: `id-${server}`, server, revision, status, message });
+  const unconfirmed = 'Server settings were saved locally. Remote application could not be confirmed.';
+  const sync = (
+    server: string,
+    revision: number,
+    status: 'pending' | 'applied' | 'conflict' | 'unconfirmed',
+    message: string,
+  ) => emit({ kind: 'configuration_sync', server_id: `id-${server}`, server, revision, status, message });
   const primary = page.getByRole('status', { name: 'fixture-a' });
   const secondary = page.getByRole('status', { name: 'fixture-b' });
   sync('fixture-a', 2, 'pending', pending);
@@ -130,19 +135,21 @@ it('keeps configuration outcomes separate by server and ignores older revisions'
   sync('fixture-a', 3, 'pending', pending);
   sync('fixture-a', 2, 'applied', applied);
   sync('fixture-b', 1, 'applied', applied);
-  await expect.element(primary.getByText(pending)).toBeVisible();
-  await expect.element(secondary.getByText(applied)).toBeVisible();
+  await expect.element(primary).toHaveTextContent(`fixture-a ${pending}`);
+  await expect.element(secondary).toHaveTextContent(`fixture-b ${applied}`);
   sync('fixture-a', 3, 'applied', applied);
   sync('fixture-a', 3, 'pending', pending);
-  await expect.element(primary.getByText(applied)).toBeVisible();
+  await expect.element(primary).toHaveTextContent(`fixture-a ${applied}`);
   sync('fixture-a', 4, 'conflict', conflict);
   sync('fixture-a', 3, 'applied', applied);
   const failure = page.getByRole('alert', { name: 'fixture-a' });
-  await expect.element(failure.getByText(conflict)).toBeVisible();
+  await expect.element(failure).toHaveTextContent(`fixture-a ${conflict} Revision 4`);
   await failure.getByRole('button', { name: 'Dismiss notice' }).click();
   sync('fixture-a', 4, 'pending', pending);
   await expect.element(failure).not.toBeInTheDocument();
-  await expect.element(secondary.getByText(applied)).toBeVisible();
+  sync('fixture-a', 5, 'unconfirmed', unconfirmed);
+  await expect.element(failure).toHaveTextContent(`fixture-a ${unconfirmed}`);
+  await expect.element(secondary).toHaveTextContent(`fixture-b ${applied}`);
 });
 
 it('toggles the sidebar with the window shortcut and persists the new visibility', async () => {

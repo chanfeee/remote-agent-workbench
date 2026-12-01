@@ -294,7 +294,8 @@ function WorkspaceApp({
             {Object.values(app.configurationSync)
               .filter((notice) => !notice.dismissed)
               .map((notice) => {
-                const failed = notice.status === 'conflict' || notice.status === 'failed';
+                const failed =
+                  notice.status === 'conflict' || notice.status === 'failed' || notice.status === 'unconfirmed';
                 const server =
                   app.catalog.servers.find((server) => server.id === notice.server_id)?.name ?? notice.server;
                 return (
@@ -307,6 +308,7 @@ function WorkspaceApp({
                     {failed ? <Cable size={16} /> : <Info size={16} />}
                     <span>
                       <strong>{server}</strong> {translate(locale, notice.message)}
+                      {notice.status === 'conflict' && <> {t('Revision {revision}', { revision: notice.revision })}</>}
                     </span>
                     <IconButton
                       label={t('Dismiss notice')}

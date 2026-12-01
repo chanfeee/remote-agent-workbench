@@ -242,6 +242,7 @@ fn sync_status(
     match result {
         Ok(()) => ConfigurationSyncStatus::Applied,
         Err(error) if error.code() == "REVISION_CONFLICT" => ConfigurationSyncStatus::Conflict,
+        Err(error) if error.outcome_is_unknown() => ConfigurationSyncStatus::Unconfirmed,
         Err(_) => ConfigurationSyncStatus::Failed,
     }
 }

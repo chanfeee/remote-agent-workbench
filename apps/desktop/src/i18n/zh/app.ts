@@ -8,6 +8,9 @@ export const app = {
     '服务器设置已保存到本机，但与远程配置版本冲突。',
   'Server settings were saved locally. Remote synchronization could not complete.':
     '服务器设置已保存到本机，远程同步未能完成。',
+  'Server settings were saved locally. Remote application could not be confirmed.':
+    '服务器设置已保存到本机，无法确认远程应用结果。',
+  'Revision {revision}': '版本 {revision}',
   'Conversation heading': '会话标题',
   'RAW version': 'RAW 版本',
   'Resize editor': '调整编辑器大小',
