@@ -1,0 +1,113 @@
+name: Pull request labels
+
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: pr-labels-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  labels:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.path == '.github/workflows/check.yml' ||
+      startsWith(github.event.workflow_run.path, '.github/workflows/check.yml@'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The default-branch script reads PR metadata through the API. No checkout or artifacts.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const areas = {
+              'area:desktop': /^apps\/desktop\//,
+              'area:cli': /^crates\/cli\//,
+              'area:client': /^crates\/(?:client|codex-adapter)\//,
+              'area:remote-service': /^crates\/server\//,
+              'area:shared-rust': /^(?:crates\/(?:core|platform|protocol|transfer)\/|\.cargo\/|Cargo\.(?:toml|lock)$|rust-toolchain\.toml$)/,
+              'area:docs': /(?:^docs\/|\.md$)/i,
+              'area:tests': /(?:(?:^|\/)tests\/|^crates\/test-support\/|\.test\.tsx?$)/,
+              'area:automation': /^(?:\.github\/|cliff\.toml$)/,
+            };
+
+            const { repository, workflow_run: run } = context.payload;
+            const source = run.head_repository;
+            if (!source || !run.head_branch || !run.head_sha || run.repository.id !== repository.id) return;
+
+            const matchesRun = pull =>
+              pull.base.repo.id === repository.id &&
+              pull.head.repo?.id === source.id &&
+              pull.head.ref === run.head_branch &&
+              pull.head.sha === run.head_sha;
+
+            let candidates = run.pull_requests.filter(matchesRun);
+            if (!run.pull_requests.length) {
+              // GitHub may leave the association empty for forks.
+              const open = await github.paginate(github.rest.pulls.list, {
+                ...context.repo, state: 'open', head: source.owner.login + ':' + run.head_branch,
+              });
+              candidates = open.filter(matchesRun);
+            }
+            if (candidates.length !== 1) {
+              core.notice('No unique open pull request matches this Check run');
+              return;
+            }
+
+            const pull_number = candidates[0].number;
+            const params = { ...context.repo, pull_number };
+            const { data: initial } = await github.rest.pulls.get(params);
+            if (initial.state !== 'open' || !matchesRun(initial)) return;
+            if (initial.changed_files > 3000) {
+              core.warning('Skipping area labels because the pull request exceeds the file list API limit');
+              return;
+            }
+
+            const files = await github.paginate(github.rest.pulls.listFiles, { ...params, per_page: 100 });
+            const { data: current } = await github.rest.pulls.get(params);
+            if (current.state !== 'open' || !matchesRun(current) ||
+                current.base.ref !== initial.base.ref || current.base.sha !== initial.base.sha) {
+              core.notice('The pull request changed while reading its files');
+              return;
+            }
+            if (files.length !== current.changed_files || new Set(files.map(file => file.filename)).size !== files.length) {
+              throw new Error('GitHub returned an incomplete pull request file list');
+            }
+
+            const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+            const existing = new Set(current.labels.map(label => label.name.toLowerCase()));
+            const desired = Object.keys(areas).filter(name => paths.some(path => areas[name].test(path)));
+            const additions = desired.filter(name => !existing.has(name));
+            const removals = Object.keys(areas).filter(name => existing.has(name) && !desired.includes(name));
+
+            const issue = { ...context.repo, issue_number: pull_number };
+            for (const name of additions) {
+              const label = { ...context.repo, name };
+              try {
+                await github.rest.issues.getLabel(label);
+              } catch (missing) {
+                if (missing.status !== 404) throw missing;
+                try {
+                  await github.rest.issues.createLabel({ ...label, color: '1d76db' });
+                } catch (conflict) {
+                  if (conflict.status !== 422) throw conflict;
+                  // Another pull request may have created the same repository label.
+                  await github.rest.issues.getLabel(label);
+                }
+              }
+            }
+            if (additions.length) await github.rest.issues.addLabels({ ...issue, labels: additions });
+            for (const name of removals) {
+              try {
+                await github.rest.issues.removeLabel({ ...issue, name });
+              } catch (missing) {
+                if (missing.status !== 404) throw missing;
+                const { data: pull } = await github.rest.pulls.get(params);
+                if (pull.labels.some(label => label.name.toLowerCase() === name)) throw missing;
+              }
+            }
