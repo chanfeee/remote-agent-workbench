@@ -25,4 +25,14 @@ if (process.exitCode === 0 && process.platform === 'darwin') {
   });
   if (service.error) throw service.error;
   process.exitCode = service.status ?? 1;
+
+  if (process.exitCode === 0 && env.REMOTE_CODEX_E2E_SHELL_DIFFS === '1') {
+    const fixture = spawnSync(
+      'cargo',
+      ['build', '-p', 'remote-codex-test-support', '--bin', 'desktop-fixture', '--locked', '--target-dir', target],
+      { cwd: root, env, stdio: 'inherit' },
+    );
+    if (fixture.error) throw fixture.error;
+    process.exitCode = fixture.status ?? 1;
+  }
 }
