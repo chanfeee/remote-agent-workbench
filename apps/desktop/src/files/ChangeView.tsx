@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n';
 import { Columns2, Rows3 } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { parseChanges } from './patch';
+import { mapPatchRows, parseChanges } from './patch';
 import './changes.css';
 
 export const ChangeView = memo(function ChangeView({
@@ -92,25 +92,23 @@ export const ChangeView = memo(function ChangeView({
                 {hunk.label}
                 {hunk.omitted && <span>{t('Unchanged lines omitted')}</span>}
               </div>
-              {(split ? hunk.split : hunk.unified).map((row, i) => (
-                <div key={i} className="change-row" data-before={row.before?.number} data-after={row.after?.number}>
-                  <span className="change-number">{row.before?.number}</span>
+              {mapPatchRows(hunk, split, (before, after, changed, i) => (
+                <div key={i} className="change-row" data-before={before?.number} data-after={after?.number}>
+                  <span className="change-number">{before?.number}</span>
                   {split ? (
                     <>
-                      <code className={row.changed ? (row.before ? 'deletion' : 'change-blank') : ''}>
-                        {row.before?.text || ' '}
+                      <code className={changed ? (before ? 'deletion' : 'change-blank') : ''}>
+                        {before?.text || ' '}
                       </code>
-                      <span className="change-number">{row.after?.number}</span>
-                      <code className={row.changed ? (row.after ? 'addition' : 'change-blank') : ''}>
-                        {row.after?.text || ' '}
-                      </code>
+                      <span className="change-number">{after?.number}</span>
+                      <code className={changed ? (after ? 'addition' : 'change-blank') : ''}>{after?.text || ' '}</code>
                     </>
                   ) : (
                     <>
-                      <span className="change-number">{row.after?.number}</span>
-                      <code className={row.changed ? (row.before ? 'deletion' : 'addition') : ''}>
-                        <span className="change-sign">{row.changed ? (row.before ? '−' : '+') : ' '}</span>
-                        {(row.after ?? row.before)?.text || ' '}
+                      <span className="change-number">{after?.number}</span>
+                      <code className={changed ? (before ? 'deletion' : 'addition') : ''}>
+                        <span className="change-sign">{changed ? (before ? '−' : '+') : ' '}</span>
+                        {(after ?? before)?.text || ' '}
                       </code>
                     </>
                   )}
