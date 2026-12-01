@@ -1,3 +1,7 @@
+mod composer;
+mod memory;
+pub use composer::tab::tab_plugin;
+
 use crate::{engine::Engine, thread::Thread};
 use remote_codex_core::desktop::{AccountStatus, ConfirmedSettings, McpStatus, ModelOption};
 use remote_codex_protocol::Fault;
@@ -34,6 +38,31 @@ impl NativeAccount {
     pub async fn cancel(&self, id: &str) -> Result<(), Fault> {
         self.engine
             .call("account/login/cancel", json!({"loginId":id}))
+            .await?;
+        Ok(())
+    }
+    pub async fn feedback(
+        &self,
+        reason: &str,
+        include_logs: bool,
+        thread: Option<&str>,
+    ) -> Result<(), Fault> {
+        if reason.trim().is_empty() || reason.chars().count() > 4000 {
+            return Err(Fault::new(
+                "FEEDBACK_LENGTH",
+                "Enter feedback of up to 4000 characters.",
+            ));
+        }
+        self.engine
+            .call(
+                "feedback/upload",
+                json!({
+                    "classification": "other",
+                    "reason": reason.trim(),
+                    "includeLogs": include_logs,
+                    "threadId": thread.filter(|_| include_logs)
+                }),
+            )
             .await?;
         Ok(())
     }

@@ -8,6 +8,16 @@ pub struct ModelOption {
     pub description: String,
     pub efforts: Vec<String>,
     pub default_effort: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service_tiers: Vec<ServiceTierOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_service_tier: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ServiceTierOption {
+    pub id: String,
+    pub name: String,
+    pub description: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccountStatus {
@@ -144,6 +154,20 @@ pub struct SessionSnapshot {
     pub turn: Option<String>,
     pub pending: Vec<crate::session::SessionEvent>,
     pub closed: bool,
+}
+
+/// A bounded, in-memory summary of a recently completed automatic review denial.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GuardianDeniedAction {
+    pub review_id: String,
+    pub target_item_id: String,
+    pub turn_id: String,
+    pub received_at_ms: i64,
+    pub risk_level: String,
+    pub user_authorization: String,
+    pub rationale: String,
+    pub action_kind: String,
+    pub action_summary: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
