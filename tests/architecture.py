@@ -47,7 +47,7 @@ def check_sources():
                 continue
             relative = str(path.relative_to(ROOT))
             # No generated-code exemption is registered in this workspace yet.
-            lines = len(path.read_text(encoding="utf-8").splitlines())
+            lines = len(path.read_text().splitlines())
             count += 1
             largest = max(largest, (lines, relative))
             if lines > MAX_LINES:
@@ -60,7 +60,7 @@ def check_sources():
 
 def check_dependencies():
     command = ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline", "--locked"]
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", check=True)
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
     packages = json.loads(result.stdout)["packages"]
     names = {package["name"] for package in packages}
     errors = []
@@ -85,24 +85,24 @@ def check_dependencies():
 
 def check_application_boundary():
     errors = []
-    source = (ROOT / "crates/client/src/lib.rs").read_text(encoding="utf-8")
+    source = (ROOT / "crates/client/src/lib.rs").read_text()
     for module in ["store", "ssh", "local", "remote", "runtime", "credentials", "extensions", "servers", "sessions"]:
         if re.search(r"pub\s+mod\s+" + module + r"\s*;", source):
             errors.append(f"Client infrastructure must be private: {module}")
     for path in (ROOT / "crates/client/src/application").glob("*.rs"):
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text()
         for declaration in re.findall(r"\bpub\s+(?:async\s+)?fn\s+[^{{;]+", text):
             if re.search(r"\b(Value|LocalStore|SshTransport|Remote|Engine)\b", declaration):
                 errors.append(f"Native or infrastructure type in application API: {path.name}")
     for path in (ROOT / "crates/cli/src").rglob("*.rs"):
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text()
         if re.search(r"\b(sqlx|remote_codex_adapter|remote_codex_protocol)\b", text):
             errors.append(f"CLI must use the application boundary: {path.relative_to(ROOT)}")
     for path in (ROOT / "crates/client/src").rglob("*.rs"):
         relative = path.relative_to(ROOT / "crates/client/src")
         if relative.parts[0] in {"store", "tests"} or path.name.endswith("_tests.rs"):
             continue
-        if re.search(r"sqlx::(?:query|raw_sql)|\bstore\.pool\b", path.read_text(encoding="utf-8")):
+        if re.search(r"sqlx::(?:query|raw_sql)|\bstore\.pool\b", path.read_text()):
             errors.append(f"Client persistence belongs in store: {path.relative_to(ROOT)}")
     return errors
 
@@ -115,7 +115,7 @@ def check_desktop_boundary():
         if path.suffix not in {".ts", ".tsx"} or path.name.endswith(".test.ts"):
             continue
         relative = path.relative_to(root)
-        source = path.read_text(encoding="utf-8")
+        source = path.read_text()
         for target in imports.findall(source):
             if not target.startswith("."):
                 if target.startswith("@tauri-apps/api") and relative.parts[0] != "bridge":
@@ -132,13 +132,13 @@ def check_desktop_boundary():
                 errors.append(f"Forbidden frontend dependency: {relative} -> {target}")
         if re.search(r":\s*ReturnType<typeof use\w+>", source):
             errors.append(f"Pass only consumed hook members: {relative}")
-    handlers = (ROOT / "apps/desktop/src-tauri/src/lib.rs").read_text(encoding="utf-8").split("tauri::generate_handler![", 1)[1].split("])", 1)[0]
+    handlers = (ROOT / "apps/desktop/src-tauri/src/lib.rs").read_text().split("tauri::generate_handler![", 1)[1].split("])", 1)[0]
     registered = set(re.findall(r"commands::\w+::(\w+)", handlers))
-    declared = set(re.findall(r"^  (\w+): Command<", (root / "bridge/commands.ts").read_text(encoding="utf-8"), re.MULTILINE))
+    declared = set(re.findall(r"^  (\w+): Command<", (root / "bridge/commands.ts").read_text(), re.MULTILINE))
     if registered != declared:
         errors.append(f"Desktop command contract differs: missing={sorted(registered-declared)}, extra={sorted(declared-registered)}")
-    manifest = set(re.findall(r'"(\w+)"', (ROOT / "apps/desktop/src-tauri/command_names.rs").read_text(encoding="utf-8")))
-    permissions = json.loads((ROOT / "apps/desktop/src-tauri/capabilities/main.json").read_text(encoding="utf-8"))["permissions"]
+    manifest = set(re.findall(r'"(\w+)"', (ROOT / "apps/desktop/src-tauri/command_names.rs").read_text()))
+    permissions = json.loads((ROOT / "apps/desktop/src-tauri/capabilities/main.json").read_text())["permissions"]
     allowed = {p.removeprefix("allow-").replace("-", "_") for p in permissions if p.startswith("allow-")}
     if declared != manifest or declared != allowed:
         errors.append("Desktop commands, manifest and capability permissions must match")
