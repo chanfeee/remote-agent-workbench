@@ -38,6 +38,7 @@ pub(crate) struct Execution {
     pub(crate) runtime: remote_codex_protocol::ExecutionRuntime,
     pub(crate) workspace: Option<std::path::PathBuf>,
     pub(crate) unrestricted: bool,
+    pub(crate) workspace_read: Option<crate::workspace_read::LaunchBinding>,
     sender: mpsc::Sender<Input>,
     stop: watch::Sender<()>,
     input: remote_codex_adapter::executor::ExecutorInput,
@@ -90,6 +91,7 @@ impl Execution {
                 .as_ref()
                 .map(|workspace| workspace.root.clone()),
             unrestricted: runtime.unrestricted,
+            workspace_read: runtime.workspace_read.clone(),
             sender,
             stop,
             input: backend.input(),

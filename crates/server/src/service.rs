@@ -1,4 +1,5 @@
 mod jobs;
+mod open_execution;
 
 use crate::{
     Checked, Result,
@@ -143,6 +144,8 @@ impl Service {
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
                     remote_codex_protocol::BACKGROUND_JOBS_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_SYNC_CAPABILITY.into(),
+                    #[cfg(target_os = "linux")]
+                    remote_codex_protocol::AGENT_WORKSPACE_READ_CAPABILITY.into(),
                 ],
                 build_id: self.build_id.clone(),
                 service_instance: self.store.instance.clone(),
@@ -271,85 +274,16 @@ impl Service {
                 revision,
                 mcp,
                 ..
+            }
+            | Request::OpenAgentWorkspaceExecution {
+                channel,
+                runtime: selected,
+                revision,
+                mcp,
+                ..
             } => {
-                let (require_sandbox, workspace) = match &call.request {
-                    Request::OpenWorkspaceExecution {
-                        workspace,
-                        require_sandbox,
-                        ..
-                    } => (
-                        *require_sandbox,
-                        canonical_directory(workspace).await.ok().map(PathBuf::from),
-                    ),
-                    Request::OpenSandboxedExecution { .. } => (true, None),
-                    _ => (false, None),
-                };
-                uuid::Uuid::parse_str(channel)
-                    .map_err(|_| Fault::new("INVALID_EXECUTION", "invalid execution identity"))?;
-                let mut executions = self.executions.lock().await;
-                self.check_accepting_work()?;
-                executions.retain(|_, v| v.alive.load(Ordering::Acquire));
-                if let Some(owner) = self.store.channel_owner(channel).await? {
-                    if owner != call.profile {
-                        return Err(Fault::new(
-                            "EXECUTION_DENIED",
-                            "execution belongs to another owner",
-                        ));
-                    }
-                    if let Some(execution) = executions.get(channel) {
-                        if execution.runtime != *selected
-                            || execution.workspace != workspace
-                            || (require_sandbox && execution.unrestricted)
-                        {
-                            return Err(Fault::new(
-                                "EXECUTION_CONFLICT",
-                                "execution channel already uses different runtime settings",
-                            ));
-                        }
-                        return Ok(json!({"channel":channel}));
-                    }
-                    return Err(Fault::unknown(
-                        "previous execution backend stopped; create a new execution channel",
-                    ));
-                }
-                if executions.len() >= 64 {
-                    return Err(Fault::new(
-                        "CAPACITY_EXCEEDED",
-                        "too many active execution channels",
-                    ));
-                }
-                let (mut runtime, updates) = self.profiles.snapshot(&call.profile).await?;
-                if runtime.config.revision != *revision {
-                    return Err(Fault::new(
-                        "REVISION_CONFLICT",
-                        "environment configuration changed before execution",
-                    ));
-                }
-                if mcp.len() > 64
-                    || mcp
-                        .iter()
-                        .any(|cmd| cmd.argv.is_empty() || !Path::new(&cmd.cwd).is_absolute())
-                {
-                    return Err(Fault::new("INVALID_MCP", "invalid authorized MCP command"));
-                }
-                runtime.unrestricted &= !require_sandbox;
-                runtime.mcp = mcp.clone();
-                runtime.shell_workspace = workspace.map(|root| crate::execution::ShellWorkspace {
-                    root,
-                    windows: self.command_windows.clone(),
-                });
-                let execution = Execution::start(
-                    &self.root,
-                    channel,
-                    &call.profile,
-                    runtime,
-                    selected,
-                    updates,
-                    self.store.clone(),
-                )
-                .await?;
-                executions.insert(channel.clone(), execution);
-                Ok(json!({"channel":channel}))
+                self.open_execution(call, channel, selected, *revision, mcp)
+                    .await
             }
             Request::DetachExecution { channel } => {
                 self.execution(&call.profile, channel).await?.detach()?;

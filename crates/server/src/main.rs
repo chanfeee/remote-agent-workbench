@@ -34,6 +34,12 @@ enum Action {
         json: bool,
     },
     Relay,
+    #[command(hide = true)]
+    WorkspaceReadHelper {
+        root: PathBuf,
+        device: u64,
+        inode: u64,
+    },
 }
 
 // Each SSH relay and startup check is a separate process. Sizing each runtime
@@ -56,6 +62,14 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run(args: Args) -> Result<()> {
+    if let Action::WorkspaceReadHelper {
+        root,
+        device,
+        inode,
+    } = &args.command
+    {
+        return remote_codex_server::workspace_read::run_helper(root, *device, *inode).await;
+    }
     let root = match args.state {
         Some(path) => path,
         None => PathBuf::from(
@@ -66,6 +80,7 @@ async fn run(args: Args) -> Result<()> {
     paths::private(&root)?;
     let socket = paths::socket(&root)?;
     match args.command {
+        Action::WorkspaceReadHelper { .. } => unreachable!("workspace reader is dispatched above"),
         Action::Serve => {
             let _lock = service_lock(&socket)?;
             if socket.exists() {

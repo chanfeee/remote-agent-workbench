@@ -21,6 +21,8 @@ pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const BACKGROUND_JOBS_CAPABILITY: &str = "background-jobs-v1";
 pub const SANDBOXED_CHANNEL_CAPABILITY: &str = "sandboxed-execution-channel-v1";
 pub const SHELL_CHANGES_CAPABILITY: &str = "shell-file-changes-v1";
+pub const AGENT_WORKSPACE_READ_CAPABILITY: &str = "agent-workspace-read-v1";
+pub const AGENT_WORKSPACE_READ_COMMAND: &str = "/__raw_internal__/read-workspace-file";
 
 #[derive(Serialize, Deserialize)]
 pub struct Call {
@@ -112,6 +114,15 @@ pub enum Request {
     },
     /// Limit optional command diff collection to the selected conversation workspace.
     OpenWorkspaceExecution {
+        channel: String,
+        runtime: ExecutionRuntime,
+        revision: i64,
+        mcp: Vec<ExecutionCommand>,
+        workspace: String,
+        require_sandbox: bool,
+    },
+    /// Open an execution with a private native MCP launch binding.
+    OpenAgentWorkspaceExecution {
         channel: String,
         runtime: ExecutionRuntime,
         revision: i64,

@@ -52,6 +52,7 @@ pub(super) struct Operations {
     jobs: ActiveJobs,
     windows: HashMap<String, CommandWindow>,
     writable_handles: HashSet<String>,
+    workspace_read_process: Option<String>,
 }
 
 struct Pending {
@@ -75,6 +76,7 @@ impl Operations {
             jobs,
             windows: HashMap::new(),
             writable_handles: HashSet::new(),
+            workspace_read_process: None,
         }
     }
 
@@ -112,6 +114,12 @@ impl Operations {
             )
         );
         let handle = message.pointer("/params/handleId").and_then(Value::as_str);
+        let workspace_read = crate::workspace_read::LaunchBinding::authorize(
+            runtime.workspace_read.as_ref(),
+            &message,
+            approval.is_some() || permissions.is_some(),
+        );
+        let built_in_mcp = workspace_read.as_ref().is_ok_and(Option::is_some);
         let authorization = match (approval, permissions) {
             _ if self.pending.len() >= 64 && original.is_some() && method.is_some() => Err(
                 Fault::new("EXECUTION_BUSY", "too many pending execution requests"),
@@ -130,6 +138,12 @@ impl Operations {
                 "APPROVAL_MISMATCH",
                 "approval does not authorize this operation",
             )),
+            _ if workspace_read.is_err() => Err(crate::workspace_read::unavailable()),
+            _ if built_in_mcp && self.workspace_read_process.is_some() => Err(Fault::new(
+                "WORKSPACE_READ_ALREADY_RUNNING",
+                "This execution already has a native workspace reader",
+            )),
+            _ if built_in_mcp => Ok(()),
             _ => policy::validate(
                 runtime,
                 &message,
@@ -139,7 +153,7 @@ impl Operations {
             ),
         };
         let job_kind = (method == Some("process/start")).then(|| {
-            if policy::authorized_mcp(runtime, &message["params"]) {
+            if built_in_mcp || policy::authorized_mcp(runtime, &message["params"]) {
                 "mcp"
             } else {
                 "command"
@@ -211,6 +225,12 @@ impl Operations {
         } else {
             None
         };
+        if let Some(mut launch) = workspace_read? {
+            self.workspace_read_process =
+                message["params"]["processId"].as_str().map(str::to_owned);
+            launch["id"] = message["id"].clone();
+            return backend.send(&launch).await;
+        }
         backend.send(&message).await
     }
 
@@ -260,6 +280,9 @@ impl Operations {
                     let mut bindings = self.jobs.write().await;
                     bindings.settle_start(&process);
                     if value.get("error").is_some() {
+                        if self.workspace_read_process.as_deref() == Some(process.as_str()) {
+                            self.workspace_read_process = None;
+                        }
                         self.windows.remove(&id);
                         if bindings.jobs.get(&process) == Some(&id) {
                             bindings.jobs.remove(&process);
@@ -271,6 +294,9 @@ impl Operations {
             }
             Some("process/exited") => {
                 let process = value.pointer("/params/processId").and_then(Value::as_str);
+                if process.is_some() && self.workspace_read_process.as_deref() == process {
+                    self.workspace_read_process = None;
+                }
                 let job = match process {
                     Some(process) => {
                         let mut bindings = self.jobs.write().await;

@@ -19,6 +19,7 @@ pub(crate) struct Runtime {
     pub(crate) codex_path: Option<String>,
     pub(crate) mcp: Vec<remote_codex_protocol::ExecutionCommand>,
     pub(crate) shell_workspace: Option<crate::execution::ShellWorkspace>,
+    pub(crate) workspace_read: Option<crate::workspace_read::LaunchBinding>,
 }
 
 impl Runtime {
@@ -87,6 +88,7 @@ impl Runtime {
             codex_path: config_core.remote_codex_path().map(str::to_owned),
             mcp: Vec::new(),
             shell_workspace: None,
+            workspace_read: None,
         })
     }
 }

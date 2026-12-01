@@ -137,6 +137,7 @@ mod tests {
             codex_path: None,
             mcp: vec![],
             shell_workspace: None,
+            workspace_read: None,
         };
         for params in [
             json!({}),
