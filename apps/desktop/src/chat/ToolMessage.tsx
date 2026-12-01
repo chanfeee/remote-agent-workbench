@@ -38,6 +38,7 @@ export const ToolMessage = memo(function ToolMessage({
   tool,
   mcpProgress,
   inline = false,
+  requestArchivedOutput = false,
   onDiff,
   onOpenFile,
   report,
@@ -45,6 +46,7 @@ export const ToolMessage = memo(function ToolMessage({
   tool: ToolItem;
   mcpProgress?: string;
   inline?: boolean;
+  requestArchivedOutput?: boolean;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
@@ -52,6 +54,9 @@ export const ToolMessage = memo(function ToolMessage({
   const { locale, t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const id = useId();
+  const [outputSelected, setOutputSelected] = useState(() => Boolean(tool.output_source) && !requestArchivedOutput);
+  const outputOnRequest = Boolean(tool.output_source) && requestArchivedOutput;
+  const outputId = outputOnRequest ? `${id}-output` : undefined;
   const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
   const command = tool.kind === 'commandExecution';
   const reads = command && tool.changes.length === 0 ? tool.read_files : undefined;
@@ -175,16 +180,32 @@ export const ToolMessage = memo(function ToolMessage({
               ))}
             </ul>
           )}
-          <ToolOutput
-            key={
-              tool.output_source
-                ? JSON.stringify([tool.output_source.session, tool.output_source.turn, tool.output_source.item])
-                : tool.id
-            }
-            tool={tool}
-            report={report}
-            onOpenFile={onOpenFile}
-          />
+          {outputOnRequest && (
+            <button
+              type="button"
+              className="subtle tool-output-toggle"
+              aria-expanded={outputSelected}
+              aria-controls={outputId}
+              onClick={() => setOutputSelected((value) => !value)}
+            >
+              {t(outputSelected ? 'Hide output' : 'View output')}
+            </button>
+          )}
+          {outputOnRequest && !outputSelected ? (
+            <div id={outputId} hidden />
+          ) : (
+            <ToolOutput
+              key={
+                tool.output_source
+                  ? JSON.stringify([tool.output_source.session, tool.output_source.turn, tool.output_source.item])
+                  : tool.id
+              }
+              id={outputId}
+              tool={tool}
+              report={report}
+              onOpenFile={onOpenFile}
+            />
+          )}
         </div>
       )}
       {!inline && !!tool.changes.length && <ToolChanges tool={tool} onDiff={onDiff} />}

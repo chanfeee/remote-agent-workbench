@@ -7,10 +7,12 @@ import { MarkdownBody } from './MarkdownBody';
 
 /** Mounted only while the tool is expanded; the native session caches the source. */
 export function ToolOutput({
+  id,
   tool,
   report,
   onOpenFile,
 }: {
+  id?: string;
   tool: ToolItem;
   report: (error: unknown) => void;
   onOpenFile?: (href: string) => Promise<void>;
@@ -86,7 +88,7 @@ export function ToolOutput({
   const subagentResult = tool.kind === 'subAgentActivity' && tool.status === 'completed';
   if (!deferred && !output && !subagentResult) return null;
   return (
-    <section aria-label={t('Tool output')}>
+    <section id={id} aria-label={t('Tool output')}>
       {tool.kind === 'reasoning' ? (
         <div className="message-body tool-reasoning">
           <MarkdownBody text={output} report={report} onOpenFile={onOpenFile} />
