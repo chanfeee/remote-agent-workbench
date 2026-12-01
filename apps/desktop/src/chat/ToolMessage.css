@@ -156,3 +156,7 @@ button.tool-heading:hover {
 .command-group-status [data-status='inProgress'] {
   animation: pulse 1.5s ease-in-out infinite;
 }
+
+.tool-output-toggle {
+  margin-block: 5px;
+}

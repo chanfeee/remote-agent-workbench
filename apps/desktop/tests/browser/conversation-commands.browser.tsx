@@ -1,13 +1,20 @@
 import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { call } from '../../src/bridge/client';
 import { emptyTiming } from '../../src/bridge/session';
-import type { HistoryPage, ToolItem } from '../../src/bridge/types';
+import type { HistoryPage, ToolItem, ToolOutputSource } from '../../src/bridge/types';
 import { Conversation } from '../../src/chat/Conversation';
 import { mergeHistory } from '../../src/chat/history';
 import { initialChat, reduceBatch } from '../../src/chat/state';
 import { opened } from './app-fixture';
 import { render } from './render';
+
+vi.mock(import('../../src/bridge/client'), async (original) => ({
+  ...(await original()),
+  call: vi.fn(),
+}));
+const invoke = vi.mocked(call);
 
 const turn = 'active';
 const command: ToolItem = {
@@ -167,5 +174,86 @@ it('expands once with click or keyboard and keeps the original details during li
   await userEvent.keyboard('{Enter}');
   await expect.element(group).toHaveAttribute('aria-expanded', 'true');
   await expect.element(page.getByText('failure output', { exact: true })).toBeVisible();
+  expect(report).not.toHaveBeenCalled();
+});
+
+it('fetches only selected archived outputs and ignores an old session response after closing the group', async () => {
+  invoke.mockReset();
+  const source = (session: string, item: string): ToolOutputSource => ({ session, turn, item, cursor: null });
+  const request = (session: string, item: string) => [
+    'session_tool_output',
+    { id: session, source: source(session, item), offset: 0 },
+  ];
+  const report = vi.fn();
+  const onDiff = vi.fn();
+
+  function Fixture() {
+    const [session, setSession] = useState('original');
+    const messages = Array.from({ length: session === 'original' ? 24 : 2 }, (_, index) => {
+      const id = `command-${index}`;
+      const tool = {
+        ...command,
+        id,
+        input: `printf ${index}`,
+        status: 'completed',
+        output: session === 'reopened' && index === 0 ? 'inline output' : '',
+        output_source: session === 'reopened' && index === 0 ? undefined : source(session, id),
+      };
+      return { id, turn, role: 'assistant' as const, text: '', tool };
+    });
+    return (
+      <>
+        <button onClick={() => setSession('reopened')}>Switch session</button>
+        <Conversation key={session} messages={messages} turns={{}} onDiff={onDiff} report={report} />
+      </>
+    );
+  }
+
+  render(<Fixture />);
+  const group = page.getByRole('button', { name: '24 commands' });
+  await expect.element(group).toHaveAttribute('aria-expanded', 'false');
+  expect(invoke).not.toHaveBeenCalled();
+  await group.click();
+  await expect.element(page.getByText('printf 23', { exact: true })).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
+
+  invoke.mockRejectedValueOnce({ code: 'fixture', message: 'Archived output unavailable' });
+  const second = page.getByRole('button', { name: 'View output' }).nth(1);
+  await second.click();
+  await expect.element(page.getByText('Archived output unavailable')).toBeVisible();
+  expect(invoke.mock.calls).toEqual([request('original', 'command-1')]);
+
+  invoke.mockResolvedValueOnce({ text: 'original second output', next_offset: null });
+  await page.getByRole('button', { name: 'Retry loading output' }).click();
+  await expect.element(page.getByText('original second output')).toBeVisible();
+  expect(invoke.mock.calls).toEqual([request('original', 'command-1'), request('original', 'command-1')]);
+
+  let finishLate!: (chunk: { text: string; next_offset: number }) => void;
+  const late = new Promise<{ text: string; next_offset: number }>((resolve) => {
+    finishLate = resolve;
+  });
+  invoke.mockReturnValueOnce(late);
+  await page.getByRole('button', { name: 'View output' }).nth(1).click();
+  await expect.element(page.getByText('Loading output…')).toBeVisible();
+  await group.click();
+  await expect.element(page.getByText('original second output')).not.toBeInTheDocument();
+
+  await page.getByRole('button', { name: 'Switch session' }).click();
+  const reopened = page.getByRole('button', { name: '2 commands' });
+  await expect.element(reopened).toHaveAttribute('aria-expanded', 'false');
+  expect(invoke.mock.calls).toHaveLength(3);
+  invoke.mockResolvedValueOnce({ text: 'reopened second output', next_offset: null });
+  await reopened.click();
+  await expect.element(page.getByText('inline output')).toBeVisible();
+  await expect.element(page.getByText('reopened second output')).toBeVisible();
+  finishLate({ text: 'late original output', next_offset: 99 });
+  await late;
+  await expect.element(page.getByText('late original output')).not.toBeInTheDocument();
+  expect(invoke.mock.calls).toEqual([
+    request('original', 'command-1'),
+    request('original', 'command-1'),
+    request('original', 'command-2'),
+    request('reopened', 'command-1'),
+  ]);
   expect(report).not.toHaveBeenCalled();
 });

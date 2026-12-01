@@ -94,6 +94,14 @@ export const CommandGroup = memo(function CommandGroup({
   const interrupted = statuses.has('interrupted');
   const cancelled = statuses.has('cancelled') || statuses.has('canceled');
   const declined = statuses.has('declined');
+  // Opening an archived group can otherwise start a native request for every tool.
+  let archivedOutputs = 0;
+  const requestArchivedOutput =
+    expanded &&
+    tools.some(({ output_source }) => {
+      if (output_source) archivedOutputs++;
+      return archivedOutputs > 1;
+    });
 
   return (
     <div className="tool command-group">
@@ -125,6 +133,7 @@ export const CommandGroup = memo(function CommandGroup({
               key={tool.id}
               tool={tool}
               inline
+              requestArchivedOutput={requestArchivedOutput}
               mcpProgress={mcpProgress?.get(tool.id)}
               onDiff={onDiff}
               onOpenFile={onOpenFile}

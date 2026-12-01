@@ -124,6 +124,8 @@ export const chat = {
   'Tool output': '工具输出',
   Output: '输出',
   'Loading output…': '正在加载输出…',
+  'View output': '查看输出',
+  'Hide output': '隐藏输出',
   'Retry loading output': '重新加载输出',
   Command: '命令',
   '1 command': '1 条命令',
