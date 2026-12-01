@@ -225,6 +225,7 @@ mod tests {
     use super::*;
     use remote_codex_protocol::VERSION;
     use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
     async fn workspace_text_returns_admission_fault_and_releases_slots_on_disconnect()
@@ -301,6 +302,7 @@ mod tests {
             &read(Some(service.store.identity.clone()), identity.clone()),
         )
         .await?;
+        peer.shutdown().await?;
         let mut reader = codec::Reader::new(BufReader::new(peer));
         let Some(Frame::Result(header)) = reader.next().await? else {
             return Err("expected text header".into());

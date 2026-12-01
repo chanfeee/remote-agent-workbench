@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufRead, BufReader};
+use tokio::io::{AsyncBufRead, AsyncWriteExt, BufReader};
 
 pub(crate) struct Channel {
     pub(crate) reader: codec::Reader<BufReader<crate::ssh::Reader>>,
@@ -76,11 +76,17 @@ impl Channel {
     }
 
     pub(crate) async fn read_workspace_text(
-        &mut self,
+        mut self,
         profile: &str,
         request: Request,
     ) -> Result<(String, String)> {
         self.send(profile, request).await?;
+        // This request has no follow-up writes. EOF lets the relay exit
+        // promptly if an older service closes without sending a response.
+        tokio::time::timeout(Duration::from_secs(10), self.writer.shutdown())
+            .await
+            .map_err(|_| ClientError::Timeout)??;
+        drop(self.writer);
         let header: TextReadHeader = match next_text_frame(&mut self.reader).await? {
             Some(Frame::Result(value)) => {
                 serde_json::from_value(value).map_err(|_| invalid_text_stream())?
@@ -169,7 +175,6 @@ pub(crate) fn drain_diagnostics(stderr: Option<crate::ssh::Reader>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
     async fn workspace_text_chunks_require_exact_bounded_utf8_length() -> Result<()> {

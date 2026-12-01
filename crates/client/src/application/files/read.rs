@@ -4,6 +4,7 @@ use remote_codex_protocol::{
     FILE_CHUNK, FileChunk, FileRequest, Hello, MAX_TEXT_FILE, Request, TEXT_STREAM_BUSY, TextFile,
     WORKSPACE_TEXT_STREAM_CAPABILITY, transfer::RootIdentity,
 };
+use std::sync::atomic::Ordering;
 
 impl FileHandle {
     pub async fn read(&self, path: &str) -> Result<TextFile> {
@@ -11,7 +12,7 @@ impl FileHandle {
         let remote = &self.0.remote;
         let root = self.0.root.as_ref();
         if let Some(root) = root
-            && supports_stream(&remote.identity)
+            && self.0.stream_workspace_text.load(Ordering::Relaxed)
             && remote.ssh.healthy()
         {
             match self.read_stream(path, root).await {
@@ -119,7 +120,7 @@ impl FileHandle {
     }
 }
 
-fn supports_stream(hello: &Hello) -> bool {
+pub(super) fn supports_stream(hello: &Hello) -> bool {
     hello
         .capabilities
         .iter()

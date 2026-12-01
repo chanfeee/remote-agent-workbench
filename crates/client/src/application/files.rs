@@ -76,6 +76,7 @@ struct FileOwner {
     root: Option<RootIdentity>,
     lock: WorkspaceLock,
     closed: AtomicBool,
+    stream_workspace_text: AtomicBool,
     operations: tokio::sync::RwLock<()>,
 }
 impl ServerService {
@@ -88,9 +89,8 @@ impl FileHandle {
         let state = &client.0;
         state.ensure_open()?;
         let record = state.store.find_connection(server).await?;
-        let remote = state.connect(record).await?;
-        if !remote
-            .identity
+        let (remote, hello) = state.connect_with_hello(record).await?;
+        if !hello
             .capabilities
             .iter()
             .any(|v| v == remote_codex_protocol::WORKSPACE_FILES_CAPABILITY)
@@ -110,6 +110,7 @@ impl FileHandle {
             .to_owned();
         let root = serde_json::from_value(result["root"].clone())?;
         let lock = WorkspaceLock::acquire(&state.directory, &remote.server.id, Some(&path), false)?;
+        let stream_workspace_text = AtomicBool::new(read::supports_stream(&hello));
         Ok(Self(Arc::new(FileOwner {
             directory: state.directory.clone(),
             remote,
@@ -117,6 +118,7 @@ impl FileHandle {
             root,
             lock,
             closed: AtomicBool::new(false),
+            stream_workspace_text,
             operations: tokio::sync::RwLock::new(()),
         })))
     }
@@ -398,12 +400,16 @@ impl FileHandle {
         Ok((activity, guard))
     }
     async fn recover(&self) -> Result<remote_codex_protocol::Hello> {
-        if self.0.closed.load(Ordering::Acquire) {
+        let hello = if self.0.closed.load(Ordering::Acquire) {
             // Draining accepted work must not open a fresh authentication prompt.
             self.0.remote.recover_silent().await
         } else {
             self.0.remote.recover(false).await
-        }
+        }?;
+        self.0
+            .stream_workspace_text
+            .store(read::supports_stream(&hello), Ordering::Relaxed);
+        Ok(hello)
     }
     async fn call(&self, operation: FileRequest) -> Result<serde_json::Value> {
         self.recover().await?;
