@@ -88,9 +88,45 @@ use std::{
 
 #[derive(Clone, Default)]
 pub struct ServiceBundle {
-    /// The executable image embedded by the CLI or desktop build.
-    pub bytes: &'static [u8],
+    image: ServiceImage,
     pub sha256: String,
+}
+
+#[derive(Clone)]
+enum ServiceImage {
+    Embedded(&'static [u8]),
+    Owned(Arc<[u8]>),
+}
+
+impl Default for ServiceImage {
+    fn default() -> Self {
+        Self::Embedded(&[])
+    }
+}
+
+impl ServiceBundle {
+    /// Borrow an executable included in the application at build time.
+    pub fn embedded(bytes: &'static [u8], sha256: String) -> Self {
+        Self {
+            image: ServiceImage::Embedded(bytes),
+            sha256,
+        }
+    }
+
+    /// Share an executable supplied at runtime.
+    pub fn owned(bytes: Arc<[u8]>, sha256: String) -> Self {
+        Self {
+            image: ServiceImage::Owned(bytes),
+            sha256,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match &self.image {
+            ServiceImage::Embedded(bytes) => bytes,
+            ServiceImage::Owned(bytes) => bytes,
+        }
+    }
 }
 
 pub type Progress = Arc<dyn Fn(PrepareEvent) + Send + Sync>;
@@ -286,8 +322,42 @@ impl State {
 
     fn bundle(&self) -> crate::servers::ServerBundle<'_> {
         crate::servers::ServerBundle {
-            bytes: self.options.service.bytes,
+            bytes: self.options.service.bytes(),
             sha256: &self.options.service.sha256,
         }
+    }
+}
+
+#[cfg(test)]
+mod service_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_bundles_reuse_the_static_image() {
+        static IMAGE: &[u8] = b"embedded service image";
+        let first = ServiceBundle::embedded(IMAGE, "build".into());
+        let second = ServiceBundle::embedded(IMAGE, "build".into());
+        assert!(std::ptr::eq(first.bytes(), IMAGE));
+        assert!(std::ptr::eq(second.bytes(), IMAGE));
+        assert!(std::ptr::eq(first.clone().bytes(), IMAGE));
+    }
+
+    #[test]
+    fn owned_bundles_share_a_runtime_image_with_its_trailer() -> std::io::Result<()> {
+        let fixture = tempfile::NamedTempFile::new()?;
+        std::fs::write(fixture.path(), b"service from a caller-selected file")?;
+        let mut bytes = std::fs::read(fixture.path())?;
+        bytes.extend_from_slice(b"\ncompatible build trailer\n");
+        let image: Arc<[u8]> = bytes.into();
+        let first = ServiceBundle::owned(image.clone(), "modified build".into());
+        let second = first.clone();
+        assert!(std::ptr::eq(second.bytes(), &*image));
+        drop(first);
+        drop(image);
+        assert_eq!(
+            second.bytes(),
+            b"service from a caller-selected file\ncompatible build trailer\n"
+        );
+        Ok(())
     }
 }

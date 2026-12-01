@@ -1,7 +1,7 @@
 use remote_codex_client::application::{AddServer, Client, ClientOptions, ServiceBundle};
 use remote_codex_test_support::ProbeResult;
 use sha2::{Digest, Sha256};
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 pub(super) struct Fixture {
     pub(super) root: tempfile::TempDir,
     pub(super) workspace: String,
@@ -15,12 +15,10 @@ impl Fixture {
             uuid::Uuid::new_v4()
         );
         let bytes = std::fs::read(std::env::var("REMOTE_CODEX_SERVICE")?)?;
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
         let options = ClientOptions {
             data_dir: Some(root.path().join("state")),
-            service: ServiceBundle {
-                sha256: format!("{:x}", Sha256::digest(&bytes)),
-                bytes: Arc::from(bytes),
-            },
+            service: ServiceBundle::owned(bytes.into(), sha256),
             ..Default::default()
         };
         let fixture = Self {
