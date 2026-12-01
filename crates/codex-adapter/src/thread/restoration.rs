@@ -27,7 +27,7 @@ impl Thread {
                     && mismatched_setting(
                         &event["params"]["threadSettings"],
                         &params,
-                        &snapshot["sandboxPolicy"],
+                        snapshot,
                         &self.binding.session.cwd,
                     )
                     .is_none()
@@ -63,12 +63,9 @@ impl Thread {
                 if current.get("summary").is_none() {
                     current["summary"] = self.settings_snapshot()["summary"].clone();
                 }
-                if let Some(field) = mismatched_setting(
-                    &current,
-                    &params,
-                    &snapshot["sandboxPolicy"],
-                    &self.binding.session.cwd,
-                ) {
+                if let Some(field) =
+                    mismatched_setting(&current, &params, snapshot, &self.binding.session.cwd)
+                {
                     return Err(unconfirmed(&format!(
                         "native {field} does not match the recovery snapshot"
                     )));
@@ -84,6 +81,7 @@ impl Thread {
         }
         self.bootstrap["sandbox"] = confirmed["sandboxPolicy"].clone();
         self.bootstrap["reasoningEffort"] = confirmed["effort"].clone();
+        self.bootstrap["activePermissionProfile"] = confirmed["activePermissionProfile"].clone();
         Ok(confirmed["sandboxPolicy"]["type"] == "dangerFullAccess")
     }
 }
@@ -91,14 +89,19 @@ impl Thread {
 fn mismatched_setting(
     current: &Value,
     requested: &Value,
-    sandbox: &Value,
+    snapshot: &Value,
     cwd: &str,
 ) -> Option<&'static str> {
     if current["cwd"] != cwd {
         return Some("cwd");
     }
-    if current.get("sandboxPolicy") != Some(sandbox) {
+    if current.get("sandboxPolicy") != snapshot.get("sandboxPolicy") {
         return Some("sandboxPolicy");
+    }
+    if snapshot.get("activePermissionProfile").is_some()
+        && settings::active_profile(current) != settings::active_profile(snapshot)
+    {
+        return Some("activePermissionProfile");
     }
     [
         "model",
@@ -144,16 +147,19 @@ mod tests {
             json!({"type":"workspaceWrite","writableRoots":["/workspace"],"networkAccess":false});
         let requested = json!({"model":"test-model","effort":"low","summary":"concise","serviceTier":null,
             "approvalPolicy":"on-request","approvalsReviewer":"user","disabledPluginIds":["fixture.plugin"]});
+        let snapshot =
+            json!({"sandboxPolicy":sandbox,"activePermissionProfile":{"id":":workspace"}});
         let mut current = requested.clone();
         current["cwd"] = json!("/workspace");
         current["sandboxPolicy"] = sandbox.clone();
+        current["activePermissionProfile"] = json!({"id":":workspace", "extends":null});
         assert_eq!(
-            mismatched_setting(&current, &requested, &sandbox, "/workspace"),
+            mismatched_setting(&current, &requested, &snapshot, "/workspace"),
             None
         );
         current["serviceTier"] = json!("default");
         assert_eq!(
-            mismatched_setting(&current, &requested, &sandbox, "/workspace"),
+            mismatched_setting(&current, &requested, &snapshot, "/workspace"),
             None
         );
         for (key, value) in [
@@ -164,6 +170,7 @@ mod tests {
             ("serviceTier", json!("fast")),
             ("approvalPolicy", json!("never")),
             ("approvalsReviewer", json!("auto_review")),
+            ("activePermissionProfile", Value::Null),
             ("disabledPluginIds", json!([])),
             ("sandboxPolicy", json!({"type":"dangerFullAccess"})),
             (
@@ -174,13 +181,43 @@ mod tests {
             let mut different = current.clone();
             different[key] = value;
             assert_eq!(
-                mismatched_setting(&different, &requested, &sandbox, "/workspace"),
+                mismatched_setting(&different, &requested, &snapshot, "/workspace"),
                 Some(key)
             );
         }
         assert_eq!(
-            mismatched_setting(&json!({}), &requested, &sandbox, "/workspace"),
+            mismatched_setting(&json!({}), &requested, &snapshot, "/workspace"),
             Some("cwd")
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_a_custom_profile_only_when_native_resume_matches() {
+        let sandbox = json!({"type":"readOnly", "networkAccess":false});
+        let mut current = json!({"cwd":"/workspace", "sandboxPolicy":sandbox,
+            "activePermissionProfile":{"id":"analysis", "extends":":read-only"}});
+        let snapshot = current.clone();
+        let requested = json!({});
+        assert_eq!(
+            mismatched_setting(&current, &requested, &snapshot, "/workspace"),
+            None
+        );
+        for profile in [
+            Value::Null,
+            json!({"id":":read-only", "extends":null}),
+            json!({"id":"analysis", "extends":":workspace"}),
+        ] {
+            current["activePermissionProfile"] = profile;
+            assert_eq!(
+                mismatched_setting(&current, &requested, &snapshot, "/workspace"),
+                Some("activePermissionProfile")
+            );
+        }
+        current["activePermissionProfile"] = snapshot["activePermissionProfile"].clone();
+        current["sandboxPolicy"]["networkAccess"] = json!(true);
+        assert_eq!(
+            mismatched_setting(&current, &requested, &snapshot, "/workspace"),
+            Some("sandboxPolicy")
         );
     }
 }

@@ -31,8 +31,55 @@ fn recovery_preserves_read_only_policy_and_rejects_unconfirmed_full_access() -> 
     let full = json!({"sandboxPolicy":{"type":"dangerFullAccess"}});
     assert!(restore(&full, &binding()?, false).is_err());
     let restored = restore(&full, &binding()?, true)?;
-    assert_eq!(restored["permissions"], ":danger-full-access");
+    assert_eq!(restored["sandboxPolicy"], full["sandboxPolicy"]);
+    assert!(restored.get("permissions").is_none());
     assert!(restored.get("disabledPluginIds").is_none());
+    Ok(())
+}
+
+#[test]
+fn recovery_uses_only_legacy_sandbox_for_snapshots_without_a_profile_id() -> TestResult {
+    let binding = binding()?;
+    let sandbox = json!({"type":"workspaceWrite", "networkAccess":false,
+        "writableRoots":["/remote/project/subdir"], "excludeSlashTmp":true,
+        "excludeTmpdirEnvVar":true});
+    for profile in [Value::Null, json!({}), json!({"id":""})] {
+        let snapshot = json!({"sandboxPolicy":sandbox, "activePermissionProfile":profile});
+        let restored = restore(&snapshot, &binding, false)?;
+        assert_eq!(restored["sandboxPolicy"], sandbox);
+        assert!(restored.get("permissions").is_none());
+    }
+    assert!(restore(&json!({}), &binding, false).is_err());
+    Ok(())
+}
+
+#[test]
+fn recovery_reselects_builtins_and_leaves_custom_profile_to_native_resume() -> TestResult {
+    let binding = binding()?;
+    for (id, kind, full) in [
+        (":read-only", "readOnly", false),
+        (":workspace", "workspaceWrite", false),
+        (":danger-full-access", "dangerFullAccess", true),
+    ] {
+        let snapshot = json!({"sandboxPolicy":{"type":kind},
+            "activePermissionProfile":{"id":id, "extends":null}});
+        let restored = restore(&snapshot, &binding, full)?;
+        assert_eq!(restored["permissions"], id);
+        assert!(restored.get("sandboxPolicy").is_none());
+        if full {
+            assert!(restore(&snapshot, &binding, false).is_err());
+        }
+    }
+    let mut snapshot = json!({"sandboxPolicy":{"type":"workspaceWrite", "networkAccess":false,
+        "writableRoots":["/remote/project/subdir"]}, "model":"custom-model",
+        "activePermissionProfile":{"id":"analysis", "extends":":workspace"}});
+    let restored = restore(&snapshot, &binding, false)?;
+    assert_eq!(restored["model"], "custom-model");
+    assert!(restored.get("sandboxPolicy").is_none());
+    assert!(restored.get("permissions").is_none());
+
+    snapshot["sandboxPolicy"]["writableRoots"] = json!(["/remote/other"]);
+    assert!(restore(&snapshot, &binding, false).is_err());
     Ok(())
 }
 
