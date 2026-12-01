@@ -1,0 +1,87 @@
+.modal {
+  max-width: 760px;
+}
+
+.content {
+  display: grid;
+  gap: 16px;
+  max-height: min(55vh, 520px);
+  overflow: auto;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.list legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.list label span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.list small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  display: grid;
+  gap: 8px;
+}
+
+.detail dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.detail dl div {
+  display: contents;
+}
+
+.detail dt {
+  color: var(--muted);
+}
+
+.detail dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail pre {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: SFMono-Regular, Menlo, monospace;
+}
+
+.notice {
+  color: var(--muted);
+  margin: 0;
+  padding: 4px 8px;
+}

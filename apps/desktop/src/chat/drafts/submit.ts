@@ -31,6 +31,7 @@ export async function submitDraft(
     ...current,
     pending: submission,
     text: current.pending ? current.text : '',
+    references: current.pending ? current.references : undefined,
     preparing: true,
     phase: 'connecting',
     error: null,
@@ -60,6 +61,7 @@ export async function submitDraft(
         chats.update(bound.id, (chat) => ({
           ...chat,
           draft: store.get(key)?.text ?? '',
+          draftReferences: store.get(key)?.references,
           warning: failure(error).message,
         }));
         activate(bound);
@@ -68,7 +70,7 @@ export async function submitDraft(
       throw error;
     }
     const latest = store.get(key);
-    chats.update(bound.id, (chat) => ({ ...chat, draft: latest?.text ?? '' }));
+    chats.update(bound.id, (chat) => ({ ...chat, draft: latest?.text ?? '', draftReferences: latest?.references }));
     activate(bound);
     store.remove(key);
   } catch (error) {

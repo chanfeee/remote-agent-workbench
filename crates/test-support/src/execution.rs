@@ -55,6 +55,7 @@ impl Peer {
             &Frame::Execute {
                 operation: operation.into(),
                 message,
+                replay: false,
                 approval: None,
                 permissions: None,
             },

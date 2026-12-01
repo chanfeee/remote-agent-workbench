@@ -1,10 +1,9 @@
 use super::Service;
 use crate::{
     Result,
-    execution::{Input, job_not_running, job_unavailable},
+    execution::{job_not_running, job_unavailable},
 };
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
 
 impl Service {
     pub(super) async fn cancel_job(&self, profile: &str, id: &str) -> Result<Value> {
@@ -19,21 +18,15 @@ impl Service {
             .get(&job.channel)
             .cloned()
             .ok_or_else(job_unavailable)?;
-        let (reply, result) = oneshot::channel();
-        execution
-            .send(Input::TerminateProcess {
-                process_id: job.process_id.clone(),
-                job_id: job.id.clone(),
-                reply,
-            })
-            .map_err(|error| {
-                if error.outcome_unknown {
-                    job_unavailable()
-                } else {
-                    error
-                }
-            })?;
-        result.await.map_err(|_| job_unavailable())??;
+        match execution.cancel_job(&job.process_id, &job.id).await {
+            Err(error) if job.state == "starting" && error.code == "JOB_NOT_RUNNING" => {
+                return Err(remote_codex_protocol::Fault::new(
+                    "EXECUTION_BUSY",
+                    "the job has not reached the native executor; retry cancellation",
+                ));
+            }
+            result => result?,
+        }
         Ok(json!({"cancelled": true, "job": job}))
     }
 }

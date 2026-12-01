@@ -1,7 +1,7 @@
 use crate::{
     ClientError,
     connection::SshEndpoint,
-    ssh::{SshTransport, quote},
+    ssh::{SshTransport, quote, startup_fault_message, startup_stderr_summary},
 };
 use remote_codex_protocol::ServiceStart;
 
@@ -44,35 +44,43 @@ pub(crate) async fn ensure(
         ServiceStart::Waiting(activity) if activity.channels >= 0 && activity.jobs >= 0 => Ok(true),
         ServiceStart::Failed(mut fault) => {
             if fault.code == "SERVICE_ERROR" && fault.message == "remote service failed to start" {
-                fault
-                    .message
-                    .push_str(&format!(". See {root}/service.log on the SSH host"));
+                fault.message.push_str(&format!(
+                    ". See {:?} on the SSH host",
+                    format!("{root}/service.log")
+                ));
             }
+            fault.message.push('\n');
+            fault
+                .message
+                .push_str(&startup_diagnostic(output.status, &output.stderr));
             Err(ClientError::from(fault).into())
         }
         _ => Err(ClientError::RemoteResponse.into()),
     }
 }
 
+fn startup_diagnostic(status: i32, stderr: &[u8]) -> String {
+    let mut message = format!("ensure --json exited with status {status}.");
+    if !stderr.is_empty() {
+        message.push_str(&format!("\nstderr: {} bytes.", stderr.len()));
+        message.push_str(&startup_stderr_summary(stderr));
+    }
+    message
+}
+
 fn decode(status: i32, stdout: &[u8], stderr: &[u8]) -> Result<ServiceStart, Error> {
     if status == 255 {
         return Err(ClientError::Ssh(255).into());
     }
-    let result = serde_json::from_slice::<ServiceStart>(stdout).map_err(|_| {
-        let diagnostic: String = String::from_utf8_lossy(stderr)
-            .chars()
-            .filter(|c| !c.is_control() || *c == '\n')
-            .take(1024)
-            .collect();
-        let error = ClientError::RemoteFault(
-            "SERVICE_START_FAILED".into(),
-            if diagnostic.trim().is_empty() {
-                "remote service did not return a valid startup result".into()
-            } else {
-                diagnostic.trim().into()
-            },
-            false,
-        );
+    let mut result = serde_json::from_slice::<ServiceStart>(stdout).map_err(|parse| {
+        let mut diagnostic = startup_diagnostic(status, stderr);
+        diagnostic.push_str(&format!(
+            "\nInvalid startup response ({} stdout bytes, line {}, column {}).",
+            stdout.len(),
+            parse.line(),
+            parse.column()
+        ));
+        let error = ClientError::RemoteFault("SERVICE_START_FAILED".into(), diagnostic, false);
         if status == 127 {
             Error::MissingExecutable(error)
         } else {
@@ -81,6 +89,9 @@ fn decode(status: i32, stdout: &[u8], stderr: &[u8]) -> Result<ServiceStart, Err
     })?;
     if status != 0 && !matches!(result, ServiceStart::Failed(_)) {
         return Err(ClientError::RemoteResponse.into());
+    }
+    if let ServiceStart::Failed(fault) = &mut result {
+        fault.message = startup_fault_message(&fault.message);
     }
     Ok(result)
 }
@@ -115,7 +126,10 @@ mod tests {
     #[test]
     fn valid_service_results_are_not_missing_executables() {
         let ready = br#"{"status":"ready"}"#;
-        assert!(matches!(decode(0, ready, b""), Ok(ServiceStart::Ready)));
+        assert!(matches!(
+            decode(0, ready, b"tput: no terminal"),
+            Ok(ServiceStart::Ready)
+        ));
         assert!(matches!(
             decode(127, ready, b""),
             Err(Error::Other(ClientError::RemoteResponse))
@@ -125,5 +139,39 @@ mod tests {
             decode(127, failed, b""),
             Ok(ServiceStart::Failed(fault)) if fault.code == "SERVICE_ERROR"
         ));
+    }
+
+    #[test]
+    fn startup_response_errors_distinguish_shell_noise_from_the_final_diagnostic()
+    -> std::result::Result<(), &'static str> {
+        let stderr = format!(
+            "{}\nloader failed: permission denied\nfixture-unlabeled-secret",
+            "tput: no terminal\n".repeat(80)
+        );
+        let stdout = br#"{"status":"fixture-unknown-variant-secret"}"#;
+        let Err(Error::MissingExecutable(ClientError::RemoteFault(_, message, _))) =
+            decode(127, stdout, stderr.as_bytes())
+        else {
+            return Err("expected missing executable");
+        };
+        assert!(message.contains("status 127"));
+        assert!(message.contains("Terminal configuration warnings: 80 lines."));
+        assert!(message.contains("tput: no terminal"));
+        assert!(message.contains("Permission denied."));
+        assert!(message.contains(&format!("{} stdout bytes", stdout.len())));
+        assert!(!message.contains("fixture-"));
+        Ok(())
+    }
+
+    #[test]
+    fn structured_startup_fault_keeps_status_and_log_location_after_redaction() {
+        let failure = remote_codex_protocol::Fault::new(
+            "SERVICE_ERROR",
+            "OPENAI_API_KEY=fixture-key\npassword=\"fixture two words\"\n-----BEGIN PRIVATE KEY-----\nfixture-pem\n-----END PRIVATE KEY-----\nserve: exit status: 7.\nStartup log on the SSH host: \"/fixture/api-key-research/log\".",
+        );
+        let response = serde_json::json!(ServiceStart::Failed(failure)).to_string();
+        let result = decode(7, response.as_bytes(), b"");
+        assert!(matches!(result, Ok(ServiceStart::Failed(fault))
+            if fault.message == "<redacted>\n<redacted>\n<redacted>\nserve: exit status: 7.\nStartup log on the SSH host: \"/fixture/api-key-research/log\"."));
     }
 }

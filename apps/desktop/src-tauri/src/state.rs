@@ -37,6 +37,8 @@ pub(crate) struct WindowState {
     pub grants: crate::transfer_grants::Grants,
     pub sessions: Mutex<HashMap<String, LiveSession>>,
     pub workspaces: Mutex<HashMap<String, WorkspaceHandle>>,
+    pub host_chats: remote_codex_client::application::composer_host::HostChats,
+    pub file_server_binding: Option<FileServerBinding>,
     pub file_contexts: Mutex<HashMap<String, FileHandle>>,
     pub browsers: Mutex<HashMap<String, DirectoryBrowser>>,
     pub terminals: Mutex<HashMap<String, Arc<ShellHandle>>>,
@@ -88,6 +90,7 @@ impl WindowState {
         channel: Channel<Event>,
         program: Option<std::path::PathBuf>,
         local_extensions: std::path::PathBuf,
+        file_server_binding: Option<FileServerBinding>,
     ) -> Result<Self> {
         let events = Arc::new(Mutex::new(channel));
         let authentication = Arc::new(Mutex::new(HashMap::<
@@ -97,12 +100,35 @@ impl WindowState {
         let notice = events.clone();
         let client = Client::open(ClientOptions {
             disable_saved_ssh_passwords: true,
-            desktop_discovery: true, codex_program: program, local_extensions: Some(local_extensions),
-            service: ServiceBundle { bytes: Arc::from(SERVICE), sha256: SERVICE_SHA.into() },
-            authentication: Some(crate::authentication::handler(authentication.clone(), events.clone())),
-            notice: Some(Arc::new(move |_| { if let Ok(channel) = notice.lock() { let _ = channel.send(Event::Notice { message: "Some retired credentials could not be removed. Cleanup will retry later.".into() }); } })),
+            desktop_discovery: true,
+            codex_program: program,
+            local_extensions: Some(local_extensions),
+            service: ServiceBundle::embedded(SERVICE, SERVICE_SHA.into()),
+            authentication: Some(crate::authentication::handler(
+                authentication.clone(),
+                events.clone(),
+            )),
+            notice: Some(Arc::new(move |event| {
+                if let Ok(channel) = notice.lock() {
+                    let message = event.message();
+                    let event = match event {
+                        ClientNotice::CredentialCleanupPending => Event::Notice {
+                            message: "Some retired credentials could not be removed. Cleanup will retry later.".into(),
+                        },
+                        ClientNotice::ConfigurationSync { server_id, server, revision, status } => Event::ConfigurationSync {
+                            server_id,
+                            server,
+                            revision,
+                            status,
+                            message: message.into(),
+                        },
+                    };
+                    let _ = channel.send(event);
+                }
+            })),
             ..Default::default()
-        }).await?;
+        })
+        .await?;
         Ok(Self {
             client,
             grants: Default::default(),
@@ -110,6 +136,8 @@ impl WindowState {
             authentication,
             sessions: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
+            host_chats: Default::default(),
+            file_server_binding,
             file_contexts: Mutex::new(HashMap::new()),
             browsers: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
@@ -206,6 +234,7 @@ impl WindowState {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.host_chats.shutdown().await;
         if let Ok(mut streams) = self.session_streams.lock() {
             streams.retire_all();
         }

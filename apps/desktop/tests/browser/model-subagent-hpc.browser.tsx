@@ -3,20 +3,24 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { call } from '../../src/bridge/client';
 import type { SessionAction } from '../../src/bridge/session';
-import type { ConfigReport } from '../../src/bridge/types';
+import { defaultAppPreferences } from '../../src/bridge/preferences';
+import type { ConfigReport, ToolItem } from '../../src/bridge/types';
 import { SettingsMenu, type SettingsMenuName } from '../../src/chat/composer/SettingsMenu';
 import type { ComposerState } from '../../src/chat/composer/model';
 import { Questions } from '../../src/chat/Questions';
 import { ToolMessage } from '../../src/chat/ToolMessage';
 import { ServerDialog } from '../../src/settings/ServerDialog';
+import { acceptPreferences } from '../../src/settings/preferences';
 import { server } from './fixtures';
 import { render } from './render';
 
 vi.mock(import('../../src/bridge/client'), async (original) => ({ ...(await original()), call: vi.fn() }));
 const invoke = vi.mocked(call);
+let revision = 0;
 
 beforeEach(() => {
   invoke.mockReset();
+  acceptPreferences({ ...defaultAppPreferences, language: 'en', revision: ++revision });
 });
 
 function mountSettingsMenu() {
@@ -42,7 +46,20 @@ function mountSettingsMenu() {
           goal: null,
           turn: null,
           ready: true,
-          models: [],
+          models: [
+            {
+              id: 'fixture-model',
+              name: 'Fixture model',
+              description: '',
+              efforts: ['medium'],
+              default_effort: 'medium',
+              default_service_tier: 'standard',
+              service_tiers: [
+                { id: 'fast-tier-from-native', name: 'Fast', description: 'Faster responses' },
+                { id: 'standard', name: 'Standard', description: 'Default speed' },
+              ],
+            },
+          ],
           settings,
         }}
         disabled={false}
@@ -73,7 +90,7 @@ it('dispatches exact settings actions to enable and disable Fast mode', async ()
   await fast.click();
   await expect.element(model).not.toMatchTextContent(/· Fast$/);
   expect(action.mock.calls).toEqual([
-    [{ action: 'settings', settings: { service_tier: 'priority' } }],
+    [{ action: 'settings', settings: { service_tier: 'fast-tier-from-native' } }],
     [{ action: 'settings', settings: { service_tier: null } }],
   ]);
 });
@@ -122,6 +139,68 @@ it('renders the subagent icon, title, status and expandable tool details', async
   await expect.element(heading).toHaveAttribute('aria-expanded', 'true');
   await expect.element(input).toBeVisible();
   await expect.element(output.getByText('Review complete', { exact: true })).toBeVisible();
+});
+
+it('keeps collaboration activity, wait feedback and child results distinct in both languages', async () => {
+  const source = { session: 'parent', turn: 'root', item: 'opaque-native-completion', cursor: null };
+  invoke.mockResolvedValueOnce({ text: 'Child-only summary', next_offset: null });
+  invoke.mockResolvedValueOnce({ text: '', next_offset: null });
+  const tool = (item: Partial<ToolItem>): ToolItem => ({
+    id: 'start',
+    kind: 'subAgentActivity',
+    title: 'Subagent · /root/reviewer',
+    status: 'started',
+    output: '',
+    changes: [],
+    ...item,
+  });
+  render(
+    <>
+      <ToolMessage tool={tool({})} onDiff={vi.fn()} report={vi.fn()} />
+      <ToolMessage
+        tool={tool({ id: 'done', status: 'completed', output_source: source })}
+        onDiff={vi.fn()}
+        report={vi.fn()}
+      />
+      <ToolMessage
+        tool={tool({
+          id: 'unmatched',
+          title: 'Subagent · /root/helper',
+          status: 'completed',
+          output_source: { ...source, item: 'unmatched-native-completion' },
+        })}
+        onDiff={vi.fn()}
+        report={vi.fn()}
+      />
+      <ToolMessage
+        tool={tool({
+          id: 'wait',
+          kind: 'subagentWait',
+          title: 'Wait for subagents',
+          status: 'completed',
+          output: 'This wait returned without an attached result.',
+        })}
+        onDiff={vi.fn()}
+        report={vi.fn()}
+      />
+    </>,
+  );
+
+  await expect.element(page.getByText('Started', { exact: true })).toBeVisible();
+  await expect.element(page.getByRole('button', { name: 'Wait for subagents Wait ended' })).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
+  await page.getByRole('button', { name: 'Subagent · /root/reviewer Done' }).click();
+  await expect.element(page.getByText('Child-only summary')).toBeVisible();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('session_tool_output', { id: 'parent', source, offset: 0 });
+
+  acceptPreferences({ ...defaultAppPreferences, language: 'zh-CN', revision: ++revision });
+  await expect.element(page.getByRole('button', { name: '子代理 · /root/reviewer 已完成' })).toBeVisible();
+  const wait = page.getByRole('button', { name: '等待子代理 等待已结束' });
+  await wait.click();
+  await expect.element(page.getByText('本次等待返回时未附带结果。', { exact: true })).toBeVisible();
+  await expect.element(page.getByText('Child-only summary')).toBeVisible();
+  await page.getByRole('button', { name: '子代理 · /root/helper 已完成' }).click();
+  await expect.element(page.getByText('这条活动暂无可查看的子代理结果。')).toBeVisible();
 });
 
 it('shows the Subagent badge only on subagent questions', async () => {

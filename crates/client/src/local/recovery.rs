@@ -10,6 +10,13 @@ pub(super) async fn handle(runtime: &LocalRuntime, event: &Value) -> Option<Valu
                 "invalid recovery query for this session",
             ));
         }
+        if runtime.recovery.manually_disconnected() {
+            return Err(remote_codex_protocol::Fault::new(
+                "ENVIRONMENT_DISCONNECTED",
+                "Reconnect this session to inspect remote jobs.",
+            )
+            .into());
+        }
         let jobs = runtime
             .remote
             .call(Request::Jobs {

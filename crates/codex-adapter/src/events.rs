@@ -152,21 +152,24 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
     if let Some(event) = crate::status::event(event).or_else(|| crate::goals::event(event)) {
         return Some(event);
     }
-    if let Some(method @ ("item/started" | "item/completed")) = event["method"].as_str()
-        && let Some(mut item) = crate::desktop::tool(&event["params"]["item"])
-    {
-        if item.status.is_empty() {
-            item.status = if method == "item/started" {
-                "inProgress"
-            } else {
-                "completed"
+    if let Some(method @ ("item/started" | "item/completed")) = event["method"].as_str() {
+        let turn_id = text("/params/turnId");
+        if let Some(mut item) = crate::tools::scoped_tool(
+            &event["params"]["item"],
+            thread_id(event).unwrap_or_default(),
+            &turn_id,
+            method == "item/completed",
+        ) {
+            if item.status.is_empty() && item.kind != "subagentWait" {
+                item.status = if method == "item/started" {
+                    "inProgress"
+                } else {
+                    "completed"
+                }
+                .into();
             }
-            .into();
+            return Some(SessionEvent::ToolChanged { item, turn_id });
         }
-        return Some(SessionEvent::ToolChanged {
-            item,
-            turn_id: text("/params/turnId"),
-        });
     }
     match event["method"].as_str()? {
         "error" if event.pointer("/params/willRetry").and_then(Value::as_bool) == Some(true) => {
@@ -229,6 +232,23 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
             item_id: text("/params/itemId"),
             text: text("/params/delta"),
         }),
+        "item/mcpToolCall/progress" => {
+            let thread = thread_id(event).filter(|id| !id.is_empty())?;
+            let turn = event["params"]["turnId"]
+                .as_str()
+                .filter(|id| !id.is_empty())?;
+            let item = event["params"]["itemId"]
+                .as_str()
+                .filter(|id| !id.is_empty())?;
+            let message = event.pointer("/params/message")?.as_str()?.trim();
+            // This is a transient status line, separate from the tool result.
+            Some(SessionEvent::McpToolProgress {
+                thread_id: thread.into(),
+                turn_id: turn.into(),
+                item_id: item.into(),
+                message: message.chars().take(1024).collect(),
+            })
+        }
         "turn/started" => Some(SessionEvent::TurnStarted {
             timing: crate::status::timing(&event["params"]["turn"]),
             id: text("/params/turn/id"),
@@ -342,6 +362,27 @@ fn invalid() -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projects_mcp_progress_only_with_native_identity_and_bounds_its_message() {
+        let mut event = json!({
+            "method": "item/mcpToolCall/progress",
+            "params": {"threadId":"root", "turnId":"turn", "itemId":"tool", "message":" step "}
+        });
+        assert!(matches!(
+            session_event(&event, "root"),
+            Some(SessionEvent::McpToolProgress { thread_id, turn_id, item_id, message })
+                if thread_id == "root" && turn_id == "turn" && item_id == "tool" && message == "step"
+        ));
+        assert!(session_event(&event, "child").is_none());
+        event["params"]["message"] = json!("进".repeat(2048));
+        assert!(matches!(
+            session_event(&event, "root"),
+            Some(SessionEvent::McpToolProgress { message, .. }) if message.chars().count() == 1024
+        ));
+        event["params"]["itemId"] = json!(null);
+        assert!(session_event(&event, "root").is_none());
+    }
 
     #[test]
     fn native_errors_only_surface_when_codex_is_not_retrying() {

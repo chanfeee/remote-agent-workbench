@@ -1,4 +1,5 @@
 mod jobs;
+mod open_execution;
 
 use crate::{
     Checked, Result,
@@ -16,7 +17,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, Semaphore};
+
+const MAX_WORKSPACE_TEXT_STREAMS: usize = 4;
 
 pub struct Service {
     pub store: Store,
@@ -27,6 +30,8 @@ pub struct Service {
     build_id: String,
     profiles: crate::profiles::Profiles,
     files: std::sync::Mutex<crate::files::Files>,
+    pub(crate) workspace_text_streams: Arc<Semaphore>,
+    command_windows: Arc<crate::execution::WorkspaceWindows>,
     session_sync: std::sync::Mutex<crate::session_sync::SessionSync>,
 }
 impl Service {
@@ -34,6 +39,8 @@ impl Service {
         let store = Store::open(root).await?;
         Ok(Arc::new(Self {
             files: Default::default(),
+            workspace_text_streams: Arc::new(Semaphore::new(MAX_WORKSPACE_TEXT_STREAMS)),
+            command_windows: Default::default(),
             session_sync: Default::default(),
             profiles: crate::profiles::Profiles::new(store.clone()),
             store,
@@ -90,6 +97,17 @@ impl Service {
                     if matches!(operation, FileRequest::BeginWrite { .. }) {
                         service.check_accepting_work()?;
                     }
+                    let _file_write = match operation {
+                        FileRequest::CommitWrite { .. }
+                        | FileRequest::CreateDirectory { .. }
+                        | FileRequest::Rename { .. }
+                        | FileRequest::Remove { .. }
+                        | FileRequest::RemoveTree { .. }
+                        | FileRequest::GitWorktreeAdd { .. } => std::fs::canonicalize(&workspace)
+                            .ok()
+                            .and_then(|path| service.command_windows.enter(&path)),
+                        _ => None,
+                    };
                     files.dispatch(&owner, &workspace, expected_root.as_ref(), &operation)
                 })
                 .await
@@ -108,14 +126,17 @@ impl Service {
                 version: env!("CARGO_PKG_VERSION").into(),
                 capabilities: vec![
                     remote_codex_protocol::WORKSPACE_FILES_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_TEXT_STREAM_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_TAIL_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_SEARCH_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_GIT_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_GIT_WORKTREE_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_REMOVE_RECURSIVE_CAPABILITY.into(),
                     remote_codex_protocol::transfer::CAPABILITY.into(),
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
                     remote_codex_protocol::SANDBOXED_CHANNEL_CAPABILITY.into(),
+                    remote_codex_protocol::SHELL_CHANGES_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
                     remote_codex_protocol::UPDATE_FENCE_CAPABILITY.into(),
                     remote_codex_protocol::CLUSTER_STORAGE_CAPABILITY.into(),
@@ -123,6 +144,8 @@ impl Service {
                     remote_codex_protocol::REMOTE_SKILLS_CAPABILITY.into(),
                     remote_codex_protocol::BACKGROUND_JOBS_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_SYNC_CAPABILITY.into(),
+                    #[cfg(target_os = "linux")]
+                    remote_codex_protocol::AGENT_WORKSPACE_READ_CAPABILITY.into(),
                 ],
                 build_id: self.build_id.clone(),
                 service_instance: self.store.instance.clone(),
@@ -244,75 +267,26 @@ impl Service {
                 runtime: selected,
                 revision,
                 mcp,
+            }
+            | Request::OpenWorkspaceExecution {
+                channel,
+                runtime: selected,
+                revision,
+                mcp,
+                ..
+            }
+            | Request::OpenAgentWorkspaceExecution {
+                channel,
+                runtime: selected,
+                revision,
+                mcp,
+                ..
             } => {
-                let require_sandbox =
-                    matches!(&call.request, Request::OpenSandboxedExecution { .. });
-                uuid::Uuid::parse_str(channel)
-                    .map_err(|_| Fault::new("INVALID_EXECUTION", "invalid execution identity"))?;
-                let mut executions = self.executions.lock().await;
-                self.check_accepting_work()?;
-                executions.retain(|_, v| v.alive.load(Ordering::Acquire));
-                if let Some(owner) = self.store.channel_owner(channel).await? {
-                    if owner != call.profile {
-                        return Err(Fault::new(
-                            "EXECUTION_DENIED",
-                            "execution belongs to another owner",
-                        ));
-                    }
-                    if let Some(execution) = executions.get(channel) {
-                        if execution.runtime != *selected
-                            || (require_sandbox && execution.unrestricted)
-                        {
-                            return Err(Fault::new(
-                                "EXECUTION_CONFLICT",
-                                "execution channel already uses different runtime settings",
-                            ));
-                        }
-                        return Ok(json!({"channel":channel}));
-                    }
-                    return Err(Fault::unknown(
-                        "previous execution backend stopped; create a new execution channel",
-                    ));
-                }
-                if executions.len() >= 64 {
-                    return Err(Fault::new(
-                        "CAPACITY_EXCEEDED",
-                        "too many active execution channels",
-                    ));
-                }
-                let (mut runtime, updates) = self.profiles.snapshot(&call.profile).await?;
-                if runtime.config.revision != *revision {
-                    return Err(Fault::new(
-                        "REVISION_CONFLICT",
-                        "environment configuration changed before execution",
-                    ));
-                }
-                if mcp.len() > 64
-                    || mcp
-                        .iter()
-                        .any(|cmd| cmd.argv.is_empty() || !Path::new(&cmd.cwd).is_absolute())
-                {
-                    return Err(Fault::new("INVALID_MCP", "invalid authorized MCP command"));
-                }
-                runtime.unrestricted &= !require_sandbox;
-                runtime.mcp = mcp.clone();
-                let execution = Execution::start(
-                    &self.root,
-                    channel,
-                    &call.profile,
-                    runtime,
-                    selected,
-                    updates,
-                    self.store.clone(),
-                )
-                .await?;
-                executions.insert(channel.clone(), execution);
-                Ok(json!({"channel":channel}))
+                self.open_execution(call, channel, selected, *revision, mcp)
+                    .await
             }
             Request::DetachExecution { channel } => {
-                self.execution(&call.profile, channel)
-                    .await?
-                    .send(Input::Detached)?;
+                self.execution(&call.profile, channel).await?.detach()?;
                 Ok(json!({}))
             }
             Request::Jobs { thread } => {
@@ -338,9 +312,11 @@ impl Service {
                 self.store.job_output(&call.profile, id, *after).await
             }
             Request::CancelJob { id } => self.cancel_job(&call.profile, id).await,
-            Request::Transfer { .. } | Request::AttachExecution { .. } => Err(Fault::new(
+            Request::Transfer { .. }
+            | Request::AttachExecution { .. }
+            | Request::WorkspaceText { .. } => Err(Fault::new(
                 "INVALID_REQUEST",
-                "execution attach requires a streaming connection",
+                "request requires a streaming connection",
             )),
         }
     }
@@ -381,7 +357,7 @@ impl Service {
     }
     pub async fn shutdown(&self) {
         for execution in self.executions.lock().await.values() {
-            let _ = execution.send(Input::Stop);
+            execution.stop();
         }
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
         while tokio::time::Instant::now() < deadline {
@@ -418,4 +394,37 @@ impl Service {
 }
 fn encode(value: impl serde::Serialize) -> Result<Value> {
     serde_json::to_value(value).checked("PROTOCOL_ERROR", "cannot encode execution result")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Service;
+    use remote_codex_protocol::RemoteConfig;
+
+    #[tokio::test]
+    async fn a_new_snapshot_reads_the_revision_committed_by_another_service()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = root.path().join("state");
+        let first = Service::open(&state).await?;
+        let second = Service::open(&state).await?;
+        let before = RemoteConfig {
+            revision: 1,
+            values: [("background".into(), "true".into())].into(),
+        };
+        let after = RemoteConfig {
+            revision: 2,
+            values: [("background".into(), "false".into())].into(),
+        };
+        first.profiles.configure("profile", before).await?;
+        let (_, earlier_updates) = first.profiles.snapshot("profile").await?;
+        assert!(earlier_updates.borrow().background);
+        second.profiles.configure("profile", after).await?;
+        let (runtime, updates) = first.profiles.snapshot("profile").await?;
+        assert_eq!(runtime.config.revision, 2);
+        assert!(!runtime.background);
+        assert!(!updates.borrow().background);
+        assert!(!earlier_updates.borrow().background);
+        Ok(())
+    }
 }

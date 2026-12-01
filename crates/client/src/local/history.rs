@@ -88,6 +88,9 @@ impl LocalRuntime {
                 async {
                     let mut page = generation.native.history(cursor).await?;
                     self.store.message_times(&mut page).await?;
+                    self.store
+                        .apply_shell_changes(&self.binding.server_id, &mut page)
+                        .await?;
                     Ok(page)
                 },
             )

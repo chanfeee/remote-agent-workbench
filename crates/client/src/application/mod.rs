@@ -1,6 +1,10 @@
 //! Application boundary shared by the CLI and desktop clients.
 mod authentication;
+pub(crate) mod composer;
+pub mod composer_host;
+pub(crate) mod composer_roles;
 mod config;
+mod configuration_sync;
 pub(crate) mod connections;
 mod directory;
 #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
@@ -10,6 +14,11 @@ mod files;
 mod handle;
 mod jobs;
 mod local_extensions;
+mod prompts;
+pub use prompts::CustomPrompt;
+pub use remote_codex_core::composer::{
+    CatalogKind, ComposerCatalog, ComposerReference, ReferenceKind,
+};
 mod native;
 mod notice;
 mod output;
@@ -37,8 +46,9 @@ pub use authentication::ServerAuthentication;
 pub use directory::DirectoryBrowser;
 pub use extensions::{ExtensionCatalog, ExtensionEntry, ExtensionSource};
 pub use files::{
-    FileHandle, FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, MAX_ATTACHMENT_BYTES,
-    RemoveTreeResult, TextSearchPage, validate_attachment_image, validate_attachment_image_header,
+    FileHandle, FileSearchPage, FileServerBinding, FileTailChunk, GitDiffPage, GitStatusReport,
+    GitWorktreeResult, MAX_ATTACHMENT_BYTES, RemoveTreeResult, TextSearchPage,
+    validate_attachment_image, validate_attachment_image_header,
 };
 pub use native::{LoginStart, NativeHandle, NativeService, NativeStatus};
 pub use project_mcp::{ProjectMcpConfig, ProjectMcpServer};
@@ -60,9 +70,10 @@ pub use config::ConfigService;
 pub use handle::{SessionHandle, TerminalAttachment};
 pub use jobs::{Job, JobOutputChunk, JobOutputPage, JobOutputRecord, JobsPage};
 pub use local_extensions::{ExtensionSelection, LocalExtensions};
-pub use notice::{ClientNotice, NoticeHandler};
+pub use notice::{ClientNotice, ConfigurationSyncStatus, NoticeHandler};
 pub use remote_codex_core::session::{
-    ApprovalDecision, CachedSession, HistoryPage, Session, SessionEvent, SessionSettings,
+    ApprovalDecision, CachedSession, HistoryPage, ReviewTarget, Session, SessionEvent,
+    SessionSettings,
 };
 pub use server::{AddServer, ServerList, ServerService, ServerSummary, TrustedIdentity};
 pub use session::{OpenSession, PreparedSession, ProjectTrust, SessionService};
@@ -78,8 +89,45 @@ use std::{
 
 #[derive(Clone, Default)]
 pub struct ServiceBundle {
-    pub bytes: Arc<[u8]>,
+    image: ServiceImage,
     pub sha256: String,
+}
+
+#[derive(Clone)]
+enum ServiceImage {
+    Embedded(&'static [u8]),
+    Owned(Arc<[u8]>),
+}
+
+impl Default for ServiceImage {
+    fn default() -> Self {
+        Self::Embedded(&[])
+    }
+}
+
+impl ServiceBundle {
+    /// Borrow an executable included in the application at build time.
+    pub fn embedded(bytes: &'static [u8], sha256: String) -> Self {
+        Self {
+            image: ServiceImage::Embedded(bytes),
+            sha256,
+        }
+    }
+
+    /// Share an executable supplied at runtime.
+    pub fn owned(bytes: Arc<[u8]>, sha256: String) -> Self {
+        Self {
+            image: ServiceImage::Owned(bytes),
+            sha256,
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        match &self.image {
+            ServiceImage::Embedded(bytes) => bytes,
+            ServiceImage::Owned(bytes) => bytes,
+        }
+    }
 }
 
 pub type Progress = Arc<dyn Fn(PrepareEvent) + Send + Sync>;
@@ -275,8 +323,42 @@ impl State {
 
     fn bundle(&self) -> crate::servers::ServerBundle<'_> {
         crate::servers::ServerBundle {
-            bytes: &self.options.service.bytes,
+            bytes: self.options.service.bytes(),
             sha256: &self.options.service.sha256,
         }
+    }
+}
+
+#[cfg(test)]
+mod service_bundle_tests {
+    use super::*;
+
+    #[test]
+    fn embedded_bundles_reuse_the_static_image() {
+        static IMAGE: &[u8] = b"embedded service image";
+        let first = ServiceBundle::embedded(IMAGE, "build".into());
+        let second = ServiceBundle::embedded(IMAGE, "build".into());
+        assert!(std::ptr::eq(first.bytes(), IMAGE));
+        assert!(std::ptr::eq(second.bytes(), IMAGE));
+        assert!(std::ptr::eq(first.clone().bytes(), IMAGE));
+    }
+
+    #[test]
+    fn owned_bundles_share_a_runtime_image_with_its_trailer() -> std::io::Result<()> {
+        let fixture = tempfile::NamedTempFile::new()?;
+        std::fs::write(fixture.path(), b"service from a caller-selected file")?;
+        let mut bytes = std::fs::read(fixture.path())?;
+        bytes.extend_from_slice(b"\ncompatible build trailer\n");
+        let image: Arc<[u8]> = bytes.into();
+        let first = ServiceBundle::owned(image.clone(), "modified build".into());
+        let second = first.clone();
+        assert!(std::ptr::eq(second.bytes(), &*image));
+        drop(first);
+        drop(image);
+        assert_eq!(
+            second.bytes(),
+            b"service from a caller-selected file\ncompatible build trailer\n"
+        );
+        Ok(())
     }
 }

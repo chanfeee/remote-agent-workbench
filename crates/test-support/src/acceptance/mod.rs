@@ -147,16 +147,14 @@ pub(super) async fn run() -> ProbeResult<()> {
     let model = ModelFixture::start().await?;
     environment.configure(&model.base_url).await?;
     let bytes = std::fs::read(&environment.args.service)?;
+    let digest = sha256(&bytes);
     let synchronizations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = synchronizations.clone();
     let client = Client::open(ClientOptions {
         data_dir: Some(environment.state.clone()),
         ssh_config: environment.args.ssh_config.clone(),
         interactive: false,
-        service: ServiceBundle {
-            sha256: sha256(&bytes),
-            bytes: Arc::from(bytes),
-        },
+        service: ServiceBundle::owned(bytes.into(), digest),
         progress: Some(Arc::new(move |event| {
             if matches!(
                 event,

@@ -70,7 +70,8 @@ impl Replay {
         if first {
             self.assistant_turn = assistant_turn.cloned();
         }
-        let immediate = first || !delta(&event);
+        let immediate =
+            first || !(delta(&event) || matches!(event, SessionEvent::McpToolProgress { .. }));
         if matches!(event, SessionEvent::Closed { .. }) {
             self.closed = Some(seq);
         }

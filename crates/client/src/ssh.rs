@@ -25,6 +25,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+pub(crate) use diagnostics::{startup_fault_message, startup_stderr_summary};
 pub(crate) use process::{Reader, SshProcess, Writer};
 
 pub(crate) const SYNC_PATH: &str = include_str!("ssh/sync_path.sh");
@@ -61,6 +62,14 @@ pub(crate) struct ConnectOptions {
     pub(crate) credentials: Option<credentials::Credentials>,
 }
 
+/// A nonblocking probe can be inconclusive while an SSH operation owns its handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SshHealth {
+    Healthy,
+    Busy,
+    Unhealthy,
+}
+
 impl ConnectOptions {
     fn for_reconnect(&self, interactive: bool, silent: bool) -> Self {
         let mut options = self.clone();
@@ -75,6 +84,25 @@ impl ConnectOptions {
 }
 
 impl SshTransport {
+    /// Cache reuse requires a positive health result; an inconclusive probe is not enough.
+    pub(crate) fn healthy(&self) -> bool {
+        self.health() == SshHealth::Healthy
+    }
+
+    /// Open a separate SSH connection using this transport's saved target and
+    /// authentication options. This leaves the shared transport and its master
+    /// untouched, so one session can probe an execution route independently.
+    pub(crate) async fn fresh_connection(
+        &self,
+        endpoint: &SshEndpoint,
+        interactive: bool,
+    ) -> Result<Self> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        Self::connect_with(self.options.for_reconnect(interactive, false), endpoint).await
+    }
+
     pub(crate) fn saved_credentials(&mut self, store: &crate::store::LocalStore, server: &str) {
         self.options.credentials = Some(credentials::Credentials::saved(store, server));
     }
@@ -222,8 +250,75 @@ pub(crate) fn quote(value: &str) -> Result<String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[tokio::test]
-    async fn development_ssh_resolves_its_own_alias_host_keys_and_identity() -> Result<()> {
+    async fn fresh_connection_preserves_target_options_and_uses_a_separate_master() -> Result<()> {
+        let root = tempfile::Builder::new()
+            .prefix("raw-ssh-route-")
+            .tempdir()?;
+        let program = root.path().join("fake-ssh");
+        test_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "${0%/*}/calls"
+socket=
+master=0
+while test "$#" -gt 0; do
+    case "$1" in
+        -S) socket=$2; shift 2 ;;
+        -M) master=1; shift ;;
+        --) shift; break ;;
+        *) shift ;;
+    esac
+done
+if test "$master" = 1; then
+    : > "$socket"
+    exec /bin/sleep 60
+fi
+exit 0
+"#,
+        )?;
+        let config = root.path().join("ssh_config");
+        std::fs::write(
+            &config,
+            "Host fixture\n  HostName fixture.invalid\n  IdentityFile /tmp/fixture-key\n",
+        )?;
+        let endpoint = SshEndpoint::parse("tester@fixture", Some(2222))?;
+        let options = ConnectOptions {
+            config: Some(config.clone()),
+            batch: true,
+            ..Default::default()
+        };
+
+        TEST_SSH
+            .scope(program, async {
+                let original = SshTransport::connect_with(options, &endpoint).await?;
+                let fresh = original.fresh_connection(&endpoint, false).await?;
+
+                assert_ne!(original.socket_dir.path(), fresh.socket_dir.path());
+                assert_eq!(original.health(), SshHealth::Healthy);
+                assert_eq!(fresh.health(), SshHealth::Healthy);
+
+                let calls = std::fs::read_to_string(root.path().join("calls"))?;
+                let calls: Vec<_> = calls.lines().collect();
+                assert_eq!(calls.len(), 2);
+                for call in calls {
+                    assert!(call.contains(&format!("-F {}", config.display())));
+                    assert!(call.contains("-p 2222"));
+                    assert!(call.contains("-l tester"));
+                    assert!(call.contains("-- fixture"));
+                }
+
+                fresh.shutdown().await?;
+                original.shutdown().await?;
+                Ok(())
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn isolated_ssh_profile_resolves_its_alias_host_keys_and_identity() -> Result<()> {
         let profile = tempfile::Builder::new().prefix("raw dev ").tempdir()?;
         let ssh = profile.path().join(".ssh");
         std::fs::create_dir(&ssh)?;
@@ -236,9 +331,15 @@ mod tests {
             ),
         )?;
         let endpoint = SshEndpoint::parse("fixture", None)?;
-        let output = ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
-            .args(["-G", "--", endpoint.host()])
-            .output()
+        let output = TEST_SSH
+            .scope("/usr/bin/ssh".into(), async {
+                ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
+                    .env_clear()
+                    .env("HOME", profile.path())
+                    .args(["-G", "--", endpoint.host()])
+                    .output()
+                    .await
+            })
             .await?;
         assert!(output.status.success(), "{:?}", output.stderr);
         let config = String::from_utf8(output.stdout).map_err(|_| ClientError::RemoteResponse)?;
@@ -265,4 +366,72 @@ mod tests {
         ));
         Ok(())
     }
+
+    #[tokio::test]
+    async fn default_ssh_uses_terminal_alias_identity_agent_and_kerberos_settings() -> Result<()> {
+        let home = tempfile::Builder::new().prefix("raw ssh home ").tempdir()?;
+        let ssh = home.path().join(".ssh");
+        std::fs::create_dir(&ssh)?;
+        let identity = ssh.join("identity");
+        std::fs::write(
+            ssh.join("config"),
+            format!(
+                "Host fixture\n  HostName fixture.example.invalid\n  IdentityFile \"{}\"\n  IdentityAgent SSH_AUTH_SOCK\n  GSSAPIAuthentication yes\n",
+                identity.display()
+            ),
+        )?;
+        let endpoint = SshEndpoint::parse("fixture", None)?;
+        let options = ConnectOptions {
+            config: Some(ssh.join("config")),
+            ..Default::default()
+        };
+        let output = TEST_SSH
+            .scope("/usr/bin/ssh".into(), async {
+                ssh_command(&options, &endpoint, None)
+                    .env_clear()
+                    .env("HOME", home.path())
+                    .env("SSH_AUTH_SOCK", ssh.join("fixture-agent.sock"))
+                    .args(["-G", "--", endpoint.host()])
+                    .output()
+                    .await
+            })
+            .await?;
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let config = String::from_utf8(output.stdout).map_err(|_| ClientError::RemoteResponse)?;
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "hostname fixture.example.invalid")
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == format!("identityfile {}", identity.display()))
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "identityagent SSH_AUTH_SOCK")
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "gssapiauthentication yes")
+        );
+
+        let default_command = ssh_command(&ConnectOptions::default(), &endpoint, None);
+        let default_args = default_command
+            .as_std()
+            .get_args()
+            .filter_map(|argument| argument.to_str())
+            .collect::<Vec<_>>();
+        assert!(!default_args.contains(&"-F"));
+        assert!(!default_args.contains(&"IdentityAgent=none"));
+        assert!(!default_args.contains(&"IdentityFile=none"));
+        Ok(())
+    }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "ssh/agent_fixture_tests.rs"]
+mod agent_fixture_tests;

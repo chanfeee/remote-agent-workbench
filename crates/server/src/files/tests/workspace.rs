@@ -286,21 +286,29 @@ fn git_status_and_diff_are_scoped_and_paged() -> TestResult {
     std::fs::write(&path, "é".repeat(70_000))?;
 
     let workspace = workspace.to_str().ok_or("invalid workspace path")?;
+    let dir = Dir::open_ambient_dir(workspace, cap_std::ambient_authority())?;
     let report = git::status(workspace)?;
     assert!(report.available);
     assert!(report.branch.is_some());
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].path, "[a].txt");
     assert!(report.entries[0].staged && report.entries[0].unstaged);
-    assert!(git::diff(workspace, Some("../outside.txt"), false, None, None).is_err());
-    assert!(git::diff(workspace, Some("-"), false, None, None).is_err());
+    assert!(git::diff(&dir, workspace, Some("../outside.txt"), false, None, None).is_err());
+    assert!(git::diff(&dir, workspace, Some("-"), false, None, None).is_err());
 
-    let staged = git::diff(workspace, Some("[a].txt"), true, None, None)?;
+    let staged = git::diff(&dir, workspace, Some("[a].txt"), true, None, None)?;
     assert!(staged.diff.contains("+index\n"));
-    let first = git::diff(workspace, Some("[a].txt"), false, None, None)?;
+    let first = git::diff(&dir, workspace, Some("[a].txt"), false, None, None)?;
     assert!(first.truncated);
     assert!(first.diff.len() <= 128 * 1024);
-    let second = git::diff(workspace, Some("[a].txt"), false, None, first.next_cursor)?;
+    let second = git::diff(
+        &dir,
+        workspace,
+        Some("[a].txt"),
+        false,
+        None,
+        first.next_cursor,
+    )?;
     assert!(!second.truncated);
     assert_eq!(
         format!("{}{}", first.diff, second.diff)

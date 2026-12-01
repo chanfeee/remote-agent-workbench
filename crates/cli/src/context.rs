@@ -41,10 +41,7 @@ impl Context {
             } else {
                 None
             },
-            service: ServiceBundle {
-                bytes: Arc::from(bundled::SERVICE),
-                sha256: bundled::SERVICE_SHA.into(),
-            },
+            service: ServiceBundle::embedded(bundled::SERVICE, bundled::SERVICE_SHA.into()),
             progress: Some(Arc::new(move |event| {
                 if let Ok(mut display) = events.lock() {
                     display.event(event, Instant::now());

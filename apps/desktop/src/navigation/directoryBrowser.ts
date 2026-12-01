@@ -45,6 +45,9 @@ export class DirectoryBrowser {
     const browser = await this.open();
     return this.request((operationId) => this.invoke('directory_browse', { browser, path, operationId }));
   }
+  leaseId(): Promise<string> {
+    return this.open();
+  }
   async create(parent: string, name: string): Promise<string> {
     const browser = await this.open();
     return this.request((operationId) => this.invoke('directory_create', { browser, parent, name, operationId }));

@@ -30,6 +30,7 @@ Saved servers and sessions are shared between the desktop application and CLI.
 See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
 
 - **Workspaces and sessions.** Manage workspaces across multiple servers and edit saved servers in Desktop. Pin, search, fork, and export conversations. Opt in to atomically push or pull session history and reconnect imported sessions to local workspaces.
+- **Codex composer.** Type `/` for commands available in the current chat, `$` for skills, or `@` to select files, agents, chats, and connected resources. Cloud chats, ChatGPT history, and Space references require a configured [desktop companion](apps/desktop/COMPOSER_HOST.md).
 - **Files, search, Git, and terminals.** Edit and compare remote files, transfer folders, and search for files or text in a workspace. Browse Git Changes and open files from diffs. Open files outside a workspace on the same server, with access scoped to each file's parent directory. Use rich previews, attach files in the Composer, complete references with `@`, and search output in integrated remote terminals.
 - **Background jobs, planning, and goals.** Use the persistent Jobs drawer to page through background jobs and cancel them. Choose the Fast service tier, set reasoning effort in Plan mode, route work to subagents, and approve file access while responses stream. Revise plans and continue persistent goals with optional token budgets.
 - **Extensions, Skills, and MCP.** Discover remote Skills and scoped rules, and optionally sync local Codex Skills to a server. Layer MCP configuration from local, remote user, and workspace settings, with support for HTTP/SSE and stdio transports.
@@ -146,6 +147,10 @@ If the desktop app does not detect Codex, enter its absolute path under
 3. Double-click the workspace, click **New session**, and send your first message.
 
 To resume a conversation, click its session in the sidebar.
+
+In an open conversation, **Disconnect session** in the status bar detaches its remote execution connection. The conversation stays open and can still receive model output. Running remote commands are subject to the server's disconnect policy. Choose **Reconnect session** to restore execution for the same conversation.
+
+When an SSH alias reconnects to another cluster node, RAW tries a separate connection through the same alias to find the original execution. If that probe also misses, open **Jobs** in the status bar to check existing work and its output. **Retry** checks the original execution again and keeps the current conversation. If an alert says earlier events are unavailable or the local connection closed before reattachment, check Jobs and its output before reopening the conversation. If the alias repeatedly reaches a different node, use your cluster’s supported SSH configuration to point the alias at the original node. RAW shows node names when available.
 
 ### CLI
 

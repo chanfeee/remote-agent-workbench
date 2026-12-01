@@ -100,6 +100,13 @@ export interface Model {
   description: string;
   efforts: string[];
   default_effort: string;
+  service_tiers?: ServiceTier[];
+  default_service_tier?: string | null;
+}
+export interface ServiceTier {
+  id: string;
+  name: string;
+  description: string;
 }
 export interface SessionDefaults {
   settings: Settings;
@@ -142,6 +149,7 @@ export interface ToolItem {
   id: string;
   kind: string;
   title: string;
+  read_files?: { name: string; path: string }[];
   output: string;
   output_source?: ToolOutputSource;
   status: string;
@@ -164,13 +172,30 @@ interface InputField {
   choices: string[];
   secret: boolean;
 }
+export interface PermissionRequest {
+  kind: 'permissions';
+  reason: string | null;
+  cwd: string | null;
+  environment: string | null;
+  filesystem: {
+    access: 'read' | 'write' | 'deny' | 'unrecognized';
+    kind: 'path' | 'glob' | 'special' | 'unrecognized';
+    target: string | null;
+  }[];
+  filesystem_omitted: number;
+  glob_scan_max_depth: string | null;
+  network: 'absent' | 'unspecified' | 'enabled' | 'disabled' | 'unrecognized';
+  network_scope_unrecognized: boolean;
+  unrecognized: boolean;
+}
 export type Interaction =
   | { kind: 'questions'; fields: InputField[] }
   | { kind: 'mcp_form'; fields: InputField[]; server: string; message: string }
   | { kind: 'mcp_url'; server: string; message: string; url: string }
+  | PermissionRequest
   | { kind: 'unsupported'; message: string };
 export type Environment =
-  | { status: 'ready' | 'closed' }
+  | { status: 'ready' | 'closed' | 'disconnected' }
   | { status: 'reconnecting'; attempt: number; max_attempts: number; retry_in_ms: number }
   | { status: 'recovering'; reason: string }
   | { status: 'action_required'; code: string; message: string };
@@ -211,6 +236,7 @@ export type SessionEvent =
       questions?: AsyncQuestion[];
     }
   | { type: 'tool_output'; item_id: string; turn_id: string; text: string }
+  | { type: 'mcp_tool_progress'; thread_id: string; turn_id: string; item_id: string; message: string }
   | { type: 'tool_changed'; item: ToolItem; turn_id: string }
   | {
       type: 'approval_requested';
@@ -259,7 +285,21 @@ export type AppEvent =
   | { kind: 'progress'; operation: string; event: Progress }
   | { kind: 'authentication'; id: string; prompt: AuthPrompt }
   | { kind: 'notice'; message: string }
-  | { kind: 'server_invalidated'; server: string; next_name: string | null; endpoint_changed: boolean }
+  | {
+      kind: 'configuration_sync';
+      server_id: string;
+      server: string;
+      revision: number;
+      status: 'pending' | 'applied' | 'conflict' | 'failed' | 'unconfirmed';
+      message: string;
+    }
+  | {
+      kind: 'server_invalidated';
+      server_id: string;
+      server: string;
+      next_name: string | null;
+      endpoint_changed: boolean;
+    }
   | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' };
 export interface Preferences {
   sidebar_width: number;

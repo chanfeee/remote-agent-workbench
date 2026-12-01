@@ -158,6 +158,14 @@ impl SkillMap {
         Ok(map)
     }
 
+    pub(crate) fn remote_entries(&self) -> impl Iterator<Item = &RemoteSkill> {
+        self.remote.values()
+    }
+
+    pub(crate) fn allows_local(&self, path: &Path) -> bool {
+        !self.disabled.contains(path)
+    }
+
     pub(crate) fn mappings(&self) -> &BTreeMap<String, String> {
         &self.mappings
     }

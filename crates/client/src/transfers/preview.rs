@@ -33,7 +33,7 @@ pub(crate) async fn read(
     let report = |bytes| {
         if let Some(handler) = &progress {
             handler(PrepareEvent::Transfer(TransferProgress {
-                kind: TransferKind::Download,
+                kind: TransferKind::Preview,
                 transferred_bytes: bytes,
                 total_bytes: Some(stamp.length),
             }));

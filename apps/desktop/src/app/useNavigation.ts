@@ -1,5 +1,5 @@
 import type { SessionOpening } from '../chat/ConversationLoading';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, failure, listen, operationId } from '../bridge/client';
 import type { CurrentWorkspace } from '../bridge/files';
 import { DraftStore } from '../chat/drafts/store';
@@ -252,6 +252,27 @@ export function useNavigation(
     )
       goHome();
   }, [app.ready, app.catalog.servers, location]);
+  const { changePreferences } = app;
+  const { openTarget } = files;
+  // Keep unchanged conversation Markdown memoized across chat status updates.
+  const openSessionFile = useCallback(
+    async (id: string, href: string) => {
+      if (location.kind !== 'session' || location.id !== id) return;
+      const epoch = selection.current;
+      const isCurrent = () => epoch === selection.current && currentView.current.selected === id;
+      if (!isCurrent()) return;
+      try {
+        const context = await connect(location.target.server, location.target.path);
+        if (!isCurrent()) return;
+        const target = conversationFileTarget(href, context.path);
+        changePreferences({ editor_visible: true });
+        await openTarget(context, context.id, target, isCurrent);
+      } catch (error) {
+        if (isCurrent()) throw error;
+      }
+    },
+    [changePreferences, connect, location, openTarget],
+  );
   return {
     opening,
     trustAndRetryOpening,
@@ -274,21 +295,7 @@ export function useNavigation(
       if (!target) return Promise.reject(new Error('Choose a workspace first.'));
       return connect(target.server, target.path);
     },
-    openSessionFile: async (id: string, href: string) => {
-      if (location.kind !== 'session' || location.id !== id) return;
-      const epoch = selection.current;
-      const isCurrent = () => epoch === selection.current && currentView.current.selected === id;
-      if (!isCurrent()) return;
-      try {
-        const context = await connect(location.target.server, location.target.path);
-        if (!isCurrent()) return;
-        const target = conversationFileTarget(href, context.path);
-        app.changePreferences({ editor_visible: true });
-        await files.openTarget(context, context.id, target, isCurrent);
-      } catch (error) {
-        if (isCurrent()) throw error;
-      }
-    },
+    openSessionFile,
     submitDraft: (key: string, action: DraftSubmission) => {
       if (activeDraft.current === key) setBusy(true);
       return submitDraft(

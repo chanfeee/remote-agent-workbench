@@ -1,6 +1,8 @@
 pub(crate) mod app_preferences;
 pub(crate) mod authentication;
 pub(crate) mod catalog;
+pub(crate) mod composer_host;
+pub(crate) mod denials;
 pub(crate) mod directories;
 pub(crate) mod extensions;
 pub(crate) mod file_contexts;

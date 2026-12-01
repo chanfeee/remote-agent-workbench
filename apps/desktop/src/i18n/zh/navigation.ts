@@ -60,4 +60,11 @@ export const navigation = {
   'Choose the server for your new workspace.': '选择新工作区所在的服务器。',
   'Select where to work on the remote server.': '选择远程服务器上的工作目录。',
   'Directory browser is closed.': '目录浏览器已关闭。',
+  'Create worktree · {server}': '创建工作树 · {server}',
+  'Choose a remote parent folder outside the source worktree, then enter a new folder name.':
+    '选择源工作树之外的远程父文件夹，然后输入新的文件夹名称。',
+  'Worktree folder name': '工作树文件夹名称',
+  'Choose a new folder name. Existing paths are never overwritten.': '请输入新的文件夹名称。不会覆盖现有路径。',
+  'Creating worktree…': '正在创建工作树…',
+  'Create worktree': '创建工作树',
 } as const;

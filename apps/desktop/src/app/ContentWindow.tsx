@@ -6,7 +6,7 @@ import { call, failure, listen, operationId } from '../bridge/client';
 import type { ContentTarget } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import { EditorSkeleton } from '../files/FileLoading';
-import { remotePath, visibleIn } from '../files/context';
+import { visibleIn } from '../files/context';
 import { useFiles } from '../files/useFiles';
 import { WorkspaceTools } from '../files/WorkspaceTools';
 import { useFileActions } from '../files/useFileActions';
@@ -15,7 +15,7 @@ import type { useApplication } from './useApplication';
 import styles from './App.module.css';
 import './content-window.css';
 import EditorPane from '../files/Editor';
-import { fileKey, isText } from '../files/tabs';
+import { currentFilePath, fileKey, isText } from '../files/tabs';
 
 export function ContentWindow({
   app,
@@ -132,15 +132,9 @@ export function ContentWindow({
       <main className={`${styles.app} content-window`}>
         <header className={styles.titlebar} data-tauri-drag-region>
           <div className={styles.trafficSpace} data-tauri-drag-region />
-          <div
-            className="content-title"
-            data-tauri-drag-region
-            title={`${server} · ${active ? remotePath(active.root, active.path) : remotePath(doc.root, doc.path)}`}
-          >
+          <div className="content-title" data-tauri-drag-region title={`${server} · ${currentFilePath(active ?? doc)}`}>
             <strong data-tauri-drag-region>{(active?.path ?? doc.path).split('/').at(-1)}</strong>
-            <small data-tauri-drag-region>
-              {server} · {active?.path ?? doc.path}
-            </small>
+            <small data-tauri-drag-region>{server}</small>
           </div>
           <div className={styles.dragSpace} data-tauri-drag-region />
           <WorkspaceTools

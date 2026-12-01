@@ -29,6 +29,7 @@ pub(super) async fn exercise(context: &Context) -> ProbeResult<()> {
     // protocol or behavior, modeling a compatible service rebuild.
     let mut bytes = std::fs::read(&context.environment.args.service)?;
     bytes.extend_from_slice(b"\nremote-codex acceptance build\n");
+    let sha256 = super::sha256(&bytes);
     let deferred = Arc::new(AtomicBool::new(false));
     let observed = deferred.clone();
     let client = Client::open(ClientOptions {
@@ -36,10 +37,7 @@ pub(super) async fn exercise(context: &Context) -> ProbeResult<()> {
         ssh_config: context.environment.args.ssh_config.clone(),
         interactive: false,
         notice: None,
-        service: ServiceBundle {
-            sha256: super::sha256(&bytes),
-            bytes: Arc::from(bytes),
-        },
+        service: ServiceBundle::owned(bytes.into(), sha256),
         progress: Some(Arc::new(move |event| {
             if matches!(event, PrepareEvent::Stage(PrepareStage::UseRunningService)) {
                 observed.store(true, Ordering::Release);

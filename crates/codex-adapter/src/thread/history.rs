@@ -93,9 +93,10 @@ impl Codex {
     }
 }
 
-fn turn(value: &Value) -> HistoryTurn {
+fn turn(value: &Value, thread: &str) -> HistoryTurn {
+    let turn_id = text(value, "id");
     HistoryTurn {
-        id: text(value, "id"),
+        id: turn_id.clone(),
         status: text(value, "status"),
         timing: crate::status::timing(value),
         items_before: false,
@@ -104,14 +105,20 @@ fn turn(value: &Value) -> HistoryTurn {
             .into_iter()
             .flatten()
             .map(|item| {
-                let tool = crate::desktop::tool(item).map(|mut tool| {
-                    if tool.status.is_empty() && value["status"] == "completed" {
-                        tool.status = "completed".into();
-                    }
-                    tool
-                });
+                let tool =
+                    crate::tools::scoped_tool(item, thread, &turn_id, true).map(|mut tool| {
+                        if tool.status.is_empty()
+                            && tool.kind != "subagentWait"
+                            && value["status"] == "completed"
+                        {
+                            tool.status = "completed".into();
+                        }
+                        tool
+                    });
                 HistoryItem {
-                    id: text(item, "id"),
+                    id: tool
+                        .as_ref()
+                        .map_or_else(|| text(item, "id"), |tool| tool.id.clone()),
                     client_id: item["clientId"].as_str().map(str::to_owned),
                     sent_at: None,
                     phase: item["phase"].as_str().map(str::to_owned),
@@ -138,7 +145,21 @@ pub(crate) fn item_text(item: &Value) -> String {
         if let Some(parts) = item[field].as_array() {
             return parts
                 .iter()
-                .filter_map(|part| part.as_str().or_else(|| part["text"].as_str()))
+                .enumerate()
+                .filter_map(|(index, part)| {
+                    let text = part.as_str().or_else(|| part["text"].as_str())?;
+                    // The second text item carries resolved reference contents to Codex.
+                    // The first text item is the message the user actually composed.
+                    if item["type"] == "userMessage"
+                        && index > 0
+                        && text
+                            .strip_prefix(super::action::REFERENCE_CONTEXT_LABEL)
+                            .is_some_and(|body| serde_json::from_str::<Vec<Value>>(body).is_ok())
+                    {
+                        return None;
+                    }
+                    Some(text)
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
         }
@@ -198,6 +219,89 @@ mod tests {
     use remote_codex_core::session::SessionEvent;
 
     #[test]
+    fn native_result_items_keep_their_id_and_safe_details_in_live_and_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let items = [
+            json!({"id":"standalone","type":"functionCallOutput","namespace":"fixture",
+                "name":"report","output":[{"type":"input_text","text":"Partial report"},
+                    {"type":"input_image","image_url":"data:image/png;base64,media-payload"},
+                    {"type":"input_audio","audio_url":"https://example.test/media-payload"},
+                    {"type":"encrypted_content","encrypted_content":"encrypted-payload"}]}),
+            json!({"id":"dynamic","type":"dynamicToolCall","namespace":"fixture",
+                "tool":"report","arguments":{},"status":"completed","success":true,
+                "contentItems":[{"type":"inputText","text":"Invoked report"}]}),
+            json!({"id":"view-call","type":"imageView","path":"/executor/work/input.png"}),
+            json!({"id":"saved-call","type":"imageGeneration","status":"completed",
+                "savedPath":"/executor/work/result.png","result":"media-payload"}),
+            json!({"id":"image-call","type":"imageGeneration","status":"failed","result":"",
+                "failure":{"type":"usageLimitExceeded","limitId":"image_gen","resetsAt":null}}),
+        ];
+        let history = turn(
+            &json!({"id":"turn","status":"failed","items":items}),
+            "thread",
+        );
+        assert_eq!(history.items.len(), items.len());
+        let mut live_items = Vec::new();
+        for (expected, persisted) in items.iter().zip(&history.items) {
+            let event = crate::events::public_event(&json!({"method":"item/completed",
+                "params":{"threadId":"thread","turnId":"turn","item":expected}}))
+            .ok_or("native result missing")?;
+            let SessionEvent::ToolChanged {
+                item: live,
+                turn_id,
+            } = event
+            else {
+                return Err("expected native tool event".into());
+            };
+            assert_eq!(turn_id, "turn");
+            assert_eq!(expected["id"].as_str(), Some(live.id.as_str()));
+            assert_eq!(persisted.id, live.id);
+            assert_eq!(
+                serde_json::to_value(&persisted.tool)?,
+                serde_json::to_value(&live)?
+            );
+            assert!(live.links.is_empty() && live.read_files.is_empty());
+            live_items.push(live);
+        }
+        assert_eq!(live_items[0].title, live_items[1].title);
+        assert_ne!(live_items[0].id, live_items[1].id);
+        assert_eq!(
+            live_items[0].output,
+            concat!(
+                "Partial report\n\nImage result (preview unavailable).\n\n",
+                "Audio result (preview unavailable).\n\nEncrypted result."
+            )
+        );
+        assert_eq!(live_items[1].output, "Invoked report");
+        assert_eq!(
+            live_items[2].input.as_deref(),
+            Some("/executor/work/input.png")
+        );
+        assert_eq!(
+            live_items[3].output,
+            "Saved image at /executor/work/result.png"
+        );
+        assert_eq!(live_items[4].status, "failed");
+        assert_eq!(
+            live_items[4].output,
+            "Image generation usage limit reached."
+        );
+
+        let started = json!({"id":"image-call","type":"imageGeneration",
+            "status":"in_progress","result":""});
+        let event = crate::events::public_event(&json!({"method":"item/started",
+            "params":{"threadId":"thread","turnId":"turn","item":started}}))
+        .ok_or("image generation start missing")?;
+        let SessionEvent::ToolChanged { item: live, .. } = event else {
+            return Err("expected native tool event".into());
+        };
+        assert_eq!(live.id, live_items[4].id);
+        assert_eq!(live.status, "inProgress");
+        assert!(live.output.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn tool_details_and_completion_survive_live_and_history_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let item = json!({"id":"search","type":"webSearch","query":"Rust async",
@@ -215,14 +319,20 @@ mod tests {
             };
             assert_eq!(live.status, expected);
             if method == "item/completed" {
-                let history = turn(&json!({"id":"turn","status":"completed","items":[item]}));
+                let history = turn(
+                    &json!({"id":"turn","status":"completed","items":[item]}),
+                    "thread",
+                );
                 assert_eq!(
                     serde_json::to_value(&history.items[0].tool)?,
                     serde_json::to_value(live)?
                 );
             }
         }
-        let history = turn(&json!({"id":"turn","status":"interrupted","items":[item]}));
+        let history = turn(
+            &json!({"id":"turn","status":"interrupted","items":[item]}),
+            "thread",
+        );
         assert!(
             history.items[0]
                 .tool
@@ -239,7 +349,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let item = json!({"type":"agentMessage","id":"question","text":"Choose a scope",
             "delivery":"async","questions":[{"title":"Which scope?","options":["Research","Implementation"]}]});
-        let history = turn(&json!({"id":"turn","items":[item]}));
+        let history = turn(&json!({"id":"turn","items":[item]}), "thread");
         let event = crate::events::public_event(&json!({"method":"item/completed",
             "params":{"turnId":"turn","item":item}}))
         .ok_or("expected projected event")?;
@@ -264,5 +374,23 @@ mod tests {
         assert_eq!(free.len(), 1);
         assert!(free[0].options.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod composer_message_tests {
+    use super::*;
+    #[test]
+    fn only_the_resolved_context_part_is_omitted_from_user_message_display() {
+        let context = format!("{}[]", super::super::action::REFERENCE_CONTEXT_LABEL);
+        let input = serde_json::json!({"type":"userMessage","content":[
+            {"type":"text","text":"Read @selected"},
+            {"type":"text","text":context},
+            {"type":"text","text":"Additional user text."}]});
+        assert_eq!(item_text(&input), "Read @selected\nAdditional user text.");
+        assert_eq!(
+            item_text(&serde_json::json!({"type":"userMessage","content":[{"text":context}]})),
+            context
+        );
     }
 }

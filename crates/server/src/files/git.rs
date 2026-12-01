@@ -1,5 +1,6 @@
 use super::{io, process};
 use crate::{Checked, Result};
+use cap_std::fs::Dir;
 use remote_codex_protocol::{Fault, GitDiffPage, GitStatusEntry, GitStatusReport};
 use std::{
     path::{Path, PathBuf},
@@ -125,6 +126,7 @@ pub(super) fn status(path: &str) -> Result<GitStatusReport> {
 }
 
 pub(super) fn diff(
+    dir: &Dir,
     workspace_path: &str,
     path: Option<&str>,
     staged: bool,
@@ -157,7 +159,19 @@ pub(super) fn diff(
     };
     let offset = cursor.unwrap_or_default();
     let context = format!("--unified={}", context_lines.unwrap_or(3).min(100));
-    let mut git = command(&workspace);
+    let untracked = if let Some(path) = path
+        && !staged
+        && untracked::contains(&workspace, path)?
+    {
+        Some(untracked::snapshot(dir, Path::new(path))?)
+    } else {
+        None
+    };
+    let mut git = command(
+        untracked
+            .as_ref()
+            .map_or(workspace.as_path(), |dir| dir.path()),
+    );
     git.args([
         "diff",
         "--no-ext-diff",
@@ -166,13 +180,21 @@ pub(super) fn diff(
         "--no-renames",
         &context,
     ]);
-    if staged {
-        git.arg("--cached");
+    if untracked.is_some() {
+        git.args(["--no-index", "--", "/dev/null", path.unwrap_or(".")]);
+    } else {
+        if staged {
+            git.arg("--cached");
+        }
+        git.args(["--", path.unwrap_or(".")]);
     }
-    let Some(output) = run(git.args(["--", path.unwrap_or(".")]), offset, DIFF_BYTES)? else {
+    let Some(output) = run(&mut git, offset, DIFF_BYTES)? else {
         return Ok(empty);
     };
-    check_exit(&output)?;
+    // Git --no-index exits 1 to report differences.
+    if !(untracked.is_some() && output.status.is_some_and(|status| status.code() == Some(1))) {
+        check_exit(&output)?;
+    }
     let mut diff = String::new();
     let mut remaining = output.bytes.as_slice();
     while !remaining.is_empty() {
@@ -225,3 +247,9 @@ fn check_exit(output: &process::Output) -> Result<()> {
     }
     Ok(())
 }
+
+#[path = "git/worktree.rs"]
+mod worktree;
+pub(super) use worktree::add_worktree;
+#[path = "git/untracked.rs"]
+mod untracked;

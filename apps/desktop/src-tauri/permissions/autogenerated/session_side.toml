@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-side"
+description = "Enables the session_side command without any pre-configured scope."
+commands.allow = ["session_side"]
+
+[[permission]]
+identifier = "deny-session-side"
+description = "Denies the session_side command without any pre-configured scope."
+commands.deny = ["session_side"]

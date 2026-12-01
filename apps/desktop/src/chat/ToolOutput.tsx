@@ -1,5 +1,5 @@
 import { ErrorText } from '../i18n/controls';
-import { useI18n } from '../i18n';
+import { translate, useI18n } from '../i18n';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { call, failure } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
@@ -15,7 +15,7 @@ export function ToolOutput({
   report: (error: unknown) => void;
   onOpenFile?: (href: string) => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [text, setText] = useState('');
   const [next, setNext] = useState<number | null>(0);
   const [busy, setBusy] = useState(false);
@@ -83,7 +83,8 @@ export function ToolOutput({
     return () => observer.disconnect();
   }, [deferred, next, busy, error, load, tool.kind]);
   const output = deferred ? text : tool.output;
-  if (!deferred && !output) return null;
+  const subagentResult = tool.kind === 'subAgentActivity' && tool.status === 'completed';
+  if (!deferred && !output && !subagentResult) return null;
   return (
     <section aria-label={t('Tool output')}>
       {tool.kind === 'reasoning' ? (
@@ -92,8 +93,15 @@ export function ToolOutput({
         </div>
       ) : (
         <>
-          <h3>{t('Output')}</h3>
-          {output && <pre ref={viewport}>{output}</pre>}
+          <h3>{t(subagentResult ? 'Subagent result' : 'Output')}</h3>
+          {output ? (
+            <pre ref={viewport}>{tool.kind === 'subagentWait' ? translate(locale, output) : output}</pre>
+          ) : (
+            subagentResult &&
+            (!deferred || next === null) &&
+            !busy &&
+            !error && <small>{t('No subagent result is available for this activity.')}</small>
+          )}
         </>
       )}
       <div ref={end} />

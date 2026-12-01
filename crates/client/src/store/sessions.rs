@@ -62,6 +62,38 @@ impl LocalStore {
                 .await?;
         Ok(serde_json::from_str(&value.ok_or(ClientError::NotFound)?)?)
     }
+    pub(crate) async fn composer_threads(
+        &self,
+        server: &str,
+        identity: &str,
+        home: &str,
+        cwd: &str,
+        current: Option<&str>,
+    ) -> Result<Vec<remote_codex_core::composer::ComposerReference>> {
+        use remote_codex_core::composer::{ComposerReference, ReferenceKind};
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id,json_extract(record,'$.session.title') FROM local_sessions
+             WHERE server=? AND json_extract(record,'$.remote_identity')=?
+             AND json_extract(record,'$.codex_home')=? AND json_extract(record,'$.session.cwd')=?
+             AND json_extract(record,'$.session.archived')=0 AND id<>coalesce(?, '')
+             ORDER BY json_extract(record,'$.session.updated_at') DESC,id",
+        )
+        .bind(server)
+        .bind(identity)
+        .bind(home)
+        .bind(cwd)
+        .bind(current)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, title)| ComposerReference {
+                kind: ReferenceKind::Thread,
+                path: format!("thread://{id}"),
+                name: if title.is_empty() { id } else { title },
+            })
+            .collect())
+    }
     pub(crate) async fn cached_sessions(
         &self,
         server: Option<&str>,
@@ -84,5 +116,62 @@ impl LocalStore {
             });
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalStore;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn chat_mentions_are_scoped_before_titles_are_listed() -> crate::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = LocalStore::open(&directory.path().join("state")).await?;
+        let mut tx = store.begin_write().await?;
+        for server in ["one", "two"] {
+            sqlx::query("INSERT INTO server_revisions(id) VALUES (?)")
+                .bind(server)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO connections(id,name,endpoint) VALUES (?,?, '{}')")
+                .bind(server)
+                .bind(server)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for (id, server, identity, home, cwd, archived) in [
+            ("visible", "one", "host", "/account", "/project", false),
+            ("current", "one", "host", "/account", "/project", false),
+            ("archived", "one", "host", "/account", "/project", true),
+            ("elsewhere", "two", "host", "/account", "/project", false),
+            ("other-host", "one", "host2", "/account", "/project", false),
+            (
+                "other-account",
+                "one",
+                "host",
+                "/account2",
+                "/project",
+                false,
+            ),
+            ("subdir", "one", "host", "/account", "/project/sub", false),
+        ] {
+            let record = json!({"remote_identity": identity, "codex_home": home,
+                "session": {"title": id, "cwd": cwd, "archived": archived, "updated_at": 1}});
+            sqlx::query("INSERT INTO local_sessions(id,server,record) VALUES (?,?,?)")
+                .bind(id)
+                .bind(server)
+                .bind(record.to_string())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        let items = store
+            .composer_threads("one", "host", "/account", "/project", Some("current"))
+            .await?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "visible");
+        assert_eq!(items[0].path, "thread://visible");
+        Ok(())
     }
 }

@@ -48,6 +48,16 @@ enum IdleCheck {
 }
 
 pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparation> {
+    prepare_with_startup_check(root, socket, build, || Ok(())).await
+}
+
+/// Validate startup resources before asking a running supervisor to retire.
+pub async fn prepare_with_startup_check(
+    root: &Path,
+    socket: &Path,
+    build: &str,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<Preparation> {
     let Some(mut stream) = handshake::connect(socket).await? else {
         return Ok(Preparation::Start(None));
     };
@@ -66,12 +76,14 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
             "automatic service replacement requires Linux peer process credentials",
         )
     })?;
-    let retirement_deadline = if let Some(hello) = hello.as_ref().filter(|hello| {
-        hello
-            .capabilities
-            .iter()
-            .any(|c| c == IDLE_RETIREMENT_CAPABILITY)
-    }) {
+    let startup_error = check().err();
+    let retirement_deadline = if startup_error.is_none()
+        && let Some(hello) = hello.as_ref().filter(|hello| {
+            hello
+                .capabilities
+                .iter()
+                .any(|c| c == IDLE_RETIREMENT_CAPABILITY)
+        }) {
         let mut stream = handshake::connect(socket).await?.ok_or_else(|| {
             Fault::new(
                 "SERVICE_UPDATE",
@@ -87,7 +99,8 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
         None
     };
     loop {
-        let preparation = replace_idle(root, socket, hello.as_ref(), pid).await?;
+        let preparation =
+            replace_idle(root, socket, hello.as_ref(), pid, startup_error.as_ref()).await?;
         if !retirement_deadline.is_some_and(|deadline| Instant::now() < deadline)
             || !matches!(&preparation, Preparation::Waiting(activity)
                 if activity.channels > 0 && activity.transfers == 0)
@@ -103,6 +116,7 @@ async fn replace_idle(
     socket: &Path,
     hello: Option<&Hello>,
     pid: i32,
+    startup_error: Option<&Fault>,
 ) -> Result<Preparation> {
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
@@ -125,12 +139,16 @@ async fn replace_idle(
         let (code, message, error) = match connected {
             Ok(mut connection) => {
                 let replacement = match connection.begin_with("BEGIN IMMEDIATE").await {
-                    Ok(tx) => {
-                        Ok(
-                            inspect_idle(root, hello, pid, is_cluster_fs, fence.is_some(), tx)
-                                .await,
-                        )
-                    }
+                    Ok(tx) => Ok(inspect_idle(
+                        root,
+                        hello,
+                        pid,
+                        is_cluster_fs,
+                        fence.is_some(),
+                        startup_error,
+                        tx,
+                    )
+                    .await),
                     Err(error) => Err(error),
                 };
                 let closed = connection.close().await;
@@ -175,6 +193,7 @@ async fn inspect_idle(
     pid: i32,
     is_cluster_fs: bool,
     fenced: bool,
+    startup_error: Option<&Fault>,
     mut tx: Transaction<'_, Sqlite>,
 ) -> Result<IdleCheck> {
     let application: i64 = sqlx::query_scalar("PRAGMA application_id")
@@ -260,6 +279,9 @@ async fn inspect_idle(
         } else {
             return Ok(IdleCheck::Busy(activity));
         }
+    }
+    if let Some(error) = startup_error {
+        return Err(error.clone());
     }
     if !fenced {
         if hello.is_none() {

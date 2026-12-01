@@ -114,7 +114,9 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
                   entry.type === 'session_updated' ||
                   entry.type === 'interaction_required',
               );
-              update(id, (chat) => reduceBatch(applySnapshot(chat, delivery.snapshot), controls));
+              update(id, (chat) =>
+                reduceBatch(applySnapshot({ ...chat, mcpProgress: new Map() }, delivery.snapshot), controls),
+              );
             }
             if (!wasClosed && store.get(id)?.closed) {
               invalidateHistory(id);
@@ -148,6 +150,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
           messages: previous.messages,
           turns: { ...previous.turns, ...chat.turns },
           draft: previous.draft,
+          draftReferences: previous.draftReferences,
           edit: previous.edit && {
             ...previous.edit,
             busy: false,
@@ -206,6 +209,8 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (message && clientId)
           update(id, (chat) => ({
             ...chat,
+            draftReferences:
+              chat.edit?.clientId !== clientId && chat.draft.trim() === message.text ? undefined : chat.draftReferences,
             draft: chat.edit?.clientId !== clientId && chat.draft.trim() === message.text ? '' : chat.draft,
             messages: chat.messages.map((item) =>
               item.clientId === clientId
@@ -221,9 +226,14 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
       }
       if (action.action === 'settings' || action.action === 'goal') {
         try {
-          const usage = store.get(id)?.status.usage;
+          const chat = store.get(id);
+          const atRequest = {
+            usage: chat?.status.usage,
+            environment: chat?.environment,
+            settings: chat?.settings,
+          };
           const snapshot = await call('session_snapshot', { id });
-          if (current()) update(id, (chat) => (chat.closed ? chat : applySnapshot(chat, snapshot, usage)));
+          if (current()) update(id, (chat) => (chat.closed ? chat : applySnapshot(chat, snapshot, atRequest)));
         } catch (error) {
           if (action.action === 'goal' && action.goal.action === 'set')
             throw {
@@ -243,11 +253,16 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
   const revert = useCallback(
     async (id: string, turn: string) => {
       const epoch = invalidateHistory(id, true);
+      const chat = store.get(id);
+      const atRequest = {
+        environment: chat?.environment,
+        settings: chat?.settings,
+      };
       try {
         const result = await call('session_revert', { id, beforeTurnId: turn });
         if (history.current.get(id)?.epoch === epoch)
           update(id, (chat) => ({
-            ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot),
+            ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot, atRequest),
             edit: chat.edit && { ...chat.edit, reverted: true, uncertain: false },
           }));
       } finally {
@@ -255,20 +270,29 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (chain?.epoch === epoch) chain.mutating = false;
       }
     },
-    [invalidateHistory, update],
+    [invalidateHistory, store, update],
   );
   const reloadEdit = useCallback(
     async (id: string) => {
       const epoch = invalidateHistory(id, true);
       try {
         const page = await call('session_history', { id, cursor: null });
+        const chat = store.get(id);
+        const atRequest = {
+          environment: chat?.environment,
+          settings: chat?.settings,
+        };
         const snapshot = await call('session_snapshot', { id });
         if (history.current.get(id)?.epoch === epoch)
           update(id, (chat) => {
             const submitted = page.turns.some((t) => t.items.some((i) => i.client_id === chat.edit?.clientId));
             const reverted = !page.turns.some((t) => chat.edit?.removedTurns.includes(t.id));
             return {
-              ...applySnapshot(replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []), snapshot),
+              ...applySnapshot(
+                replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []),
+                snapshot,
+                atRequest,
+              ),
               edit: !submitted && chat.edit ? { ...chat.edit, reverted, uncertain: false } : undefined,
             };
           });
@@ -277,7 +301,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (chain?.epoch === epoch) chain.mutating = false;
       }
     },
-    [invalidateHistory, update],
+    [invalidateHistory, store, update],
   );
   const close = useCallback(
     async (id: string) => {

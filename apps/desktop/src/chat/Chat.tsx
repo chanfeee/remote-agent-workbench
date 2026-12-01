@@ -4,6 +4,7 @@ import { Activity, RotateCcw } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import type { SessionAction } from '../bridge/session';
 import type { FileChange } from '../files/useFiles';
+import type { SlashCommand, SlashCommandHandler } from './commands';
 import { Empty, IconButton } from '../ui/controls';
 import { UsageStrip } from '../usage/UsageStrip';
 import { changeMode } from './composer/actions';
@@ -28,6 +29,8 @@ export function Chat({
   onReloadEdit,
   onDiff,
   onOpenFile,
+  commands,
+  onCommand,
   report,
 }: {
   chat: ChatState | undefined;
@@ -41,6 +44,8 @@ export function Chat({
   onReloadEdit: () => Promise<void>;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
+  commands?: readonly SlashCommand[];
+  onCommand?: SlashCommandHandler;
   report: (error: unknown) => void;
 }) {
   const { locale, t } = useI18n();
@@ -149,6 +154,8 @@ export function Chat({
           )}
           <Conversation
             messages={chat.messages}
+            mcpProgress={chat.mcpProgress}
+            activeTurn={chat.turn}
             editing={chat.edit?.id}
             editor={editor}
             onEdit={
@@ -220,6 +227,11 @@ export function Chat({
       ) : (
         <Composer
           fileContext={fileContext}
+          sessionId={chat.session.id}
+          references={chat.draftReferences}
+          setReferences={(draftReferences) =>
+            update((current) => (current.draft === chat.draft ? { ...current, draftReferences } : current))
+          }
           preparing={choosingPlan || Boolean(chat.edit)}
           onCancelPlanRevision={revision ? () => setRevisingPlan(null) : undefined}
           chat={{
@@ -240,6 +252,8 @@ export function Chat({
           setComposerMode={(composerMode) => update({ composerMode })}
           onAction={execute}
           onStatus={showStatus}
+          commands={commands}
+          onCommand={onCommand}
           details={<UsageStrip chat={chat} update={update} onDetails={showStatus} />}
         />
       )}

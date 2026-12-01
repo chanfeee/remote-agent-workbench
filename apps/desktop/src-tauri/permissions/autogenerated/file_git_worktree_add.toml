@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-git-worktree-add"
+description = "Enables the file_git_worktree_add command without any pre-configured scope."
+commands.allow = ["file_git_worktree_add"]
+
+[[permission]]
+identifier = "deny-file-git-worktree-add"
+description = "Denies the file_git_worktree_add command without any pre-configured scope."
+commands.deny = ["file_git_worktree_add"]

@@ -1,7 +1,7 @@
 //! Persisted configuration snapshots and live lifecycle policy notifications.
 use crate::{Result, config::Runtime, storage::Store};
 use remote_codex_protocol::RemoteConfig;
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use tokio::sync::{Mutex, watch};
 
 #[derive(Clone, Copy)]
@@ -47,12 +47,24 @@ impl Profiles {
     ) -> Result<(Runtime, watch::Receiver<LiveSettings>)> {
         let mut profiles = self.profiles.lock().await;
         profiles.retain(|_, profile| profile.updates.receiver_count() > 0);
-        if !profiles.contains_key(id) {
-            let runtime = Runtime::load(self.store.config(id).await?).await?;
-            let updates = watch::channel(settings(&runtime)).0;
-            profiles.insert(id.into(), Profile { runtime, updates });
-        }
-        let profile = &profiles[id];
+        // A peer supervisor can commit to the same database while this one
+        // still has live executions subscribed to its local profile.
+        let saved = self.store.config(id).await?;
+        let profile = match profiles.entry(id.into()) {
+            Entry::Occupied(entry) => {
+                let profile = entry.into_mut();
+                if profile.runtime.config != saved {
+                    profile.runtime = Runtime::load(saved).await?;
+                    profile.updates.send_replace(settings(&profile.runtime));
+                }
+                profile
+            }
+            Entry::Vacant(entry) => {
+                let runtime = Runtime::load(saved).await?;
+                let updates = watch::channel(settings(&runtime)).0;
+                entry.insert(Profile { runtime, updates })
+            }
+        };
         Ok((profile.runtime.clone(), profile.updates.subscribe()))
     }
 }

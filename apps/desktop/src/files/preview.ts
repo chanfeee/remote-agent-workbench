@@ -36,7 +36,8 @@ export async function readPreview(context: string, path: string, signal: AbortSi
   try {
     const data = await call('file_preview_read', { context, path, operationId: id });
     signal.throwIfAborted();
-    return data;
+    // Tauri serializes raw IPC bytes as a JSON array on its postMessage fallback.
+    return Array.isArray(data) ? Uint8Array.from(data).buffer : data;
   } finally {
     signal.removeEventListener('abort', cancel);
   }

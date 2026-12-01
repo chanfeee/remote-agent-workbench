@@ -3,10 +3,15 @@ use serde::{Deserialize, Serialize};
 pub const WORKSPACE_FILES_CAPABILITY: &str = "workspace-files-v1";
 pub const WORKSPACE_SEARCH_CAPABILITY: &str = "workspace-search-v1";
 pub const WORKSPACE_GIT_CAPABILITY: &str = "workspace-git-v1";
+pub const WORKSPACE_GIT_WORKTREE_CAPABILITY: &str = "workspace-git-worktree-v1";
 pub const WORKSPACE_REMOVE_RECURSIVE_CAPABILITY: &str = "workspace-remove-recursive-v1";
 pub const WORKSPACE_TAIL_CAPABILITY: &str = "workspace-tail-v1";
+pub const WORKSPACE_TEXT_STREAM_CAPABILITY: &str = "workspace-text-stream-v1";
+pub const TEXT_STREAM_BUSY: &str = "FILE_TEXT_BUSY";
 pub const FILE_CHUNK: usize = 128 * 1024;
 pub const MAX_TEXT_FILE: usize = 4 * 1024 * 1024;
+// JSON may use six bytes per UTF-8 byte for escaped control characters.
+pub const TEXT_STREAM_CHUNK: usize = 256 * 1024;
 
 /// Manual workspace operations never enter the native AI execution gateway.
 #[derive(Clone, Serialize, Deserialize)]
@@ -71,6 +76,10 @@ pub enum FileRequest {
         context_lines: Option<u32>,
         cursor: Option<u64>,
     },
+    GitWorktreeAdd {
+        parent: String,
+        name: String,
+    },
     RemoveTree {
         path: String,
         expected_revision: Option<String>,
@@ -117,6 +126,14 @@ pub struct TextFile {
     pub revision: String,
 }
 
+/// First result frame of WorkspaceText, followed by UTF-8 strings and a null
+/// terminator before the relay closes. The revision is the SHA-256 of the text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextReadHeader {
+    pub revision: String,
+    pub length: usize,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileSearchPage {
     pub paths: Vec<String>,
@@ -160,6 +177,11 @@ pub struct GitDiffPage {
     pub diff: String,
     pub next_cursor: Option<u64>,
     pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GitWorktreeResult {
+    pub path: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

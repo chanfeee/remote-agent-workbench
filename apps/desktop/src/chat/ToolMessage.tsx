@@ -1,10 +1,11 @@
 import { translate, useI18n, type Message } from '../i18n';
-import { Bot, Brain, ChevronRight, FileDiff, Globe, Plug, Terminal, Wrench } from 'lucide-react';
+import { Bot, Brain, ChevronRight, FileDiff, FileText, Globe, Plug, Terminal, Wrench } from 'lucide-react';
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
 import type { FileChange } from '../files/useFiles';
 import { ToolOutput } from './ToolOutput';
+import { isRunningMcpTool } from './toolState';
 import './ToolMessage.css';
 import { RowMenu } from '../ui/RowMenu';
 
@@ -15,6 +16,8 @@ const kinds = {
   mcpToolCall: { icon: Plug, title: 'MCP tool' },
   dynamicToolCall: { icon: Wrench, title: 'Tool call' },
   collabAgentToolCall: { icon: Bot, title: 'Subagent' },
+  subAgentActivity: { icon: Bot, title: 'Subagent' },
+  subagentWait: { icon: Bot, title: 'Wait for subagents' },
   reasoning: { icon: Brain, title: 'Reasoning summary' },
 } as const;
 const statuses: Partial<Record<string, Message>> = {
@@ -26,15 +29,19 @@ const statuses: Partial<Record<string, Message>> = {
   canceled: 'Cancelled',
   interrupted: 'Interrupted',
   pending: 'Waiting',
+  started: 'Started',
+  interacted: 'Interacted',
 };
 
 export const ToolMessage = memo(function ToolMessage({
   tool,
+  mcpProgress,
   onDiff,
   onOpenFile,
   report,
 }: {
   tool: ToolItem;
+  mcpProgress?: string;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
@@ -43,11 +50,29 @@ export const ToolMessage = memo(function ToolMessage({
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
-  const title = tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title);
-  const status = statuses[tool.status];
-  const Icon = kind.icon;
+  const reads = tool.kind === 'commandExecution' && tool.changes.length === 0 ? tool.read_files : undefined;
+  const readTitle =
+    reads?.length === 1
+      ? t('Read {file}', { file: reads[0].name })
+      : reads?.length
+        ? t('Read {count} files', { count: reads.length })
+        : '';
+  const activityPrefix = 'Subagent · ';
+  let title =
+    readTitle || (tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title));
+  if (tool.kind === 'subAgentActivity' && tool.title.startsWith(activityPrefix)) {
+    title = `${t('Subagent')} · ${tool.title.slice(activityPrefix.length)}`;
+  }
+  const waitStatus: Partial<Record<string, Message>> = { inProgress: 'Waiting', completed: 'Wait ended' };
+  const status = (tool.kind === 'subagentWait' ? waitStatus[tool.status] : undefined) ?? statuses[tool.status];
+  const Icon = readTitle ? FileText : kind.icon;
   const hasDetails = Boolean(
-    tool.input?.trim() || tool.output.trim() || tool.output_source || tool.changes.length || tool.links?.length,
+    tool.input?.trim() ||
+    tool.output.trim() ||
+    tool.output_source ||
+    tool.links?.length ||
+    reads?.length ||
+    (tool.kind === 'subAgentActivity' && tool.status === 'completed'),
   );
   const heading = (
     <>
@@ -80,6 +105,11 @@ export const ToolMessage = memo(function ToolMessage({
       ) : (
         <div className="tool-heading">{heading}</div>
       )}
+      {isRunningMcpTool(tool) && mcpProgress && (
+        <div className="tool-progress" role="status" title={mcpProgress}>
+          {mcpProgress}
+        </div>
+      )}
       {hasDetails && expanded && (
         <div className="tool-details" id={id}>
           {tool.input && (
@@ -88,6 +118,18 @@ export const ToolMessage = memo(function ToolMessage({
                 {tool.kind === 'commandExecution' ? t('Command') : tool.kind === 'webSearch' ? t('Query') : t('Input')}
               </h3>
               <pre>{tool.input}</pre>
+            </section>
+          )}
+          {!!reads?.length && (
+            <section>
+              <h3>{t('Files')}</h3>
+              <ul className="tool-read-files">
+                {reads.map(({ path }) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
           {!!tool.links?.length && (
@@ -120,11 +162,27 @@ export const ToolMessage = memo(function ToolMessage({
             report={report}
             onOpenFile={onOpenFile}
           />
+        </div>
+      )}
+      {tool.changes.length > 0 && (
+        <div className="tool-changes" role="group" aria-label={t('File changes')}>
+          {tool.kind === 'commandExecution' && <small>{t('Workspace changes during command')}</small>}
           {tool.changes.map((change) => (
-            <RowMenu key={change.path} items={[{ label: t('View changes'), action: () => onDiff(change) }]}>
-              <button className="diff-link" onClick={() => onDiff(change)}>
-                <FileDiff size={14} />
-                {change.path}
+            <RowMenu
+              key={change.path}
+              items={[
+                {
+                  label: t('View changes'),
+                  action: () => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change),
+                },
+              ]}
+            >
+              <button
+                className="diff-link"
+                onClick={() => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change)}
+              >
+                <FileDiff size={14} aria-hidden="true" />
+                <span>{change.path}</span>
               </button>
             </RowMenu>
           ))}

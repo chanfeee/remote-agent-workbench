@@ -259,9 +259,9 @@ pub(super) fn scan(file: &mut File, before: Stamp, offset: u64, limit: usize) ->
     let mut input = (&mut *file).take(MAX_TEXT_FILE as u64 + 1);
     let mut buffer = [0; 64 * 1024];
     let mut hash = Sha256::new();
-    let mut bytes = Vec::new();
+    let end = offset.saturating_add(limit as u64).min(before.len);
+    let mut bytes = Vec::with_capacity(end.saturating_sub(offset) as usize);
     let mut position = 0;
-    let end = offset.saturating_add(limit as u64);
     loop {
         let read = input
             .read(&mut buffer)

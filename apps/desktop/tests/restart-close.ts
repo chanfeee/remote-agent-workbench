@@ -1,6 +1,6 @@
 import { $, browser, expect } from '@wdio/globals';
-import { withExecuteOptions } from '@wdio/tauri-service';
 import { invokeWindow } from './invoke';
+import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
 
 declare global {
   interface Window {
@@ -10,10 +10,11 @@ declare global {
 
 export async function restartCloseGuards() {
   const main = await browser.getWindowHandle();
-  const label = await invokeWindow<string>('main', 'new_window', { target: null });
-  await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
-  const other = (await browser.getWindowHandles()).find((handle) => handle !== main)!;
+  await waitForWindows(main);
+  const other = await invokeWindow<string>(main, 'new_window', { target: null });
+  let fresh: string | undefined;
   try {
+    await switchToReadyWindow(main, other);
     for (const handle of [main, other]) {
       await browser.switchToWindow(handle);
       await $('button=Settings').waitForDisplayed();
@@ -95,36 +96,16 @@ export async function restartCloseGuards() {
       window.restartFixture.fail = false;
     });
     await $('button=Save all').click();
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 1);
+    await waitForWindows(main);
     await browser.switchToWindow(main);
     await expect($('#restart-dirty')).toHaveText('1');
     // A cancellation clears the restart intent: creating windows works again.
-    const fresh = await invokeWindow<string>('main', 'new_window', { target: null });
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
-    await browser.tauri.execute(
-      ({ core }) => {
-        setTimeout(() => void core.invoke('close_window', { cancel: false }), 50);
-        return true;
-      },
-      withExecuteOptions({ windowLabel: fresh }),
-    );
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 1);
+    fresh = await invokeWindow<string>(main, 'new_window', { target: null });
+    await switchToReadyWindow(main, fresh);
+    await requestTestWindowClose(main, fresh);
   } finally {
-    if ((await browser.getWindowHandles()).includes(other)) {
-      await browser.tauri.execute(
-        ({ core }) => {
-          setTimeout(() => {
-            void core
-              .invoke('close_window', { cancel: true })
-              .then(() => core.invoke('close_window', { cancel: false }));
-          }, 50);
-          return true;
-        },
-        withExecuteOptions({ windowLabel: label }),
-      );
-      await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 1);
-    }
-    await browser.switchToWindow(main);
+    await invokeWindow(main, 'close_window', { cancel: true });
+    await disposeTestWindow(main, fresh ?? other);
     await browser.execute(() => window.restartFixture?.restore());
     await browser.refresh();
     await $('button=Settings').waitForDisplayed();

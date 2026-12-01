@@ -28,10 +28,11 @@ export function operationStatus(event: Progress): { label: string; percent: numb
     return { label: stage ? t(stage) : event.data, percent: null };
   }
   const { kind, total_bytes: total, transferred_bytes: transferred } = event.data;
+  const label = kind === 'preview' ? t('Loading preview') : kind === 'upload' ? t('Uploading') : t('Downloading');
   const percent = total && total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : null;
   const size = `${(transferred / 1048576).toFixed(1)}${total && total > 0 ? ` / ${(total / 1048576).toFixed(1)}` : ''} MiB`;
   return {
-    label: `${t(kind === 'upload' ? 'Uploading' : 'Downloading')} · ${size}${percent === null ? '' : ` · ${percent}%`}`,
+    label: `${label} · ${size}${percent === null ? '' : ` · ${percent}%`}`,
     percent,
   };
 }
@@ -75,14 +76,20 @@ export function contextStatus(input: {
       return {
         label: t(
           environment.retry_in_ms > 0
-            ? 'Reconnecting · attempt {attempt}/{max} · retry in 5s'
-            : 'Reconnecting · attempt {attempt}/{max}',
-          { attempt: environment.attempt, max: environment.max_attempts },
+            ? 'Reconnecting to remote execution environment · attempt {attempt}/{max} · retry in {seconds}s'
+            : 'Reconnecting to remote execution environment · attempt {attempt}/{max}',
+          {
+            attempt: environment.attempt,
+            max: environment.max_attempts,
+            seconds: Math.ceil(environment.retry_in_ms / 1000),
+          },
         ),
         tone: 'busy',
       };
     case 'recovering':
       return { label: t('Restoring execution environment…'), tone: 'busy' };
+    case 'disconnected':
+      return { label: t('Manually disconnected'), tone: 'idle' };
     case 'closed':
       return { label: t('Disconnected'), tone: 'idle' };
     default:

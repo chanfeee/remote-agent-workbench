@@ -33,20 +33,36 @@ pub(crate) fn restore(
         }
     }
     let policy = &snapshot["sandboxPolicy"];
-    match policy["type"].as_str() {
-        Some("dangerFullAccess") if full_access => {
-            params["permissions"] = json!(":danger-full-access")
-        }
-        Some("readOnly" | "workspaceWrite") => params["sandboxPolicy"] = policy.clone(),
+    let builtin = match policy["type"].as_str() {
+        Some("readOnly") => ":read-only",
+        Some("workspaceWrite") => ":workspace",
+        Some("dangerFullAccess") if full_access => ":danger-full-access",
         _ => {
             return Err(Fault::new(
                 "SETTINGS_UNCONFIRMED",
                 "execution permissions were not confirmed before interruption; review the session settings before continuing",
             ));
         }
+    };
+    execution_policy::validate(
+        &json!({"sandboxPolicy":policy,"approvalsReviewer":params["approvalsReviewer"]}),
+        binding,
+        full_access,
+    )?;
+    // A legacy override clears the named profile. Restore built-ins by name and
+    // let the resumed thread retain a user profile without reloading its config.
+    match active_profile(snapshot) {
+        Some((id, None)) if id == builtin => params["permissions"] = json!(id),
+        None => params["sandboxPolicy"] = policy.clone(),
+        Some(_) => {}
     }
-    prepare_thread("thread/settings/update", &params, binding)?;
     Ok(params)
+}
+
+pub(super) fn active_profile(settings: &Value) -> Option<(&str, Option<&str>)> {
+    let profile = &settings["activePermissionProfile"];
+    let id = profile["id"].as_str().filter(|id| !id.trim().is_empty())?;
+    Some((id, profile["extends"].as_str()))
 }
 
 /// Native preferences may change while the environment's authority stays fixed.

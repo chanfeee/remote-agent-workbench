@@ -12,6 +12,85 @@ pub(super) fn operation_error(status: i32, stderr: &[u8]) -> crate::ClientError 
     crate::ClientError::SshOperation(status, truncate(&summarize_lines(status, &detail), 180))
 }
 
+pub(crate) fn startup_stderr_summary(bytes: &[u8]) -> String {
+    // Startup shells can print arbitrary environment values. Only report the
+    // classes of known diagnostics, using fixed text and counts.
+    let clean = strip_terminal_controls(&String::from_utf8_lossy(bytes));
+    let terminal_warnings = clean
+        .lines()
+        .filter(|line| line.starts_with("tput:"))
+        .count();
+    let detail = clean.to_ascii_lowercase();
+    let mut summary = String::new();
+    if terminal_warnings > 0 {
+        summary.push_str(&format!(
+            "\nTerminal configuration warnings: {terminal_warnings} lines."
+        ));
+    }
+    for warning in [
+        "tput: No value for $TERM and no -T specified",
+        "tput: No terminal type specified and no TERM environment variable.",
+        "tput: no terminal",
+    ] {
+        if clean.lines().any(|line| line.trim() == warning) {
+            summary.push('\n');
+            summary.push_str(warning);
+        }
+    }
+    for (markers, explanation) in [
+        (&["permission denied"][..], "Permission denied."),
+        (
+            &["not found", "no such file or directory"],
+            "A command or file was not found.",
+        ),
+        (
+            &["error while loading shared libraries", "library not loaded"],
+            "A shared library failed to load.",
+        ),
+        (
+            &["exec format error", "cannot execute binary file"],
+            "The executable format was rejected.",
+        ),
+    ] {
+        if markers.iter().any(|marker| detail.contains(marker)) {
+            summary.push('\n');
+            summary.push_str(explanation);
+        }
+    }
+    summary
+}
+
+pub(crate) fn startup_fault_message(message: &str) -> String {
+    let clean = strip_terminal_controls(message);
+    let mut private_key = false;
+    clean
+        .lines()
+        .filter_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if lower.contains("-----begin ") && lower.contains("private key-----") {
+                private_key = true;
+                return Some("<redacted>");
+            }
+            if private_key {
+                private_key = !(lower.contains("-----end ") && lower.contains("private key-----"));
+                return None;
+            }
+            let api_key = lower.split([' ', '\t', '=', ':', '"', '\'']).any(|part| {
+                !part.contains('/')
+                    && (matches!(part, "api_key" | "api-key" | "--api-key")
+                        || part.ends_with("_api_key"))
+            });
+            if api_key || redact_credentials(line).contains("<redacted>") {
+                // A quoted secret can span multiple tokens. Keep the other
+                // structured lines, including the attempt log location.
+                return Some("<redacted>");
+            }
+            Some(line)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(unix)]
 pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
     let detail = strip_terminal_controls(detail);

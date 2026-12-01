@@ -53,6 +53,9 @@ impl NativeService {
     }
 }
 impl NativeHandle {
+    pub async fn mentions(&self) -> super::ComposerCatalog {
+        self.account.mentions().await
+    }
     pub async fn status(&self) -> Result<NativeStatus> {
         Ok(NativeStatus {
             program: self.program.clone(),
@@ -66,6 +69,14 @@ impl NativeHandle {
     }
     pub async fn cancel_login(&self, id: &str) -> Result<()> {
         Ok(self.account.cancel(id).await?)
+    }
+    pub async fn feedback(
+        &self,
+        reason: &str,
+        include_logs: bool,
+        thread: Option<&str>,
+    ) -> Result<()> {
+        Ok(self.account.feedback(reason, include_logs, thread).await?)
     }
     pub async fn usage(&self) -> Result<remote_codex_core::status::AccountUsage> {
         Ok(self.account.usage().await?)

@@ -40,10 +40,10 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
         )
         .await?;
     second
-        .acknowledge_config(id, 2, "remote-identity", "/custom-root")
+        .acknowledge_config(&server, 2, "remote-identity", "/custom-root")
         .await?;
     first
-        .acknowledge_config(id, 1, "remote-identity", "/custom-root")
+        .acknowledge_config(&server, 1, "remote-identity", "/custom-root")
         .await?;
     first.mark_health(id, "unavailable", 1).await?;
     let access = first.server_access(id).await?;
@@ -54,7 +54,7 @@ async fn late_status_and_sync_cannot_overwrite_connection_updates()
     assert_eq!(access.health, "ready");
     assert!(
         first
-            .acknowledge_config(id, 3, "other-identity", "/custom-root")
+            .acknowledge_config(&server, 3, "other-identity", "/custom-root")
             .await
             .is_err()
     );
@@ -111,12 +111,12 @@ async fn service_data_dir_redirects_failed_setup_and_preserves_a_verified_instal
         .await?;
     assert!(
         store
-            .acknowledge_config(id, changed.saved, "old-identity", "/old-state")
+            .acknowledge_config(&server, changed.saved, "old-identity", "/old-state")
             .await
             .is_err()
     );
     store
-        .acknowledge_config(id, changed.saved, "new-identity", state)
+        .acknowledge_config(&server, changed.saved, "new-identity", state)
         .await?;
     assert!(
         store
@@ -147,7 +147,7 @@ async fn trusting_remote_identity_rebinds_only_the_selected_server()
             .set_service_installation(server, "/service", "/state", Revision { saved: 0 })
             .await?;
         store
-            .acknowledge_config(&server.id, 1, "old-identity", "/state")
+            .acknowledge_config(server, 1, "old-identity", "/state")
             .await?;
     }
     let mut binding = SessionBinding {
@@ -185,6 +185,7 @@ async fn trusting_remote_identity_rebinds_only_the_selected_server()
     let access = store.server_access(&first.id).await?;
     assert_eq!(access.remote_identity.as_deref(), Some("new-identity"));
     assert_eq!(access.service_root.as_deref(), Some("/state"));
+    assert_eq!(access.applied_revision, None);
     assert_eq!(access.health, "ready");
     for id in ["saved", "archived"] {
         let rebound = store.session_binding(id).await?;
@@ -205,7 +206,7 @@ async fn trusting_remote_identity_rebinds_only_the_selected_server()
         Some("old-identity")
     );
     store
-        .acknowledge_config(&first.id, 2, "new-identity", "/state")
+        .acknowledge_config(&first, 2, "new-identity", "/state")
         .await?;
     assert_eq!(
         store.server_access(&first.id).await?.applied_revision,

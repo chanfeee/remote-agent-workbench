@@ -1,3 +1,5 @@
+mod subagent;
+
 use super::{SessionBinding, binding, turn};
 use remote_codex_core::{desktop::ToolOutputSource, session::HistoryPage};
 use remote_codex_protocol::Fault;
@@ -160,12 +162,15 @@ pub(super) async fn page<F: Future<Output = Result<Value, Fault>>>(
             .advance(&items["nextCursor"], values.len())?;
         let mut raw = metadata;
         raw["items"] = Value::Array(values);
-        let mut projected = turn(&raw);
+        let mut projected = turn(&raw, thread);
         projected.items_before = position.items.is_some();
         for item in &mut projected.items {
-            if let Some(tool) = &mut item.tool
-                && !tool.output.is_empty()
+            let Some(tool) = &mut item.tool else { continue };
+            if let Some(source) = &mut tool.output_source {
+                source.cursor.clone_from(&source_cursor);
+            } else if !tool.output.is_empty()
                 && tool.status != "inProgress"
+                && tool.kind != "subagentWait"
             {
                 tool.output = String::new();
                 tool.output_source = Some(ToolOutputSource {
@@ -212,11 +217,33 @@ pub(super) async fn output<F: Future<Output = Result<Value, Fault>>>(
         .await?;
         let entries = data(&response)?;
         let next = seen.advance(&response["nextCursor"], entries.len())?;
-        if let Some(tool) = entries
+        if let Some(item) = entries
             .iter()
-            .find(|entry| entry["turnId"] == source.turn && entry["item"]["id"] == source.item)
-            .and_then(|entry| crate::desktop::tool(&entry["item"]))
+            .find(|entry| {
+                if entry["turnId"] != source.turn {
+                    return false;
+                }
+                let item = &entry["item"];
+                if item["type"] == "subAgentActivity" {
+                    crate::tools::subagent_key(
+                        item,
+                        &source.session,
+                        &source.turn,
+                        "subAgentActivity",
+                    ) == source.item
+                } else {
+                    item["id"] == source.item
+                }
+            })
+            .map(|entry| &entry["item"])
+            && let Some(tool) = crate::desktop::tool(item)
         {
+            if tool.kind == "subAgentActivity" {
+                return subagent::output(source, item, &mut call).await;
+            }
+            if tool.kind == "functionCallOutput" && tool.output.is_empty() {
+                return Ok(crate::tools::function_output(&item["output"]));
+            }
             return Ok(tool.output);
         }
         // New items can push a result further back after its heading was displayed.

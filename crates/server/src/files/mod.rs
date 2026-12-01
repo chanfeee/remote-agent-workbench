@@ -10,7 +10,7 @@ mod staging;
 mod tests;
 use crate::{Checked, Result, config::directory_identity};
 use cap_std::fs::Dir;
-use remote_codex_protocol::{Fault, FileRequest, transfer::RootIdentity};
+use remote_codex_protocol::{Fault, FileRequest, MAX_TEXT_FILE, TextFile, transfer::RootIdentity};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::Instant};
 
@@ -39,22 +39,7 @@ impl Files {
             self.stages.remove(token);
             return Ok(json!({}));
         }
-        if !std::path::Path::new(workspace).is_absolute() {
-            return Err(Fault::new(
-                "FILE_PATH",
-                "Workspace must be an absolute remote directory.",
-            ));
-        }
-        let dir = Dir::open_ambient_dir(workspace, cap_std::ambient_authority())
-            .checked("FILE_PATH", "Cannot open this workspace.")?;
-        let actual_root =
-            directory_identity(&dir).checked("FILE_PATH", "Cannot identify this workspace.")?;
-        if expected_root.is_some_and(|expected| expected != &actual_root) {
-            return Err(Fault::new(
-                "FILE_ROOT_CHANGED",
-                "Workspace directory changed. Select the workspace again.",
-            ));
-        }
+        let dir = workspace_directory(workspace, expected_root)?;
         match operation {
             FileRequest::FindFiles {
                 query,
@@ -94,12 +79,16 @@ impl Files {
                 context_lines,
                 cursor,
             } => encode(git::diff(
+                &dir,
                 workspace,
                 path.as_deref(),
                 *staged,
                 *context_lines,
                 *cursor,
             )?),
+            FileRequest::GitWorktreeAdd { parent, name } => {
+                encode(git::add_worktree(workspace, parent, name)?)
+            }
             FileRequest::RemoveTree {
                 path,
                 expected_revision,
@@ -228,6 +217,50 @@ impl Files {
             .ok_or_else(missing)
     }
 }
+fn workspace_directory(workspace: &str, expected_root: Option<&RootIdentity>) -> Result<Dir> {
+    if !std::path::Path::new(workspace).is_absolute() {
+        return Err(Fault::new(
+            "FILE_PATH",
+            "Workspace must be an absolute remote directory.",
+        ));
+    }
+    let dir = Dir::open_ambient_dir(workspace, cap_std::ambient_authority())
+        .checked("FILE_PATH", "Cannot open this workspace.")?;
+    let actual_root =
+        directory_identity(&dir).checked("FILE_PATH", "Cannot identify this workspace.")?;
+    if expected_root.is_some_and(|expected| expected != &actual_root) {
+        return Err(Fault::new(
+            "FILE_ROOT_CHANGED",
+            "Workspace directory changed. Select the workspace again.",
+        ));
+    }
+    Ok(dir)
+}
+
+pub(crate) fn read_text(
+    workspace: &str,
+    expected_root: &RootIdentity,
+    path: &str,
+) -> Result<TextFile> {
+    let dir = workspace_directory(workspace, Some(expected_root))?;
+    let mut file = io::open(&dir, &io::relative(path, false)?)?;
+    let before = io::stamp(&file)?;
+    let snapshot = io::scan(&mut file, before, 0, MAX_TEXT_FILE)?;
+    let text = String::from_utf8(snapshot.bytes)
+        .checked("FILE_TEXT_UTF8", "The editor supports UTF-8 text files.")?;
+    if text.contains('\0') {
+        return Err(Fault::new(
+            "FILE_TEXT_BINARY",
+            "Binary files cannot be opened in the text editor.",
+        ));
+    }
+    Ok(TextFile {
+        path: path.into(),
+        text,
+        revision: snapshot.revision,
+    })
+}
+
 fn missing() -> Fault {
     Fault::new(
         "FILE_UPLOAD_EXPIRED",

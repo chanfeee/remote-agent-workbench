@@ -65,9 +65,12 @@ impl LocalStore {
     ) -> Result<u64> {
         let mut tx = self.access_write(id).await?;
         sqlx::query(
-            "UPDATE server_access SET remote_identity=?,service_root=coalesce(service_root,?),
+            "UPDATE server_access SET applied_revision=CASE WHEN remote_identity IS NOT ?
+               THEN NULL ELSE applied_revision END,
+             remote_identity=?,service_root=coalesce(service_root,?),
              health='ready',checked_at=unixepoch() WHERE server=?",
         )
+        .bind(identity)
         .bind(identity)
         .bind(root)
         .bind(id)
@@ -89,27 +92,14 @@ impl LocalStore {
 
     pub(crate) async fn acknowledge_config(
         &self,
-        id: &str,
+        server: &ConnectionRecord,
         revision: i64,
         identity: &str,
         root: &str,
     ) -> Result<()> {
+        let id = &server.id;
         let mut tx = self.access_write(id).await?;
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT remote_identity FROM server_access WHERE server=? AND service_root=?",
-        )
-        .bind(id)
-        .bind(root)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ClientError::RevisionConflict)?;
-        if stored.as_deref().is_some_and(|old| old != identity) {
-            return Err(remote_codex_protocol::Fault::new(
-                "REMOTE_IDENTITY_CHANGED",
-                "remote installation identity changed during synchronization",
-            )
-            .into());
-        }
+        verify_identity(&mut tx, server, identity, root).await?;
         sqlx::query(
             "UPDATE server_access SET applied_revision=?,remote_identity=?,health='ready',
              checked_at=unixepoch() WHERE server=? AND (applied_revision IS NULL OR applied_revision<=?)",
@@ -120,6 +110,23 @@ impl LocalStore {
         .bind(revision)
         .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn bind_remote_identity(
+        &self,
+        server: &ConnectionRecord,
+        identity: &str,
+        root: &str,
+    ) -> Result<()> {
+        let mut tx = self.access_write(&server.id).await?;
+        verify_identity(&mut tx, server, identity, root).await?;
+        sqlx::query("UPDATE server_access SET remote_identity=? WHERE server=?")
+            .bind(identity)
+            .bind(&server.id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -139,4 +146,30 @@ impl LocalStore {
         tx.commit().await?;
         Ok(())
     }
+}
+
+pub(super) async fn verify_identity(
+    connection: &mut sqlx::SqliteConnection,
+    server: &ConnectionRecord,
+    identity: &str,
+    root: &str,
+) -> Result<()> {
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT a.remote_identity FROM server_access a JOIN connections c ON c.id=a.server
+         WHERE a.server=? AND a.service_root=? AND c.endpoint=?",
+    )
+    .bind(&server.id)
+    .bind(root)
+    .bind(serde_json::to_string(&server.endpoint)?)
+    .fetch_optional(connection)
+    .await?
+    .ok_or(ClientError::RevisionConflict)?;
+    if stored.as_deref().is_some_and(|old| old != identity) {
+        return Err(remote_codex_protocol::Fault::new(
+            "REMOTE_IDENTITY_CHANGED",
+            "remote installation identity changed while connecting",
+        )
+        .into());
+    }
+    Ok(())
 }

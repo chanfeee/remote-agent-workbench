@@ -30,7 +30,7 @@ async fn fixed_interval_and_budget_span_transport_and_native_recovery() -> TestR
             }
             .into(),
             2 => {
-                recovery.begin_rebuild();
+                recovery.begin_rebuild()?;
                 // Bridge completion crosses the Fault boundary before rebuilding.
                 ClientError::RemoteResponse.into_fault().into()
             }
@@ -116,7 +116,7 @@ async fn cancellation_and_unsafe_errors_do_not_start_attempts() -> TestResult {
         .is_err()
     );
     assert_eq!(recovery.attempts().await?, (0, 10));
-    recovery.begin_rebuild();
+    recovery.begin_rebuild()?;
     for fault in [
         Fault::unknown("turn/start outcome unknown"),
         Fault::new("SSH_AUTH_REQUIRED", "authentication required"),
@@ -186,7 +186,7 @@ async fn exhausted_transport_returns_to_owner_before_waiting_for_a_new_message()
         *recovery.state.borrow(),
         EnvironmentState::ActionRequired { .. }
     ));
-    recovery.begin_rebuild();
+    recovery.begin_rebuild()?;
     tokio::time::resume();
     {
         let waiting = recovery.wait(&error);
@@ -199,6 +199,139 @@ async fn exhausted_transport_returns_to_owner_before_waiting_for_a_new_message()
         waiting.await?;
     }
     assert_eq!(recovery.attempts().await?, (1, 10));
+    recovery.store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_pause_is_session_scoped_and_stale_ack_cannot_resume_a_later_pause() -> TestResult {
+    let (_root, first) = fixture().await?;
+    let second = Recovery::new(first.store.clone(), first.server.clone());
+
+    let disconnect = first.disconnect();
+    tokio::pin!(disconnect);
+    assert!(futures_util::poll!(&mut disconnect).is_pending());
+    let first_pause = first.current_manual_pause();
+    assert!(matches!(first.reconnect(), Err(error) if error.code() == "DISCONNECT_IN_PROGRESS"));
+    first.acknowledge_parked(first_pause.epoch);
+    disconnect.await?;
+
+    assert_eq!(*first.state.borrow(), EnvironmentState::Disconnected);
+    assert!(first.manually_disconnected());
+    assert!(!second.manually_disconnected());
+    assert!(second.ready().is_ok());
+    assert!(matches!(
+        first.ready(),
+        Err(error) if error.code() == "ENVIRONMENT_DISCONNECTED"
+    ));
+
+    first.reconnect()?;
+    assert!(!first.manually_disconnected());
+    let new_disconnect = first.disconnect();
+    tokio::pin!(new_disconnect);
+    assert!(futures_util::poll!(&mut new_disconnect).is_pending());
+    let second_pause = first.current_manual_pause();
+    assert_ne!(first_pause.epoch, second_pause.epoch);
+    first.acknowledge_parked(first_pause.epoch);
+    assert!(!first.current_manual_pause().parked);
+    first.acknowledge_parked(second_pause.epoch);
+    new_disconnect.await?;
+
+    first.store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_pause_during_retry_delay_stays_parked_until_explicit_reconnect() -> TestResult {
+    let (_root, recovery) = fixture().await?;
+    tokio::time::pause();
+
+    let waiting = recovery.wait(&ClientError::Ssh(255));
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(matches!(
+        *recovery.state.borrow(),
+        EnvironmentState::Reconnecting {
+            retry_in_ms: RETRY_DELAY_MS,
+            ..
+        }
+    ));
+
+    let disconnect = recovery.disconnect();
+    tokio::pin!(disconnect);
+    assert!(futures_util::poll!(&mut disconnect).is_pending());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert_eq!(*recovery.state.borrow(), EnvironmentState::Disconnected);
+    disconnect.await?;
+
+    tokio::time::advance(Duration::from_secs(20)).await;
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert_eq!(recovery.attempts().await?, (0, 10));
+
+    recovery.reconnect()?;
+    waiting.await?;
+    assert_eq!(recovery.attempts().await?, (1, 10));
+    tokio::time::resume();
+    recovery.store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn parked_owner_acknowledges_a_new_pause_after_rapid_reconnect_click() -> TestResult {
+    let (_root, recovery) = fixture().await?;
+    let first = recovery.disconnect();
+    tokio::pin!(first);
+    assert!(futures_util::poll!(&mut first).is_pending());
+    let first_epoch = recovery.current_manual_pause().epoch;
+    recovery.acknowledge_parked(first_epoch);
+    first.await?;
+
+    let waiting = recovery.wait_until_resumed();
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+
+    recovery.reconnect()?;
+    let second = recovery.disconnect();
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert_eq!(
+        recovery.current_manual_pause().epoch,
+        first_epoch.wrapping_add(1)
+    );
+    assert!(recovery.current_manual_pause().parked);
+    second.await?;
+
+    recovery.reconnect()?;
+    waiting.await?;
+    recovery.store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn action_required_during_pause_cancels_pause_and_keeps_its_diagnosis() -> TestResult {
+    let (_root, recovery) = fixture().await?;
+    let disconnect = recovery.disconnect();
+    tokio::pin!(disconnect);
+    assert!(futures_util::poll!(&mut disconnect).is_pending());
+
+    recovery.publish(EnvironmentState::ActionRequired {
+        code: "REMOTE_IDENTITY_CHANGED".into(),
+        message: "server identity changed".into(),
+    });
+
+    let error = disconnect
+        .await
+        .err()
+        .ok_or("disconnect hid action-required")?;
+    assert_eq!(error.code(), "REMOTE_IDENTITY_CHANGED");
+    assert!(!recovery.manually_disconnected());
+    assert!(matches!(
+        &*recovery.state.borrow(),
+        EnvironmentState::ActionRequired { code, message }
+            if code == "REMOTE_IDENTITY_CHANGED" && message == "server identity changed"
+    ));
+
     recovery.store.close().await;
     Ok(())
 }

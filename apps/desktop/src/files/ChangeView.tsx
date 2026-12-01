@@ -4,7 +4,13 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChanges } from './patch';
 import './changes.css';
 
-export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
+export const ChangeView = memo(function ChangeView({
+  diff,
+  source,
+}: {
+  diff: string;
+  source: 'agent' | 'command' | 'git';
+}) {
   const { t } = useI18n();
   const [split, setSplit] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -41,13 +47,24 @@ export const ChangeView = memo(function ChangeView({ diff }: { diff: string }) {
   return (
     <section className="change-view" aria-label={t('File changes')}>
       <div className="change-toolbar">
-        <span>
-          {parsed.length
-            ? t('Changed sections')
-            : diff.trim()
-              ? t('Original patch · Split view unavailable')
-              : t('No changes recorded')}
-        </span>
+        <div className="change-summary">
+          <span className={`change-source change-source-${source}`}>
+            {t(
+              source === 'agent'
+                ? 'Agent changes'
+                : source === 'git'
+                  ? 'Git Changes'
+                  : 'Workspace changes during command',
+            )}
+          </span>
+          <span>
+            {parsed.length
+              ? t('Changed sections')
+              : diff.trim()
+                ? t('Original patch · Split view unavailable')
+                : t('No changes recorded')}
+          </span>
+        </div>
         {!!parsed.length && (
           <div className="change-layout" role="group" aria-label={t('Diff layout')}>
             <button aria-pressed={!split} onClick={() => changeLayout(false)}>

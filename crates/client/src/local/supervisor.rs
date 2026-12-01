@@ -28,17 +28,39 @@ impl LocalRuntime {
     }
 
     pub(super) async fn rebuild(&self, old: &Generation, reason: Fault) -> Result<Arc<Generation>> {
-        if self.closed.borrow().is_some() || *self.lease.revoked.borrow() {
-            return Err(
-                Fault::new("SESSION_CLOSED", "session control is no longer available").into(),
-            );
+        if self.temporary {
+            return Err(Fault::new(
+                "SIDE_CHAT_ENDED",
+                "The temporary side chat lost its connection. Reopen it from the parent chat.",
+            )
+            .into());
+        }
+        // The old relay may already have exited and cannot acknowledge a
+        // manual disconnect. Park replacement before retiring the local thread.
+        let mut finished = old.bridge.finished.clone();
+        let mut manual = self.recovery.subscribe_manual_pause();
+        loop {
+            self.ensure_session_control()?;
+            if self.recovery.begin_rebuild()? {
+                break;
+            }
+            if finished.borrow().is_some() || finished.has_changed().is_err() {
+                self.recovery.wait_until_resumed().await?;
+            } else {
+                // The live relay owns the channel and acknowledges its own pause.
+                tokio::select! {
+                    _ = finished.changed() => {},
+                    resumed = manual.wait_for(|pause| !pause.requested) => {
+                        resumed.map_err(|_| ClientError::RemoteResponse)?;
+                    }
+                }
+            }
         }
         {
             let mut intent = self
                 .intent
                 .lock()
                 .map_err(|_| ClientError::RemoteResponse)?;
-            self.recovery.begin_rebuild();
             self.advance_history_revision();
             intent.disconnect();
         }
@@ -83,6 +105,7 @@ impl LocalRuntime {
         };
         loop {
             self.recovery.wait(&error).await?;
+            self.recovery.wait_until_resumed().await?;
             match self.replace(old, full_access).await {
                 Ok((generation, goal)) => {
                     let _summary = self.summary.barrier.lock().await;
@@ -139,34 +162,39 @@ impl LocalRuntime {
     ) -> Result<(Generation, Option<Goal>)> {
         self.remote.recover(false).await?;
         self.recipe.mcp.check(&self.remote).await?;
-        let snapshot = self.store.config_snapshot(&self.remote.server.id).await?;
-        for (key, _) in snapshot
-            .effective
-            .entries()
-            .chain(self.recipe.config.entries())
-        {
-            if matches!(
-                key,
-                crate::config::ConfigKey::Background
-                    | crate::config::ConfigKey::DisconnectGraceSeconds
-                    | crate::config::ConfigKey::ReconnectMaxAttempts
-                    | crate::config::ConfigKey::ExecutionMode
-            ) {
-                continue;
-            }
-            if snapshot.effective.get(key) != self.recipe.config.get(key) {
-                return Err(Fault::new(
-                    "CONFIGURATION_CHANGED",
-                    "execution configuration changed; reopen this session to apply it",
-                )
-                .into());
-            }
-        }
         let mcp = self.recipe.resolve_mcp(&self.binding.environment_id)?;
-        self.remote.synchronize(&self.store).await?;
+        let snapshot = self
+            .remote
+            .synchronize_checked(&self.store, |snapshot| {
+                for (key, _) in snapshot
+                    .effective
+                    .entries()
+                    .chain(self.recipe.config.entries())
+                {
+                    if matches!(
+                        key,
+                        crate::config::ConfigKey::Background
+                            | crate::config::ConfigKey::DisconnectGraceSeconds
+                            | crate::config::ConfigKey::ReconnectMaxAttempts
+                            | crate::config::ConfigKey::ExecutionMode
+                    ) {
+                        continue;
+                    }
+                    if snapshot.effective.get(key) != self.recipe.config.get(key) {
+                        return Err(Fault::new(
+                            "CONFIGURATION_CHANGED",
+                            "execution configuration changed; reopen this session to apply it",
+                        )
+                        .into());
+                    }
+                }
+                Ok(())
+            })
+            .await?;
         let mut recipe = self.recipe.clone();
         recipe.revision = snapshot.revision.saved;
         recipe.config = snapshot.effective;
+        recipe.restore_workspace_read = old.workspace_read_configured;
         let mut generation = recipe
             .open(
                 self.remote.clone(),
@@ -234,6 +262,22 @@ impl LocalRuntime {
         }
         if let Err(error) = submitted {
             if error.code() == "RECOVERY_CANCELLED" {
+                return Ok(());
+            }
+            if error.code() == "ENVIRONMENT_DISCONNECTED" && !error.outcome_is_unknown() {
+                // The manual pause rejected dispatch before turn/start reached
+                // Codex. Preserve the interrupted turn for explicit reattachment.
+                let mut intent = self
+                    .intent
+                    .lock()
+                    .map_err(|_| ClientError::RemoteResponse)?;
+                if intent.episode.is_none()
+                    && intent.pending_message.is_none()
+                    && !intent.is_cancelled(&turn)
+                {
+                    intent.episode = Some(episode);
+                    intent.interrupted = Some(turn);
+                }
                 return Ok(());
             }
             if self

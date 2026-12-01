@@ -274,6 +274,13 @@
 .workspace-dialog .picker-row svg {
   flex-shrink: 0;
 }
+.worktree-name {
+  margin-top: 12px;
+}
+.worktree-hint {
+  margin: 6px 0;
+  font-size: 11px;
+}
 
 .file-tree {
   position: relative;

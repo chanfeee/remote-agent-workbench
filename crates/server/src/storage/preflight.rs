@@ -87,16 +87,24 @@ pub(super) fn guard_legacy_wal(
     }
 }
 
-pub(crate) fn dotlock_hint(database: &Path, error: &sqlx::Error) -> Option<String> {
+pub(super) fn dotlock_directory(database: &Path, error: &sqlx::Error) -> Option<PathBuf> {
     const SQLITE_BUSY: i32 = 5;
     let code = error.as_database_error()?.code()?.parse::<i32>().ok()?;
     if code & 0xff != SQLITE_BUSY {
         return None;
     }
     let lock_dir = sidecar(database, ".lock");
-    fs::symlink_metadata(&lock_dir).ok()?.is_dir().then(|| {
-        format!("; lock directory {lock_dir:?} exists; use rmdir only after confirming no process is using the database on any node")
-    })
+    fs::symlink_metadata(&lock_dir)
+        .ok()?
+        .is_dir()
+        .then_some(lock_dir)
+}
+
+pub(crate) fn dotlock_hint(database: &Path, error: &sqlx::Error) -> Option<String> {
+    let lock_dir = dotlock_directory(database, error)?;
+    Some(format!(
+        "; lock directory {lock_dir:?} exists; use rmdir only after confirming no process is using the database on any node"
+    ))
 }
 
 pub(crate) fn sqlite_fault(
