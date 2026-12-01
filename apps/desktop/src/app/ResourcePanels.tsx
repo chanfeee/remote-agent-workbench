@@ -4,13 +4,13 @@ import { visibleIn } from '../files/context';
 import EditorPane from '../files/Editor';
 import type { useFileActions } from '../files/useFileActions';
 import type { useFiles } from '../files/useFiles';
-import { TerminalPanel } from '../terminal/TerminalPanel';
 import type { useTerminals } from '../terminal/useTerminals';
 import { ResizeHandle } from '../ui/ResizeHandle';
 import { IconButton } from '../ui/controls';
 import styles from './App.module.css';
 import type { useApplication } from './useApplication';
 import type { useNavigation } from './useNavigation';
+
 interface Props {
   app: Pick<ReturnType<typeof useApplication>, 'preferences' | 'report' | 'changePreferences' | 'dark' | 'setError'>;
   nav: Pick<ReturnType<typeof useNavigation>, 'fileContext' | 'workspace' | 'target' | 'serverHome'>;
@@ -32,7 +32,7 @@ interface Props {
   fileActions: Pick<ReturnType<typeof useFileActions>, 'save' | 'close'>;
   terminals: Pick<
     ReturnType<typeof useTerminals>,
-    'tabs' | 'selected' | 'select' | 'open' | 'close' | 'ended' | 'reconnect' | 'rename'
+    'tabs' | 'TerminalPanel' | 'selected' | 'select' | 'open' | 'close' | 'ended' | 'reconnect' | 'rename'
   >;
 }
 export function hasEditorContent(nav: Props['nav'], files: Props['files']) {
@@ -114,6 +114,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
 export function TerminalArea({ app, nav, terminals }: Pick<Props, 'app' | 'nav' | 'terminals'>) {
   const { t } = useI18n();
   const prefs = app.preferences;
+  const { TerminalPanel } = terminals;
   const run = (promise: Promise<unknown>) => void promise.catch(app.report);
   const server = nav.workspace?.server ?? nav.target?.server ?? nav.serverHome?.name ?? null;
   const target = nav.fileContext ?? (server ? { server } : null);
@@ -138,25 +139,27 @@ export function TerminalArea({ app, nav, terminals }: Pick<Props, 'app' | 'nav' 
           minHeight: 100,
         }}
       >
-        <TerminalPanel
-          tabs={terminals.tabs}
-          visible={visible}
-          server={server}
-          selected={server ? (terminals.selected[server] ?? null) : null}
-          dark={app.dark}
-          onSelect={(id) => {
-            if (server) terminals.select(server, id);
-          }}
-          onNew={() => {
-            if (target) run(terminals.open(target, true));
-          }}
-          onClose={(id) => run(terminals.close(id))}
-          onReconnect={(tab) => run(terminals.reconnect(tab))}
-          onRename={terminals.rename}
-          onHide={() => app.changePreferences({ terminal_visible: false })}
-          onEnded={terminals.ended}
-          report={app.report}
-        />
+        {TerminalPanel && (
+          <TerminalPanel
+            tabs={terminals.tabs}
+            visible={visible}
+            server={server}
+            selected={server ? (terminals.selected[server] ?? null) : null}
+            dark={app.dark}
+            onSelect={(id) => {
+              if (server) terminals.select(server, id);
+            }}
+            onNew={() => {
+              if (target) run(terminals.open(target, true));
+            }}
+            onClose={(id) => run(terminals.close(id))}
+            onReconnect={(tab) => run(terminals.reconnect(tab))}
+            onRename={terminals.rename}
+            onHide={() => app.changePreferences({ terminal_visible: false })}
+            onEnded={terminals.ended}
+            report={app.report}
+          />
+        )}
       </div>
     </div>
   );
