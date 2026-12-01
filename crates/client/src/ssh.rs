@@ -25,6 +25,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+pub(crate) use diagnostics::{startup_fault_message, startup_stderr_summary};
 pub(crate) use process::{Reader, SshProcess, Writer};
 
 pub(crate) const SYNC_PATH: &str = include_str!("ssh/sync_path.sh");

@@ -7,7 +7,8 @@ use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, ErrorKind, Read, Seek, SeekFrom},
+    io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -16,6 +17,10 @@ use tokio::{
     net::{UnixListener, UnixStream},
     process::Command,
 };
+use uuid::Uuid;
+
+const STARTUP_ID_ENV: &str = "REMOTE_CODEX_SERVICE_STARTUP_ID";
+const STARTUP_LOG_BYTES: u64 = 8192;
 
 #[derive(Parser)]
 #[command(version)]
@@ -48,11 +53,20 @@ enum Action {
 async fn main() -> std::process::ExitCode {
     let args = Args::parse();
     let json = matches!(args.command, Action::Ensure { json: true });
+    let startup_id = matches!(args.command, Action::Serve)
+        .then(|| std::env::var(STARTUP_ID_ENV).ok()?.parse::<Uuid>().ok())
+        .flatten();
     match run(args).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             if json {
                 print_status(&remote_codex_protocol::ServiceStart::Failed(error));
+            } else if let Some(startup_id) = startup_id {
+                eprintln!(
+                    "{}{}",
+                    startup_log_prefix(startup_id),
+                    serde_json::json!(error)
+                );
             } else {
                 eprintln!("remote-codex-server: {} [{}]", error.message, error.code);
             }
@@ -135,46 +149,79 @@ async fn run(args: Args) -> Result<()> {
             };
             let log_path = root.join("service.log");
             paths::file(&log_path)?;
-            let mut log = OpenOptions::new()
+            let mut history = OpenOptions::new()
                 .append(true)
                 .open(&log_path)
                 .map_err(|_| fault("cannot open service log for appending"))?;
-            let offset = log
-                .seek(SeekFrom::End(0))
-                .map_err(|_| fault("cannot seek to the end of the service log"))?;
             let executable =
                 std::env::current_exe().map_err(|_| fault("cannot locate service executable"))?;
+            let startup_id = Uuid::new_v4();
+            let log_directory = root.join("startup-logs");
+            paths::private(&log_directory)?;
+            let log_path = log_directory.join(format!("{startup_id}.log"));
+            let log = OpenOptions::new()
+                .append(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&log_path)
+                .map_err(|error| fault(&format!("cannot create private startup log: {error}")))?;
+            let stdout = log
+                .try_clone()
+                .map_err(|error| fault(&format!("cannot open startup log for stdout: {error}")))?;
+            let log_location = format!("Startup log on the SSH host: {log_path:?}.");
+            writeln!(history, "remote-codex-server: {log_location}")
+                .map_err(|error| fault(&format!("cannot record startup log location: {error}")))?;
             let mut child = Command::new(executable)
                 .arg("--state")
                 .arg(&root)
                 .arg("serve")
+                .env(STARTUP_ID_ENV, startup_id.to_string())
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
+                .stdout(stdout)
                 .stderr(log)
                 .process_group(0)
                 .spawn()
-                .map_err(|_| fault("cannot launch remote service"))?;
+                .map_err(|error| {
+                    fault(&format!(
+                        "cannot launch remote service: {error}. {log_location}"
+                    ))
+                })?;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
             loop {
-                if installation::ready(&socket, identity.as_deref(), &build).await? {
+                let ready = installation::ready(&socket, identity.as_deref(), &build)
+                    .await
+                    .map_err(|mut error| {
+                        error.message.push_str(&format!(
+                            "\nserve exit status was not observed. {log_location}"
+                        ));
+                        error
+                    })?;
+                if ready {
                     if json {
                         print_status(&ServiceStart::Ready);
                     }
                     return Ok(());
                 }
-                if child
-                    .try_wait()
-                    .map_err(|_| fault("cannot inspect service process"))?
-                    .is_some()
-                {
-                    return Err(startup_fault(&log_path, offset).unwrap_or_else(|error| {
-                        fault(&format!(
-                            "remote service failed to start (cannot read service log: {error})"
-                        ))
-                    }));
+                if let Some(status) = child.try_wait().map_err(|error| {
+                    fault(&format!(
+                        "cannot inspect service process: {error}. {log_location}"
+                    ))
+                })? {
+                    let mut failure =
+                        startup_fault(&log_path, startup_id).unwrap_or_else(|error| {
+                            fault(&format!(
+                                "remote service failed to start (cannot read service log: {error})"
+                            ))
+                        });
+                    failure
+                        .message
+                        .push_str(&format!("\nserve: {status}. {log_location}"));
+                    return Err(failure);
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(fault("remote service startup timed out"));
+                    return Err(fault(&format!(
+                        "remote service startup timed out. serve exit status was not observed. {log_location}"
+                    )));
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -200,40 +247,27 @@ async fn run(args: Args) -> Result<()> {
     }
 }
 
-fn startup_fault(log_path: &Path, offset: u64) -> io::Result<Fault> {
+fn startup_log_prefix(startup_id: Uuid) -> String {
+    format!("remote-codex-server startup {startup_id}: ")
+}
+
+fn startup_fault(log_path: &Path, startup_id: Uuid) -> io::Result<Fault> {
     let mut log = File::open(log_path)?;
-    let start = offset.min(log.metadata()?.len());
+    // Keep the full per-attempt log private on the host. Only the bounded
+    // structured failure is needed in the startup response.
+    let end = log.metadata()?.len();
+    let start = end.saturating_sub(STARTUP_LOG_BYTES);
     log.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
-    log.take(8192).read_to_end(&mut bytes)?;
+    log.take(end - start).read_to_end(&mut bytes)?;
     let detail = String::from_utf8_lossy(&bytes);
-    for line in detail.lines().rev() {
-        if let Some(body) = line.strip_prefix("remote-codex-server: ")
-            && let Some((message, code)) = body
-                .strip_suffix(']')
-                .and_then(|body| body.rsplit_once(" ["))
-            && !message.is_empty()
-            && !code.is_empty()
-            && code
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-        {
-            return Ok(Fault::new(code, message));
-        }
-    }
-    let snippet: String = detail
-        .split(|character: char| character.is_whitespace() || character.is_control())
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(240)
-        .collect();
-    Ok(if snippet.is_empty() {
-        fault("remote service failed to start")
-    } else {
-        fault(&format!("remote service failed to start ({snippet})"))
-    })
+    let prefix = startup_log_prefix(startup_id);
+    Ok(detail
+        .lines()
+        .rev()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .find_map(|payload| serde_json::from_str(payload).ok())
+        .unwrap_or_else(|| fault("remote service failed to start")))
 }
 
 async fn relay_stream(
@@ -280,43 +314,46 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let root = tempfile::tempdir()?;
         let log = root.path().join("service.log");
-        let old = "remote-codex-server: stale failure [SERVICE_UPDATE_BUSY]\n";
-        let offset = old.len() as u64;
+        let startup_id = Uuid::new_v4();
+        let prefix = startup_log_prefix(startup_id);
+        let other_prefix = startup_log_prefix(Uuid::new_v4());
+        std::fs::write(&log, b"")?;
+        assert_eq!(
+            startup_fault(&log, startup_id)?.message,
+            "remote service failed to start"
+        );
+        std::fs::write(&log, b"fixture-unlabeled-secret")?;
+        assert_eq!(
+            startup_fault(&log, startup_id)?.message,
+            "remote service failed to start"
+        );
 
-        std::fs::write(&log, old)?;
-        assert_eq!(
-            startup_fault(&log, offset)?.message,
-            "remote service failed to start"
-        );
-        std::fs::write(&log, b"log truncated")?;
-        assert_eq!(
-            startup_fault(&log, offset)?.message,
-            "remote service failed to start"
-        );
+        let child_failure = Fault::new("STORAGE_ERROR", "final fault\nwith [detail]");
+        std::fs::write(
+            &log,
+            format!(
+                "{}\n{prefix}{}\n{other_prefix}{}\n",
+                " ".repeat(8192),
+                serde_json::json!(child_failure),
+                serde_json::json!(fault("concurrent startup failure"))
+            ),
+        )?;
+        let error = startup_fault(&log, startup_id)?;
+        assert_eq!(error.code, child_failure.code);
+        assert_eq!(error.message, child_failure.message);
 
         std::fs::write(
             &log,
             format!(
-                "{old}\tfixture diagnostic\n\x07second line\x00\n{}remote-codex-server: outside read limit [STORAGE_ERROR]\n",
+                "{prefix}{}\n{}\nfixture-unlabeled-secret\n",
+                serde_json::json!(child_failure),
                 " ".repeat(8192)
             ),
         )?;
-        let error = startup_fault(&log, offset)?;
-        assert_eq!(error.code, "SERVICE_ERROR");
         assert_eq!(
-            error.message,
-            "remote service failed to start (fixture diagnostic second line)"
+            startup_fault(&log, startup_id)?.message,
+            "remote service failed to start"
         );
-
-        std::fs::write(
-            &log,
-            format!(
-                "{old}remote-codex-server: first [STORAGE_ERROR]\nremote-codex-server: last [detail] [SERVICE_UPDATE_BUSY]\ntrailing diagnostic\n"
-            ),
-        )?;
-        let error = startup_fault(&log, offset)?;
-        assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
-        assert_eq!(error.message, "last [detail]");
         Ok(())
     }
 
