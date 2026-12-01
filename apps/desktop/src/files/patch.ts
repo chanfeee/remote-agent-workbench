@@ -22,6 +22,7 @@ interface PatchHunk {
   unified: PatchRow[];
   // Context rows are shared; a contiguous run of changes only needs its bounds in unified.
   splitBlocks: (PatchRow | PatchChangeBlock)[];
+  splitRowCount: number;
 }
 
 export function mapPatchRows<T>(
@@ -32,10 +33,12 @@ export function mapPatchRows<T>(
   const { unified, splitBlocks } = hunk;
   if (!split) return unified.map((row, index) => render(row.before, row.after, row.changed, index));
 
-  const result: T[] = [];
+  const result = new Array<T>(hunk.splitRowCount);
+  let rowIndex = 0;
   for (const block of splitBlocks) {
     if ('changed' in block) {
-      result.push(render(block.before, block.after, false, result.length));
+      result[rowIndex] = render(block.before, block.after, false, rowIndex);
+      rowIndex++;
       continue;
     }
     const { start, beforeCount, afterCount, interleaved } = block;
@@ -49,14 +52,13 @@ export function mapPatchRows<T>(
         if (index < beforeCount) while (!unified[before].before) before++;
         if (index < afterCount) while (!unified[after].after) after++;
       }
-      result.push(
-        render(
-          index < beforeCount ? unified[before++].before : undefined,
-          index < afterCount ? unified[after++].after : undefined,
-          true,
-          result.length,
-        ),
+      result[rowIndex] = render(
+        index < beforeCount ? unified[before++].before : undefined,
+        index < afterCount ? unified[after++].after : undefined,
+        true,
+        rowIndex,
       );
+      rowIndex++;
     }
   }
   return result;
@@ -70,6 +72,7 @@ export function parseChanges(text: string): PatchHunk[] {
       let noNewline = false;
       const unified: PatchRow[] = [];
       const splitBlocks: PatchHunk['splitBlocks'] = [];
+      let splitRowCount = 0;
       let change: PatchChangeBlock | undefined;
       for (const line of hunk.lines) {
         switch (line[0]) {
@@ -97,6 +100,7 @@ export function parseChanges(text: string): PatchHunk[] {
             const row = { before: { number: before++, text }, after: { number: after++, text }, changed: false };
             unified.push(row);
             splitBlocks.push(row);
+            splitRowCount += 1 + (change ? Math.max(change.beforeCount, change.afterCount) : 0);
             change = undefined;
             break;
           }
@@ -107,6 +111,7 @@ export function parseChanges(text: string): PatchHunk[] {
             throw new Error('Unsupported patch line');
         }
       }
+      if (change) splitRowCount += Math.max(change.beforeCount, change.afterCount);
       const previous = file.hunks[index - 1];
       const omitted =
         hunk.oldStart > (previous ? previous.oldStart + previous.oldLines : 1) ||
@@ -117,6 +122,7 @@ export function parseChanges(text: string): PatchHunk[] {
         noNewline,
         unified,
         splitBlocks,
+        splitRowCount,
       };
     }),
   );
