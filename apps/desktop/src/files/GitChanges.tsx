@@ -36,7 +36,7 @@ function GitPatch({
     <div className="workspace-git-patch">
       {!status.includes('D') && <button onClick={() => onOpen(path)}>{t('Open file')}</button>}
       <ErrorText message={page.error} />
-      {page.items.length > 0 && <ChangeView diff={page.items.join('')} />}
+      {page.items.length > 0 && <ChangeView diff={page.items.join('')} source="git" />}
       {page.loading && <p role="status">{t('Loading Git diff…')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>

@@ -16,6 +16,26 @@
   color: var(--muted);
   border-bottom: 1px solid var(--border);
 }
+.change-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.change-source {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 10px;
+}
+.change-source-agent {
+  background: var(--surface);
+}
+.change-source-git {
+  background: var(--selected);
+}
 .change-layout {
   display: flex;
   gap: 2px;

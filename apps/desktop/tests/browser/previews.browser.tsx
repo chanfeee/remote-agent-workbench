@@ -157,7 +157,7 @@ it('switches a valid diff between split and unified and falls back for an invali
     return (
       <>
         <button onClick={() => setDiff('fixture invalid patch')}>Show invalid patch</button>
-        <ChangeView diff={diff} />
+        <ChangeView diff={diff} source="agent" />
       </>
     );
   }

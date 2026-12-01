@@ -117,3 +117,13 @@ button.tool-heading:hover {
   overflow-wrap: anywhere;
   text-align: left;
 }
+.tool-changes {
+  display: grid;
+  gap: 3px;
+  margin: 4px 8px 8px;
+}
+.tool-changes .diff-link {
+  min-height: 30px;
+  padding: 5px 8px;
+  color: var(--text);
+}

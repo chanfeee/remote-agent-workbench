@@ -75,7 +75,7 @@ export default function EditorPane({
         onWindow={onWindow}
       />
       {diff ? (
-        <ChangeView diff={diff.diff} />
+        <ChangeView diff={diff.diff} source="agent" />
       ) : active?.status === 'loading' ? (
         <EditorSkeleton />
       ) : active?.status === 'failed' ? (

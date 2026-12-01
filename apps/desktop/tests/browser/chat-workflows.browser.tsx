@@ -289,7 +289,7 @@ it('loads tool output only on expansion and retries an unsuccessful paginated re
   await expect.element(page.getByRole('region', { name: 'Tool output' })).not.toBeInTheDocument();
 });
 
-it('opens mock tool links, routes both change controls to the sidebar action, and collapses details', async () => {
+it('shows file changes directly in the conversation and routes them to the sidebar action', async () => {
   const diff = { path: 'fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after\n' };
   const select = vi.fn();
   render(
@@ -309,17 +309,19 @@ it('opens mock tool links, routes both change controls to the sidebar action, an
     />,
   );
   const tool = page.getByRole('button', { name: /^Fixture result/ });
-  await tool.click();
-  await page.getByRole('link', { name: 'Fixture reference' }).click();
-  expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.invalid/reference');
   const file = page.getByRole('button', { name: 'fixture.rs' });
+  await expect.element(file).toBeVisible();
   await file.click();
+  expect(select.mock.calls).toEqual([[diff]]);
   await file.click({ button: 'right' });
   await expect.element(page.getByRole('menuitem', { name: 'Open in New Window' })).not.toBeInTheDocument();
   await page.getByRole('menuitem', { name: 'View changes' }).click();
   expect(select.mock.calls).toEqual([[diff], [diff]]);
   await tool.click();
-  await expect.element(file).not.toBeInTheDocument();
+  await page.getByRole('link', { name: 'Fixture reference' }).click();
+  expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.invalid/reference');
+  await tool.click();
+  await expect.element(file).toBeVisible();
 });
 
 it('opens the mocked MCP authorization URL and submits the user acknowledgement', async () => {

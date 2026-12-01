@@ -307,7 +307,7 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
       changes: [{ path: 'src/fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after' }],
     },
   });
-  await page.getByRole('button', { name: /^Fixture changes/ }).click();
+  await expect.element(page.getByRole('button', { name: /^Fixture changes/ })).not.toBeInTheDocument();
   await page.getByRole('button', { name: 'src/fixture.rs' }).click();
   const sidebar = page.getByRole('complementary', { name: 'Editor sidebar' });
   await expect.element(sidebar.getByRole('region', { name: 'File changes' })).toBeVisible();

@@ -35,9 +35,7 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
   await expect(row('command').$('.tool-status')).toHaveText('Done');
   await edgeScrollbar('[data-tool-id="command"] section:last-child pre', 'y');
   await command.click();
-  await row('patch').$('.tool-heading').click();
   await sidebarDiff(setTheme);
-  await row('patch').$('.tool-heading').click();
   await row('search').$('.tool-heading').click();
   // Observe the existing external-link IPC boundary without launching a browser.
   await browser.execute(() => {
@@ -86,6 +84,7 @@ async function sidebarDiff(setTheme: (theme: 'light' | 'dark') => Promise<unknow
   const sidebar = $('aside[aria-label="Editor sidebar"]');
   await $('button.diff-link=src/main.rs').click();
   await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('main.rs'));
+  await expect(sidebar.$('.change-source')).toHaveText('Agent changes');
   await expect(sidebar.$('.change-scroll')).toHaveAttribute('data-layout', 'unified');
   await sidebar.$('button=Split').click();
   await expect(sidebar.$('.change-scroll')).toHaveAttribute('data-layout', 'split');

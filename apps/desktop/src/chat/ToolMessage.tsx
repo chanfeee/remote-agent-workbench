@@ -46,9 +46,7 @@ export const ToolMessage = memo(function ToolMessage({
   const title = tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title);
   const status = statuses[tool.status];
   const Icon = kind.icon;
-  const hasDetails = Boolean(
-    tool.input?.trim() || tool.output.trim() || tool.output_source || tool.changes.length || tool.links?.length,
-  );
+  const hasDetails = Boolean(tool.input?.trim() || tool.output.trim() || tool.output_source || tool.links?.length);
   const heading = (
     <>
       <Icon size={14} aria-hidden="true" />
@@ -120,11 +118,15 @@ export const ToolMessage = memo(function ToolMessage({
             report={report}
             onOpenFile={onOpenFile}
           />
+        </div>
+      )}
+      {tool.changes.length > 0 && (
+        <div className="tool-changes" role="group" aria-label={t('File changes')}>
           {tool.changes.map((change) => (
             <RowMenu key={change.path} items={[{ label: t('View changes'), action: () => onDiff(change) }]}>
               <button className="diff-link" onClick={() => onDiff(change)}>
-                <FileDiff size={14} />
-                {change.path}
+                <FileDiff size={14} aria-hidden="true" />
+                <span>{change.path}</span>
               </button>
             </RowMenu>
           ))}

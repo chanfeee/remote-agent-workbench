@@ -39,6 +39,8 @@ export const files = {
   'Remote files': '远程文件',
   'Move to': '移至',
   Files: '文件',
+  'Git Changes': 'Git 更改',
+  'Agent changes': 'Agent 更改',
   'New file': '新建文件',
   'Refresh files': '刷新文件',
   'Choose a server or workspace': '选择服务器或工作区',
