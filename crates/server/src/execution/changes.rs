@@ -114,7 +114,7 @@ impl CommandWindow {
         }
         let changes = self
             .workspace
-            .read(move |root| Some(before.changes(&Snapshot::capture(root)?)))
+            .read(move |_| Some(before.changes(&before.recapture()?)))
             .await?;
         if changes.is_empty() || !self.exclusive.load(Ordering::Acquire) {
             return None;

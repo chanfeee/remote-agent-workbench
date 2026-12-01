@@ -6,22 +6,29 @@ use cap_std::fs::{Dir, MetadataExt};
 use remote_codex_protocol::transfer::RootIdentity;
 use std::{
     collections::BTreeSet,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::Read,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
-pub(super) struct CapturedFile {
-    pub(super) text: String,
-    pub(super) stamp: Stamp,
+struct Directory {
+    stamp: Stamp,
+    entries: Vec<(OsString, Entry)>,
+}
+
+enum Entry {
+    Directory(Directory),
+    File(Stamp),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Stamp {
+struct Stamp {
     device: u64,
     inode: u64,
+    mode: u32,
     length: u64,
     modified: (i64, i64),
     changed: (i64, i64),
@@ -32,6 +39,7 @@ impl Stamp {
         Self {
             device: metadata.dev(),
             inode: metadata.ino(),
+            mode: metadata.mode(),
             length: metadata.len(),
             modified: (metadata.mtime(), metadata.mtime_nsec()),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
@@ -41,12 +49,13 @@ impl Stamp {
 
 struct Scan<'a> {
     snapshot: &'a mut Snapshot,
+    previous: Option<&'a Snapshot>,
     started: Instant,
     visited: usize,
     read_bytes: usize,
 }
 
-pub(super) fn capture(root: &Path) -> Option<Snapshot> {
+pub(super) fn capture(root: &Path, previous: Option<&Snapshot>) -> Option<Snapshot> {
     let started = Instant::now();
     if !root.is_absolute() {
         return None;
@@ -68,22 +77,20 @@ pub(super) fn capture(root: &Path) -> Option<Snapshot> {
         identity,
         files: Default::default(),
         opaque: Default::default(),
-        directories: [(PathBuf::new(), root_stamp)].into_iter().collect(),
     };
     let mut scan = Scan {
         snapshot: &mut snapshot,
+        previous,
         started,
         visited: 0,
         read_bytes: 0,
     };
-    if !walk(&dir, Path::new(""), 0, &mut scan) {
-        return None;
-    }
+    let tree = walk(&dir, Path::new(""), 0, root_stamp, &mut scan)?;
     if !verify_snapshot(
         &dir,
         &scan.snapshot.root,
         &scan.snapshot.identity,
-        scan.snapshot,
+        &tree,
         scan.started,
     ) {
         return None;
@@ -91,21 +98,31 @@ pub(super) fn capture(root: &Path) -> Option<Snapshot> {
     Some(snapshot)
 }
 
-fn walk(dir: &Dir, prefix: &Path, depth: usize, scan: &mut Scan<'_>) -> bool {
+fn walk(
+    dir: &Dir,
+    prefix: &Path,
+    depth: usize,
+    stamp: Stamp,
+    scan: &mut Scan<'_>,
+) -> Option<Directory> {
+    let mut tree = Directory {
+        stamp,
+        entries: Vec::new(),
+    };
     let entries = match dir.entries() {
         Ok(entries) => entries,
         Err(_) => {
             scan.snapshot.opaque.insert(prefix.to_owned());
-            return true;
+            return Some(tree);
         }
     };
     for entry in entries {
         if over_budget(scan) {
-            return false;
+            return None;
         }
         scan.visited += 1;
         if scan.visited > MAX_ENTRIES {
-            return false;
+            return None;
         }
         let entry = match entry {
             Ok(entry) => entry,
@@ -159,26 +176,22 @@ fn walk(dir: &Dir, prefix: &Path, depth: usize, scan: &mut Scan<'_>) -> bool {
                     continue;
                 }
             };
-            scan.snapshot.directories.insert(path.clone(), stamp);
-            if !walk(&child, &path, depth + 1, scan) {
-                return false;
-            }
+            let child_tree = walk(&child, &path, depth + 1, stamp, scan)?;
+            tree.entries.push((name, Entry::Directory(child_tree)));
             continue;
         }
         if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
             scan.snapshot.opaque.insert(path);
             continue;
         }
-        let Ok(length) = usize::try_from(metadata.len()) else {
-            return false;
-        };
+        let length = usize::try_from(metadata.len()).ok()?;
         if scan.snapshot.files.len() >= MAX_FILES
             || scan.read_bytes.saturating_add(length) > MAX_SNAPSHOT_BYTES
         {
-            return false;
+            return None;
         }
         scan.read_bytes = scan.read_bytes.saturating_add(length);
-        let file = match io::open_file_nofollow(dir, &name) {
+        let mut file = match io::open_file_nofollow(dir, &name) {
             Ok(file) => file,
             Err(_) => {
                 scan.snapshot.opaque.insert(path);
@@ -197,12 +210,10 @@ fn walk(dir: &Dir, prefix: &Path, depth: usize, scan: &mut Scan<'_>) -> bool {
             continue;
         }
         let mut bytes = Vec::with_capacity(length);
-        let read_result = file.try_clone().and_then(|mut reader| {
-            reader
-                .by_ref()
-                .take(metadata.len() + 1)
-                .read_to_end(&mut bytes)
-        });
+        let read_result = file
+            .by_ref()
+            .take(metadata.len() + 1)
+            .read_to_end(&mut bytes);
         let after = file.metadata().ok().map(|metadata| Stamp::from(&metadata));
         let current = dir
             .symlink_metadata(name_text)
@@ -216,35 +227,39 @@ fn walk(dir: &Dir, prefix: &Path, depth: usize, scan: &mut Scan<'_>) -> bool {
             scan.snapshot.opaque.insert(path);
             continue;
         }
-        let Ok(text) = String::from_utf8(bytes) else {
+        let Some(text) = snapshot_text(
+            bytes,
+            scan.previous.and_then(|previous| previous.files.get(&path)),
+        ) else {
             scan.snapshot.opaque.insert(path);
             continue;
         };
-        if text.contains('\0')
-            || text
-                .chars()
-                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-            || sensitive_content(&text)
-        {
-            scan.snapshot.opaque.insert(path);
-            continue;
-        }
-        scan.snapshot.files.insert(
-            path,
-            CapturedFile {
-                text,
-                stamp: before,
-            },
-        );
+        scan.snapshot.files.insert(path, text);
+        tree.entries.push((name, Entry::File(before)));
     }
-    true
+    Some(tree)
+}
+
+fn snapshot_text(bytes: Vec<u8>, previous: Option<&Arc<String>>) -> Option<Arc<String>> {
+    // Stamps can miss changes on filesystems with coarse timestamps. Only an
+    // exact match to freshly read bytes can reuse the previous content checks.
+    if let Some(text) = previous.filter(|text| text.as_bytes() == bytes.as_slice()) {
+        return Some(Arc::clone(text));
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.contains('\0')
+        && !text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        && !sensitive_content(&text))
+    .then(|| Arc::new(text))
 }
 
 fn verify_snapshot(
     root_dir: &Dir,
     root: &Path,
     identity: &RootIdentity,
-    snapshot: &Snapshot,
+    tree: &Directory,
     started: Instant,
 ) -> bool {
     if started.elapsed() >= MAX_SCAN_TIME
@@ -260,65 +275,47 @@ fn verify_snapshot(
         Ok(dir) if directory_identity(&dir).ok().as_ref() == Some(identity) => dir,
         _ => return false,
     };
-    for (relative, expected) in &snapshot.directories {
+    verify_directory(&live_root, tree, started)
+}
+
+fn verify_directory(dir: &Dir, tree: &Directory, started: Instant) -> bool {
+    let matches_stamp = || {
+        dir.dir_metadata()
+            .ok()
+            .map(|metadata| Stamp::from(&metadata))
+            == Some(tree.stamp)
+    };
+    if started.elapsed() >= MAX_SCAN_TIME || !matches_stamp() {
+        return false;
+    }
+    // A pinned directory handle can survive a rename. Recheck the parent
+    // after its children so a change to their names invalidates the capture.
+    for (name, entry) in &tree.entries {
         if started.elapsed() >= MAX_SCAN_TIME {
             return false;
         }
-        let Some(dir) = open_dir_relative(&live_root, relative) else {
-            return false;
+        let matches_entry = match entry {
+            Entry::Directory(child) => io::open_dir_nofollow(dir, name)
+                .is_ok_and(|opened| verify_directory(&opened, child, started)),
+            Entry::File(stamp) => verify_file(dir, name, *stamp),
         };
-        if dir
-            .dir_metadata()
-            .ok()
-            .map(|metadata| Stamp::from(&metadata))
-            != Some(*expected)
-        {
+        if !matches_entry {
             return false;
         }
     }
-    for (relative, file) in &snapshot.files {
-        if started.elapsed() >= MAX_SCAN_TIME {
-            return false;
-        }
-        let Some((parent, name)) = open_parent(&live_root, relative) else {
-            return false;
-        };
-        let actual = parent.symlink_metadata(&name).ok();
-        if actual.as_ref().map(Stamp::from) != Some(file.stamp)
-            || !actual.is_some_and(|meta| meta.is_file())
-        {
-            return false;
-        }
-        let opened = match io::open_file_nofollow(&parent, &name) {
-            Ok(file) => file,
-            Err(_) => return false,
-        };
-        if opened
-            .metadata()
-            .ok()
-            .map(|metadata| Stamp::from(&metadata))
-            != Some(file.stamp)
-        {
-            return false;
-        }
-    }
-    started.elapsed() < MAX_SCAN_TIME
+    matches_stamp() && started.elapsed() < MAX_SCAN_TIME
 }
 
-fn open_dir_relative(root: &Dir, relative: &Path) -> Option<Dir> {
-    let mut dir = root.try_clone().ok()?;
-    for component in relative.components() {
-        let Component::Normal(name) = component else {
-            return None;
-        };
-        dir = io::open_dir_nofollow(&dir, name).ok()?;
+fn verify_file(dir: &Dir, name: &OsStr, stamp: Stamp) -> bool {
+    if !dir
+        .symlink_metadata(name)
+        .is_ok_and(|meta| meta.is_file() && Stamp::from(&meta) == stamp)
+    {
+        return false;
     }
-    Some(dir)
-}
-
-fn open_parent(root: &Dir, relative: &Path) -> Option<(Dir, OsString)> {
-    let name = relative.file_name()?.to_owned();
-    Some((open_dir_relative(root, relative.parent()?)?, name))
+    io::open_file_nofollow(dir, name)
+        .and_then(|file| file.metadata())
+        .is_ok_and(|meta| Stamp::from(&meta) == stamp)
 }
 
 fn over_budget(scan: &Scan<'_>) -> bool {
@@ -472,4 +469,51 @@ fn credential_assignment(line: &str, marker: &str) -> bool {
                 && value.chars().any(|ch| ch.is_ascii_alphabetic())
                 && value.chars().any(|ch| ch.is_ascii_digit())
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    #[test]
+    fn verification_rejects_directory_replacement_permissions_and_symlinks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("workspace");
+        let nested = root.join("nested");
+        let detached = temp.path().join("detached");
+        fs::create_dir_all(&nested)?;
+        let dir = Dir::open_ambient_dir(&root, cap_std::ambient_authority())?;
+        let name = OsStr::new("nested");
+        let original = io::open_dir_nofollow(&dir, name)?;
+        let mut tree = Directory {
+            stamp: Stamp::from(&dir.dir_metadata()?),
+            entries: vec![(
+                name.to_owned(),
+                Entry::Directory(Directory {
+                    stamp: Stamp::from(&original.dir_metadata()?),
+                    entries: Vec::new(),
+                }),
+            )],
+        };
+        assert!(verify_directory(&dir, &tree, Instant::now()));
+        let permissions = fs::metadata(&nested)?.permissions();
+        fs::set_permissions(
+            &nested,
+            fs::Permissions::from_mode(permissions.mode() ^ 0o100),
+        )?;
+        assert!(!verify_directory(&dir, &tree, Instant::now()));
+        fs::set_permissions(&nested, permissions)?;
+        fs::rename(&nested, &detached)?;
+        fs::create_dir(&nested)?;
+        // Isolate the child checks from the root's own mutation checks.
+        tree.stamp = Stamp::from(&dir.dir_metadata()?);
+        assert!(!verify_directory(&dir, &tree, Instant::now()));
+        fs::remove_dir(&nested)?;
+        symlink(&detached, &nested)?;
+        tree.stamp = Stamp::from(&dir.dir_metadata()?);
+        assert!(!verify_directory(&dir, &tree, Instant::now()));
+        Ok(())
+    }
 }

@@ -8,6 +8,7 @@ use remote_codex_protocol::{MAX_FRAME, transfer::RootIdentity};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -29,9 +30,8 @@ const CONTEXT_LINES: usize = 3;
 pub(super) struct Snapshot {
     root: PathBuf,
     identity: RootIdentity,
-    files: BTreeMap<PathBuf, scan::CapturedFile>,
+    files: BTreeMap<PathBuf, Arc<String>>,
     opaque: BTreeSet<PathBuf>,
-    directories: BTreeMap<PathBuf, scan::Stamp>,
 }
 
 impl Snapshot {
@@ -39,7 +39,11 @@ impl Snapshot {
     /// Any traversal budget or consistency failure makes the whole snapshot
     /// unavailable so it cannot be mistaken for a complete before/after view.
     pub(super) fn capture(root: &Path) -> Option<Self> {
-        scan::capture(root)
+        scan::capture(root, None)
+    }
+
+    pub(super) fn recapture(&self) -> Option<Self> {
+        scan::capture(&self.root, Some(self))
     }
 
     /// Return full-path unified patches only when the two complete snapshots
@@ -62,7 +66,7 @@ impl Snapshot {
             }
             let old = self.files.get(&path);
             let new = after.files.get(&path);
-            if old.map(|file| file.text.as_str()) == new.map(|file| file.text.as_str()) {
+            if old == new {
                 continue;
             }
             let Some(relative) = path.to_str() else {
@@ -70,8 +74,8 @@ impl Snapshot {
             };
             let Some(diff) = diff::unified_diff(
                 relative,
-                old.map(|file| file.text.as_str()),
-                new.map(|file| file.text.as_str()),
+                old.map(|text| text.as_str()),
+                new.map(|text| text.as_str()),
             ) else {
                 // Do not forward a partial or misleading set when one file
                 // cannot be represented inside the shared protocol budget.

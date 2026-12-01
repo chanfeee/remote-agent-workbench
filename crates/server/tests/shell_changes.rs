@@ -84,26 +84,32 @@ async fn run_commands(
     )
     .await?;
     let scenarios = [
+        ("31000", workspace, "cat edited.txt", None, 0),
         (
             "31001",
             workspace,
             "printf 'new shell\\n' > edited.txt",
-            "edited.txt",
-            "+new shell",
+            Some(("edited.txt", "+new shell")),
+            0,
+        ),
+        (
+            "31003",
+            workspace,
+            "cat edited.txt > copied.txt",
+            Some(("copied.txt", "+new shell")),
             0,
         ),
         (
             "31002",
             root,
             r#"python3 -c 'from pathlib import Path; Path("workspace", "computed-" + str(3*7) + ".txt").write_text("python content\n"); Path("outside.txt").write_text("outside")'; exit 7"#,
-            "computed-21.txt",
-            "+python content",
+            Some(("computed-21.txt", "+python content")),
             7,
         ),
     ];
     let mut after = 0;
     let thread = uuid::Uuid::new_v4().to_string();
-    for (process, directory, script, file, expected, exit_code) in scenarios {
+    for (process, directory, script, expected_change, exit_code) in scenarios {
         let call_id = format!("call_{process}");
         let cwd = url::Url::from_directory_path(directory)
             .map_err(|_| "invalid cwd")?
@@ -131,6 +137,11 @@ async fn run_commands(
             .iter()
             .filter(|(_, v)| v["method"] == "remoteCodex/shellChanges")
             .collect::<Vec<_>>();
+        after = *last;
+        let Some((file, expected)) = expected_change else {
+            assert!(changes.is_empty());
+            continue;
+        };
         let [event] = changes.as_slice() else {
             return Err("expected one file change notification".into());
         };
@@ -152,7 +163,6 @@ async fn run_commands(
         if file == "edited.txt" {
             assert!(diff.contains("-old shell"));
         }
-        after = *last;
     }
     assert!(!workspace.join(".git").exists());
     assert_eq!(

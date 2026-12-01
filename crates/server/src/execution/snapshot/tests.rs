@@ -26,7 +26,7 @@ fn captures_add_update_delete_and_atomic_replacement_with_full_paths() -> TestRe
     fs::remove_file(root.join("removed.txt"))?;
     fs::write(root.join("replacement.tmp"), "new identity\n")?;
     fs::rename(root.join("replacement.tmp"), root.join("replaced.txt"))?;
-    let after = snapshot(&root)?;
+    let after = before.recapture().ok_or("after snapshot unavailable")?;
     let changes = before.changes(&after);
 
     assert_eq!(changes.len(), 4);
@@ -64,6 +64,47 @@ fn captures_add_update_delete_and_atomic_replacement_with_full_paths() -> TestRe
     assert!(changes[2].diff.contains("-old identity\n+new identity\n"));
     assert!(changes[3].diff.contains("-before\n+after\n"));
     assert!(!changes[3].diff.contains("-stays\n"));
+    Ok(())
+}
+
+#[test]
+fn recapture_reads_same_size_same_mtime_edits_in_nested_directories() -> TestResult {
+    let temp = tempdir()?;
+    let root = temp.path().join("workspace");
+    let nested = root.join("scripts/project/src");
+    fs::create_dir_all(&nested)?;
+    let script = nested.join("edited.txt");
+    fs::write(&script, "before\n")?;
+    fs::write(nested.join("unchanged.txt"), "unchanged\n")?;
+    fs::write(nested.join("redacted.txt"), "originally public text\n")?;
+    fs::write(root.join("unchanged.txt"), "also unchanged\n")?;
+    let before = snapshot(&root)?;
+    let modified = fs::metadata(&script)?.modified()?;
+
+    fs::write(&script, "after!\n")?;
+    fs::write(
+        nested.join("redacted.txt"),
+        "token = \"test-only-fixture-token-12345\"\n",
+    )?;
+    fs::File::options()
+        .write(true)
+        .open(&script)?
+        .set_times(fs::FileTimes::new().set_modified(modified))?;
+    assert_eq!(fs::metadata(&script)?.modified()?, modified);
+    let after = before.recapture().ok_or("after snapshot unavailable")?;
+    let unchanged = Path::new("scripts/project/src/unchanged.txt");
+    assert!(
+        before
+            .files
+            .get(unchanged)
+            .zip(after.files.get(unchanged))
+            .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+    );
+    let changes = before.changes(&after);
+
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].path.ends_with("/scripts/project/src/edited.txt"));
+    assert!(changes[0].diff.contains("-before\n+after!\n"));
     Ok(())
 }
 
@@ -143,7 +184,7 @@ fn a_replaced_workspace_root_does_not_produce_additions_or_deletions() -> TestRe
     let before = snapshot(&root)?;
     fs::rename(&root, &moved)?;
     fs::rename(&replacement, &root)?;
-    let after = snapshot(&root)?;
+    let after = before.recapture().ok_or("after snapshot unavailable")?;
     assert!(before.changes(&after).is_empty());
     Ok(())
 }
