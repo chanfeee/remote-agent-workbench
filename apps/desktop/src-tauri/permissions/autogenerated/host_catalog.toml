@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-catalog"
+description = "Enables the host_catalog command without any pre-configured scope."
+commands.allow = ["host_catalog"]
+
+[[permission]]
+identifier = "deny-host-catalog"
+description = "Denies the host_catalog command without any pre-configured scope."
+commands.deny = ["host_catalog"]

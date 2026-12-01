@@ -1,3 +1,5 @@
+import type { HostCatalog, HostAction, HostResult } from './composerHost';
+import type { GuardianDeniedAction } from './denials';
 import type { Channel } from '@tauri-apps/api/core';
 import type {
   Choice,
@@ -8,6 +10,7 @@ import type {
   FileTailChunk,
   GitDiffPage,
   GitStatusReport,
+  GitWorktreeResult,
   TextSearchPage,
   Granted,
   SkippedTransfers,
@@ -46,7 +49,7 @@ import type {
 } from './types';
 
 import type { AppPreferences, AppPreferencesPatch } from './preferences';
-import type { AccountUsage, SessionAction, Submission } from './session';
+import type { ComposerCatalog, AccountUsage, SessionAction, Submission } from './session';
 import type { RestartResult, UpdateMode, UpdateProgress, UpdateSnapshot } from './updates';
 
 type Command<Args, Result = void> = { args: Args; result: Result };
@@ -64,6 +67,17 @@ type NativeAction =
 
 // The private desktop IPC contract. Callers infer results from the command name.
 export interface Commands {
+  host_catalog: Command<{ sessionId: string | null; context: string | null }, HostCatalog>;
+  host_action: Command<{ sessionId: string | null; context: string | null; request: HostAction }, HostResult>;
+  session_memory: Command<{ id: string; enabled: boolean | null }, boolean>;
+  session_denials: Command<Id, GuardianDeniedAction[]>;
+  session_approve_denial: Command<Id & { reviewId: string }>;
+  composer_feedback: Command<{ sessionId: string | null; reason: string; includeLogs: boolean }>;
+  composer_prompts: Command<Record<string, never>, { name: string; description: string; hint: string; body: string }[]>;
+  composer_catalog: Command<
+    { sessionId: string | null; context: string | null; kind: 'skills' | 'mentions' },
+    ComposerCatalog
+  >;
   update_status: Command<Record<string, never>, UpdateSnapshot>;
   update_check: Command<Record<string, never>, UpdateSnapshot>;
   update_install: Command<{ channel: Channel<UpdateProgress> }, UpdateSnapshot>;
@@ -123,6 +137,10 @@ export interface Commands {
     { context: string; path?: string; staged: boolean; contextLines?: number; cursor?: number },
     GitDiffPage
   >;
+  file_git_worktree_add: Command<
+    Operation & { sessionId: string; browser: string; parent: string; name: string },
+    GitWorktreeResult
+  >;
   file_remove_tree: Command<FilePath & { expectedRevision?: string }, { removed: number }>;
   file_preview_read: Command<FilePath & Operation, ArrayBuffer>;
   file_write: Command<FilePath & { text: string; revision: string | null | undefined }, string>;
@@ -162,6 +180,7 @@ export interface Commands {
   session_trust: Command<Operation & { preparation: string; accept: boolean }, SessionOpened | null>;
   session_action: Command<Id & { action: NativeAction }, Submission | null>;
   session_revert: Command<Id & { beforeTurnId: string }, { history: HistoryPage; snapshot: SessionSnapshot }>;
+  session_side: Command<Id, Extract<SessionOpened, { status: 'open' }>>;
   session_fork: Command<Id, Extract<SessionOpened, { status: 'open' }>>;
   session_history: Command<Id & { cursor: string | null }, HistoryPage>;
   session_tool_output: Command<

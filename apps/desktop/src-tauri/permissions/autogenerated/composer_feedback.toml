@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-composer-feedback"
+description = "Enables the composer_feedback command without any pre-configured scope."
+commands.allow = ["composer_feedback"]
+
+[[permission]]
+identifier = "deny-composer-feedback"
+description = "Denies the composer_feedback command without any pre-configured scope."
+commands.deny = ["composer_feedback"]

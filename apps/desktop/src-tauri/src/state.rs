@@ -37,6 +37,7 @@ pub(crate) struct WindowState {
     pub grants: crate::transfer_grants::Grants,
     pub sessions: Mutex<HashMap<String, LiveSession>>,
     pub workspaces: Mutex<HashMap<String, WorkspaceHandle>>,
+    pub host_chats: remote_codex_client::application::composer_host::HostChats,
     pub file_contexts: Mutex<HashMap<String, FileHandle>>,
     pub browsers: Mutex<HashMap<String, DirectoryBrowser>>,
     pub terminals: Mutex<HashMap<String, Arc<ShellHandle>>>,
@@ -110,6 +111,7 @@ impl WindowState {
             authentication,
             sessions: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
+            host_chats: Default::default(),
             file_contexts: Mutex::new(HashMap::new()),
             browsers: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),
@@ -206,6 +208,7 @@ impl WindowState {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.host_chats.shutdown().await;
         if let Ok(mut streams) = self.session_streams.lock() {
             streams.retire_all();
         }

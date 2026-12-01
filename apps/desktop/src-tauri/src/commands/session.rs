@@ -145,6 +145,17 @@ pub(crate) async fn session_trust(
     result
 }
 #[tauri::command]
+pub(crate) async fn session_side(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<SessionOpened> {
+    let context = state.window(&window)?;
+    let handle = context.session(&id)?.side().await?;
+    register(&context, handle, window.app_handle().clone()).await
+}
+
+#[tauri::command]
 pub(crate) async fn session_fork(
     window: WebviewWindow,
     state: State<'_, AppState>,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-composer-prompts"
+description = "Enables the composer_prompts command without any pre-configured scope."
+commands.allow = ["composer_prompts"]
+
+[[permission]]
+identifier = "deny-composer-prompts"
+description = "Denies the composer_prompts command without any pre-configured scope."
+commands.deny = ["composer_prompts"]

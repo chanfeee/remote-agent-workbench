@@ -67,3 +67,49 @@ pub(crate) async fn save_extension_routes(
     })
     .await
 }
+
+#[tauri::command]
+pub(crate) async fn composer_catalog(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+    context: Option<String>,
+    kind: remote_codex_client::application::CatalogKind,
+) -> Result<remote_codex_client::application::ComposerCatalog> {
+    use remote_codex_client::application::CatalogKind;
+    let owner = state.window(&window)?;
+    if let Some(id) = session_id {
+        return Ok(owner.session(&id)?.composer_catalog(kind).await?);
+    }
+    let scope = context.as_ref().map(|id| format!("workspace:{id}"));
+    let workspace = context.map(|id| owner.workspace(&id)).transpose()?;
+    if kind == CatalogKind::Skills {
+        return Ok(owner
+            .client
+            .draft_skills(
+                workspace.as_ref().map(|w| w.server()),
+                workspace.as_ref().map(|w| w.path()),
+            )
+            .await?);
+    }
+    let mut native = owner.native.lock().await;
+    if native.is_none() {
+        *native = Some(owner.client.native().open().await?);
+    }
+    Ok(owner
+        .client
+        .draft_mentions(
+            native.as_ref().ok_or_else(unavailable)?,
+            workspace.as_ref(),
+            scope.as_deref(),
+        )
+        .await?)
+}
+
+#[tauri::command]
+pub(crate) async fn composer_prompts(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<remote_codex_client::application::CustomPrompt>> {
+    Ok(state.window(&window)?.client.custom_prompts().await?)
+}

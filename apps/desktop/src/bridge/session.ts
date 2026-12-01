@@ -1,5 +1,14 @@
 import type { Settings } from './types';
 
+export interface ComposerReference {
+  kind: 'skill' | 'app' | 'plugin' | 'subagent' | 'thread' | 'resource' | 'tab' | 'host';
+  name: string;
+  path: string;
+}
+export interface ComposerCatalog {
+  items: ComposerReference[];
+  warnings: string[];
+}
 export interface Submission {
   turn_id: string;
   sent_at: number | null;
@@ -48,9 +57,10 @@ type GoalAction =
   | { action: 'set'; objective: string; token_budget: number | null }
   | { action: 'budget'; token_budget: number | null }
   | { action: 'pause' | 'resume' | 'clear' };
+export type ReviewTarget = { type: 'uncommitted_changes' } | { type: 'base_branch'; branch: string };
 export type SessionAction =
-  | { action: 'submit'; text: string; client_id?: string }
-  | { action: 'steer'; text: string; turn: string; client_id?: string }
+  | { action: 'submit'; text: string; client_id?: string; references?: ComposerReference[] }
+  | { action: 'steer'; text: string; turn: string; client_id?: string; references?: ComposerReference[] }
   | { action: 'interrupt'; turn: string }
   | {
       action: 'settings';
@@ -74,7 +84,9 @@ export type SessionAction =
         values: Record<string, string>;
       };
     }
-  | { action: 'retry' };
+  | { action: 'retry' }
+  | { action: 'compact' }
+  | { action: 'review'; target: ReviewTarget };
 export type ComposerMode = 'code' | 'plan' | 'goal';
 export function emptyStatus(): SessionStatus {
   return {

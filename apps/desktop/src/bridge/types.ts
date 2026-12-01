@@ -100,6 +100,13 @@ export interface Model {
   description: string;
   efforts: string[];
   default_effort: string;
+  service_tiers?: ServiceTier[];
+  default_service_tier?: string | null;
+}
+export interface ServiceTier {
+  id: string;
+  name: string;
+  description: string;
 }
 export interface SessionDefaults {
   settings: Settings;

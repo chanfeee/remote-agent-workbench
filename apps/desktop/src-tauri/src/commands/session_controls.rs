@@ -10,10 +10,14 @@ use tauri::{State, WebviewWindow};
 pub(crate) enum SessionAction {
     Submit {
         text: String,
+        #[serde(default)]
+        references: Vec<ComposerReference>,
         client_id: Option<String>,
     },
     Steer {
         text: String,
+        #[serde(default)]
+        references: Vec<ComposerReference>,
         client_id: String,
         turn: String,
     },
@@ -35,6 +39,10 @@ pub(crate) enum SessionAction {
         goal: GoalAction,
     },
     Retry,
+    Compact,
+    Review {
+        target: ReviewTarget,
+    },
 }
 #[tauri::command]
 pub(crate) async fn session_action(
@@ -46,20 +54,30 @@ pub(crate) async fn session_action(
     let context = state.window(&window)?;
     let handle = context.session(&id)?;
     let result = match action {
-        SessionAction::Submit { text, client_id } => Some(
+        SessionAction::Submit {
+            text,
+            client_id,
+            references,
+        } => Some(
             handle
-                .message(
+                .message_with_references(
                     text,
                     client_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
                     None,
+                    references,
                 )
                 .await?,
         ),
         SessionAction::Steer {
             text,
             client_id,
+            references,
             turn,
-        } => Some(handle.message(text, client_id, Some(turn)).await?),
+        } => Some(
+            handle
+                .message_with_references(text, client_id, Some(turn), references)
+                .await?,
+        ),
         SessionAction::Interrupt { turn } => {
             handle.interrupt(&turn).await?;
             None
@@ -82,6 +100,14 @@ pub(crate) async fn session_action(
         }
         SessionAction::Retry => {
             handle.retry();
+            None
+        }
+        SessionAction::Compact => {
+            handle.compact().await?;
+            None
+        }
+        SessionAction::Review { target } => {
+            handle.review(target).await?;
             None
         }
     };
@@ -219,4 +245,14 @@ pub(crate) async fn session_revert(
         .await?;
     state.changed();
     Ok(result)
+}
+
+#[tauri::command]
+pub(crate) async fn session_memory(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    enabled: Option<bool>,
+) -> Result<bool> {
+    Ok(state.window(&window)?.session(&id)?.memory(enabled).await?)
 }

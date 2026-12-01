@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-approve-denial"
+description = "Enables the session_approve_denial command without any pre-configured scope."
+commands.allow = ["session_approve_denial"]
+
+[[permission]]
+identifier = "deny-session-approve-denial"
+description = "Denies the session_approve_denial command without any pre-configured scope."
+commands.deny = ["session_approve_denial"]

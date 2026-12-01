@@ -117,3 +117,31 @@ pub(crate) async fn session_defaults(
         )
         .await?)
 }
+
+#[tauri::command]
+pub(crate) async fn composer_feedback(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+    reason: String,
+    include_logs: bool,
+) -> Result<()> {
+    let owner = state.window(&window)?;
+    let session = session_id
+        .as_ref()
+        .map(|id| owner.session(id))
+        .transpose()?;
+    let mut native = owner.native.lock().await;
+    if native.is_none() {
+        *native = Some(owner.client.native().open().await?);
+    }
+    Ok(native
+        .as_ref()
+        .ok_or_else(crate::state::unavailable)?
+        .feedback(
+            &reason,
+            include_logs,
+            session.as_ref().and_then(|s| s.persisted_id()),
+        )
+        .await?)
+}
