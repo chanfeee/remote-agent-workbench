@@ -96,23 +96,27 @@ export const Conversation = memo(function Conversation({
         const turn = turns[id];
         return (
           <section className="conversation-turn" key={id} data-turn-id={turn ? id : undefined}>
-            {Array.from(visibleMessages, (message) => (
-              <MessageView
-                key={message.id}
-                message={message}
-                mcpProgress={activeTurn === message.turn ? mcpProgress?.get(message.id) : undefined}
-                editor={editing === message.id ? editor : undefined}
-                onEdit={message.canEdit !== false && message.id === firstUserId ? onEdit : undefined}
-                onAnswer={onAnswer}
-                questionReply={replies.get(questionReplyId(message.id))}
-                onDiff={onDiff}
-                onOpenFile={onOpenFile}
-                report={report}
-                activePlan={message.plan && message.id === activePlan}
-                revisingPlan={revisingPlan && message.id === activePlan}
-                onPlan={onPlan}
-              />
-            ))}
+            {Array.from(visibleMessages, (message) => {
+              const hasQuestions = message.delivery === 'async' && !!message.questions?.length;
+              const isActivePlan = !!message.plan && message.id === activePlan;
+              return (
+                <MessageView
+                  key={message.id}
+                  message={message}
+                  mcpProgress={activeTurn === message.turn ? mcpProgress?.get(message.id) : undefined}
+                  editor={editing === message.id ? editor : undefined}
+                  onEdit={message.id === firstUserId && message.canEdit !== false ? onEdit : undefined}
+                  onAnswer={hasQuestions ? onAnswer : undefined}
+                  questionReply={hasQuestions ? replies.get(questionReplyId(message.id)) : undefined}
+                  onDiff={onDiff}
+                  onOpenFile={onOpenFile}
+                  report={report}
+                  activePlan={isActivePlan}
+                  revisingPlan={isActivePlan && revisingPlan}
+                  onPlan={isActivePlan ? onPlan : undefined}
+                />
+              );
+            })}
             {turn && turn.status !== 'inProgress' && <TurnFooter turn={turn} answer={answerText} report={report} />}
           </section>
         );
