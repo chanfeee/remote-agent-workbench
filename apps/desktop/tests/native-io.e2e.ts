@@ -2,7 +2,14 @@ import { $, browser, expect } from '@wdio/globals';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { FileContext, Transfer } from '../src/bridge/files';
-import type { ConfigReport, HistoryPage, SessionOpened, SessionSnapshot, TextFile } from '../src/bridge/types';
+import type {
+  ConfigReport,
+  HistoryPage,
+  SessionOpened,
+  SessionSnapshot,
+  TextFile,
+  ToolItem,
+} from '../src/bridge/types';
 import { closeContentTestWindow, contentWindows } from './content-windows';
 import { artifactPath } from './e2e-artifacts';
 import { invokeWindow } from './invoke';
@@ -114,9 +121,10 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
   const codex = process.env.REMOTE_CODEX_E2E_CODEX;
   if (codex) {
     it('restores a conversation after an SSH disconnect and a server default permission change', async function () {
-      this.timeout(90000);
-      const model = await startNativeIoModel();
+      this.timeout(150000);
+      const model = await startNativeIoModel(ssh.workspace);
       let id: string | undefined;
+      let otherId: string | undefined;
       try {
         const home = process.env.CODEX_HOME!;
         mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -147,9 +155,81 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         const snapshot = () => invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', { id });
         const history = (sessionId: string) =>
           invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
+        const open = (resume: string | null) =>
+          invokeWindow<SessionOpened>(windowLabel, 'session_open', {
+            operationId: crypto.randomUUID(),
+            input: { server, path: ssh.workspace, resume, takeover: false },
+          });
+        const sessionFooter = $(`footer[data-session-id="${id}"]`);
+        const status = sessionFooter.$('[role="status"]');
+        const disconnectSession = async (turn: string | null) => {
+          await sessionFooter.$('button[aria-label="Disconnect session"]').click();
+          if (turn) {
+            const confirmation = $('[role="dialog"]');
+            await expect(confirmation).toHaveText(expect.stringContaining('Disconnect this session?'));
+            await confirmation.$('button=Disconnect session').click();
+          }
+          await browser.waitUntil(
+            async () => {
+              const state = await snapshot();
+              return !state.closed && state.turn === turn && state.environment.status === 'disconnected';
+            },
+            {
+              timeout: 15000,
+              timeoutMsg: 'The selected session did not enter its manually disconnected state.',
+            },
+          );
+          await expect(status).toHaveText('Manually disconnected');
+          await sessionFooter.$('button[aria-label="Reconnect session"]').waitForDisplayed();
+        };
+        const holdManualDisconnect = async (turn: string | null, otherSession?: string) => {
+          const started = Date.now();
+          let remainedDisconnected = true;
+          let otherRemainedReady = true;
+          let remainedWithoutToolResult = true;
+          await browser.waitUntil(
+            async () => {
+              const state = await snapshot();
+              remainedDisconnected &&=
+                !state.closed && state.turn === turn && state.environment.status === 'disconnected';
+              remainedWithoutToolResult &&= model.manualToolOutputOccurrences() === 0;
+              if (otherSession) {
+                const other = await invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', {
+                  id: otherSession,
+                });
+                otherRemainedReady &&= !other.closed && other.turn === null && other.environment.status === 'ready';
+              }
+              return Date.now() - started >= 6000;
+            },
+            {
+              timeout: 8000,
+              interval: 500,
+              timeoutMsg: 'The manual disconnect did not remain observable through the automatic retry interval.',
+            },
+          );
+          expect(remainedDisconnected).toBe(true);
+          expect(remainedWithoutToolResult).toBe(true);
+          expect(otherRemainedReady).toBe(true);
+          await expect(status).toHaveText('Manually disconnected');
+        };
+        const reconnectSession = async (turn: string | null, allowTurnFinish = false) => {
+          await sessionFooter.$('button[aria-label="Reconnect session"]').click();
+          await browser.waitUntil(
+            async () => {
+              const state = await snapshot();
+              const turnMatches = state.turn === turn || (allowTurnFinish && state.turn === null);
+              return !state.closed && turnMatches && state.environment.status === 'ready';
+            },
+            {
+              timeout: 25000,
+              timeoutMsg: 'Reconnect did not restore the selected session.',
+            },
+          );
+          await expect(status).toHaveText('Ready');
+          await sessionFooter.$('button[aria-label="Disconnect session"]').waitForDisplayed();
+        };
         await browser.waitUntil(async () => (await snapshot()).turn === null);
         expect(model.requestCount()).toBe(1);
-        const status = $(`footer[data-session-id="${id}"] [role="status"]`);
         await expect(status).toHaveText('Ready');
 
         await input.setValue('Keep this turn active while SSH reconnects.');
@@ -209,6 +289,96 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         await expect($('.messages')).toHaveText(expect.stringContaining(activeReply));
         expect(model.requestCount()).toBe(2);
 
+        const other = await open(null);
+        if (other.status !== 'open') throw new Error('The second fixture session did not open');
+        otherId = other.session.id;
+        expect(otherId).not.toBe(id);
+        const otherSnapshot = () =>
+          invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', { id: other.session.id });
+        expect(await otherSnapshot()).toMatchObject({
+          closed: false,
+          turn: null,
+          environment: { status: 'ready' },
+        });
+        await expect(footer).toHaveAttribute('data-session-id', id);
+
+        await disconnectSession(null);
+        await holdManualDisconnect(null, otherId);
+        expect(model.requestCount()).toBe(2);
+        await expect(input).toHaveValue('Unsent draft across the fixture outage');
+        await reconnectSession(null);
+        expect(await snapshot()).toMatchObject({ closed: false, turn: null, environment: { status: 'ready' } });
+        expect(await otherSnapshot()).toMatchObject({
+          closed: false,
+          turn: null,
+          environment: { status: 'ready' },
+        });
+        await expect(input).toHaveValue('Unsent draft across the fixture outage');
+        const afterManualIdleHistory = await history(id);
+        expect(afterManualIdleHistory.session.id).toBe(id);
+        const afterManualIdleText = afterManualIdleHistory.turns.flatMap((turn) => turn.items.map((item) => item.text));
+        expect(afterManualIdleText).toContain(nativeIoText.initial);
+        expect(afterManualIdleText).toContain(activeReply);
+
+        writeFileSync(path.join(ssh.workspace, 'manual-disconnect-marker.txt'), nativeIoText.manualMarker, {
+          mode: 0o600,
+        });
+        await input.setValue('Keep model output flowing across a manual session pause.');
+        await $('button[aria-label="Send message"]').click();
+        await browser.waitUntil(async () => model.manualRequestReceived() && (await snapshot()).turn !== null, {
+          timeout: 15000,
+          timeoutMsg: 'The synthetic manual-pause turn did not become active.',
+        });
+        const manualTurnId = (await snapshot()).turn;
+        if (!manualTurnId) throw new Error('Fixture turn was not active before manual disconnect');
+        await disconnectSession(manualTurnId);
+        model.sendManualCall();
+        await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.manualPartial), { wait: 10000 });
+        await holdManualDisconnect(manualTurnId, otherId);
+        await expect($('.messages')).not.toHaveText(expect.stringContaining(nativeIoText.manualMarker));
+        await browser.saveScreenshot(artifactPath('manually-disconnected-session.png'));
+        await reconnectSession(manualTurnId, true);
+        await browser.waitUntil(
+          async () => model.manualToolOutputOccurrences() === 1 && (await snapshot()).turn === null,
+          {
+            timeout: 35000,
+            timeoutMsg: 'The queued marker command did not return after reconnect.',
+          },
+        );
+        expect(model.manualToolOutputOccurrences()).toBe(1);
+        expect(model.requestCount()).toBe(4);
+        await expect($('.messages')).not.toHaveText(expect.stringContaining(nativeIoText.manualMarker));
+        await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.manualFinal), { wait: 10000 });
+        const manualModelRequestCount = model.requestCount();
+        const afterManualActiveHistory = await history(id);
+        expect(afterManualActiveHistory.session.id).toBe(id);
+        const completedManualTurn = afterManualActiveHistory.turns.find((turn) => turn.id === manualTurnId);
+        if (!completedManualTurn) throw new Error('The manual probe left its original turn history');
+        const afterManualActiveItems = completedManualTurn.items;
+        const afterManualActiveText = afterManualActiveItems.map((item) => item.text);
+        expect(afterManualActiveText).toContain(nativeIoText.manualPartial);
+        expect(afterManualActiveText).toContain(nativeIoText.manualFinal);
+        const manualCommands = afterManualActiveItems
+          .flatMap((item) => (item.tool ? [item.tool] : []))
+          .filter(
+            (tool): tool is ToolItem =>
+              tool.kind === 'commandExecution' && Boolean(tool.input?.includes('cat manual-disconnect-marker.txt')),
+          );
+        expect(manualCommands).toHaveLength(1);
+        const manualCommandOutputs = await Promise.all(
+          manualCommands.map(async (tool) => {
+            if (!tool.output_source) return tool.output;
+            const output = await invokeWindow<{ text: string; next_offset: number | null }>(
+              windowLabel,
+              'session_tool_output',
+              { id, source: tool.output_source, offset: 0 },
+            );
+            expect(output.next_offset).toBeNull();
+            return output.text;
+          }),
+        );
+        expect(manualCommandOutputs.filter((output) => output === nativeIoText.manualMarker)).toHaveLength(1);
+
         const setMode = async (mode: 'sandboxed' | 'unrestricted') => {
           const report = await invokeWindow<ConfigReport>(windowLabel, 'server_config', { name: server });
           await invokeWindow(windowLabel, 'server_config', {
@@ -217,11 +387,6 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             revision: report.saved_revision,
           });
         };
-        const open = (resume: string | null) =>
-          invokeWindow<SessionOpened>(windowLabel, 'session_open', {
-            operationId: crypto.randomUUID(),
-            input: { server, path: ssh.workspace, resume, takeover: false },
-          });
         await invokeWindow(windowLabel, 'session_close', { id });
         await setMode('unrestricted');
         try {
@@ -237,7 +402,9 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
           const reopenedText = reopenedHistory.turns.flatMap((turn) => turn.items.map((item) => item.text));
           expect(reopenedText).toContain(nativeIoText.initial);
           expect(reopenedText).toContain(activeReply);
-          expect(model.requestCount()).toBe(2);
+          expect(reopenedText).toContain(nativeIoText.manualPartial);
+          expect(reopenedText).toContain(nativeIoText.manualFinal);
+          expect(model.requestCount()).toBe(manualModelRequestCount);
 
           const fresh = await open(null);
           if (fresh.status !== 'open') throw new Error('Unexpected trust prompt in fixture workspace');
@@ -251,8 +418,10 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             id,
             action: { action: 'submit', text: 'Continue the existing fixture conversation.' },
           });
-          await browser.waitUntil(async () => model.requestCount() === 3 && (await snapshot()).turn === null);
-          expect((await history(id)).turns).toHaveLength(3);
+          await browser.waitUntil(
+            async () => model.requestCount() === manualModelRequestCount + 1 && (await snapshot()).turn === null,
+          );
+          expect((await history(id)).turns).toHaveLength(afterManualActiveHistory.turns.length + 1);
         } finally {
           await setMode('sandboxed');
         }
@@ -260,7 +429,9 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         try {
           model.sendActiveDelta();
           model.finishActiveResponse();
+          model.sendManualCall();
           if (id) await invokeWindow(windowLabel, 'session_close', { id });
+          if (otherId) await invokeWindow(windowLabel, 'session_close', { id: otherId });
         } finally {
           await model.close();
         }
