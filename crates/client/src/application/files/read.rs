@@ -1,7 +1,7 @@
 use super::FileHandle;
 use crate::{ClientError, Result};
 use remote_codex_protocol::{
-    FILE_CHUNK, FileChunk, FileRequest, Hello, MAX_TEXT_FILE, Request, TextFile,
+    FILE_CHUNK, FileChunk, FileRequest, Hello, MAX_TEXT_FILE, Request, TEXT_STREAM_BUSY, TextFile,
     WORKSPACE_TEXT_STREAM_CAPABILITY, transfer::RootIdentity,
 };
 
@@ -15,24 +15,27 @@ impl FileHandle {
             && remote.ssh.healthy()
         {
             match self.read_stream(path, root).await {
+                Ok(Some(file)) => return Ok(file),
+                Ok(None) => return self.read_legacy(path).await,
                 // The read validates installation and workspace identity. A
                 // separate Hello is needed for recovery or renegotiation.
                 Err(error) if crate::remote::recovery::transient(&error) => {}
-                result => return result,
+                Err(error) => return Err(error),
             }
         }
         let hello = self.recover().await?;
         if let Some(root) = root
             && supports_stream(&hello)
+            && let Some(file) = self.read_stream(path, root).await?
         {
-            return self.read_stream(path, root).await;
+            return Ok(file);
         }
         self.read_legacy(path).await
     }
 
-    async fn read_stream(&self, path: &str, root: &RootIdentity) -> Result<TextFile> {
+    async fn read_stream(&self, path: &str, root: &RootIdentity) -> Result<Option<TextFile>> {
         let remote = &self.0.remote;
-        let (text, revision) = remote
+        let result = remote
             .channel()
             .await?
             .read_workspace_text(
@@ -43,19 +46,27 @@ impl FileHandle {
                     path: path.into(),
                 },
             )
-            .await
-            .map_err(|error| match error.code() {
-                "FILE_TEXT_UTF8" => ClientError::Argument("The editor supports UTF-8 text files."),
-                "FILE_TEXT_BINARY" => {
-                    ClientError::Argument("Binary files cannot be opened in the text editor.")
-                }
-                _ => error,
-            })?;
-        Ok(TextFile {
+            .await;
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code() == TEXT_STREAM_BUSY)
+        {
+            // Admission was declined before any file I/O. The legacy path
+            // uses the same root and installation identity in every request.
+            return Ok(None);
+        }
+        let (text, revision) = result.map_err(|error| match error.code() {
+            "FILE_TEXT_UTF8" => ClientError::Argument("The editor supports UTF-8 text files."),
+            "FILE_TEXT_BINARY" => {
+                ClientError::Argument("Binary files cannot be opened in the text editor.")
+            }
+            _ => error,
+        })?;
+        Ok(Some(TextFile {
             path: path.into(),
             text,
             revision,
-        })
+        }))
     }
 
     async fn read_legacy(&self, path: &str) -> Result<TextFile> {

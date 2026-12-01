@@ -16,7 +16,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, Semaphore};
+
+const MAX_WORKSPACE_TEXT_STREAMS: usize = 4;
 
 pub struct Service {
     pub store: Store,
@@ -27,6 +29,7 @@ pub struct Service {
     build_id: String,
     profiles: crate::profiles::Profiles,
     files: std::sync::Mutex<crate::files::Files>,
+    pub(crate) workspace_text_streams: Arc<Semaphore>,
     command_windows: Arc<crate::execution::WorkspaceWindows>,
     session_sync: std::sync::Mutex<crate::session_sync::SessionSync>,
 }
@@ -35,6 +38,7 @@ impl Service {
         let store = Store::open(root).await?;
         Ok(Arc::new(Self {
             files: Default::default(),
+            workspace_text_streams: Arc::new(Semaphore::new(MAX_WORKSPACE_TEXT_STREAMS)),
             command_windows: Default::default(),
             session_sync: Default::default(),
             profiles: crate::profiles::Profiles::new(store.clone()),

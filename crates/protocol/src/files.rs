@@ -7,6 +7,7 @@ pub const WORKSPACE_GIT_WORKTREE_CAPABILITY: &str = "workspace-git-worktree-v1";
 pub const WORKSPACE_REMOVE_RECURSIVE_CAPABILITY: &str = "workspace-remove-recursive-v1";
 pub const WORKSPACE_TAIL_CAPABILITY: &str = "workspace-tail-v1";
 pub const WORKSPACE_TEXT_STREAM_CAPABILITY: &str = "workspace-text-stream-v1";
+pub const TEXT_STREAM_BUSY: &str = "FILE_TEXT_BUSY";
 pub const FILE_CHUNK: usize = 128 * 1024;
 pub const MAX_TEXT_FILE: usize = 4 * 1024 * 1024;
 // JSON may use six bytes per UTF-8 byte for escaped control characters.

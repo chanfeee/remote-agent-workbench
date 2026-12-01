@@ -4,7 +4,7 @@ use crate::{
     service::Service,
 };
 use remote_codex_protocol::{
-    Call, Fault, Frame, Request, TEXT_STREAM_CHUNK, TextReadHeader, codec,
+    Call, Fault, Frame, Request, TEXT_STREAM_BUSY, TEXT_STREAM_CHUNK, TextReadHeader, codec,
 };
 use serde_json::{Value, json};
 use std::{
@@ -51,17 +51,27 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
                     "Workspace text streaming requires a verified installation identity",
                 ));
             }
+            let permit = service
+                .workspace_text_streams
+                .clone()
+                .try_acquire_owned()
+                .checked(
+                    TEXT_STREAM_BUSY,
+                    "Too many workspace text reads. Retry shortly.",
+                )?;
             let (workspace, expected_root, path) =
                 (workspace.clone(), expected_root.clone(), path.clone());
             tokio::task::spawn_blocking(move || {
-                crate::files::read_text(&workspace, &expected_root, &path)
+                let text = crate::files::read_text(&workspace, &expected_root, &path)?;
+                // Keep the admission slot while the snapshot is being read or sent.
+                Ok((permit, text))
             })
             .await
             .checked("FILE_SERVICE", "File service stopped.")?
         }
         .await;
-        let text = match result {
-            Ok(text) => text,
+        let (_permit, text) = match result {
+            Ok(snapshot) => snapshot,
             Err(error) => return write_text_frame(&mut write, Frame::Error(error)).await,
         };
         write_text_frame(
@@ -215,6 +225,51 @@ mod tests {
     use super::*;
     use remote_codex_protocol::VERSION;
     use sha2::{Digest, Sha256};
+
+    #[tokio::test]
+    async fn workspace_text_returns_admission_fault_and_releases_slots_on_disconnect()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("project");
+        std::fs::create_dir(&project)?;
+        let (workspace, expected_root) =
+            crate::config::workspace_identity(project.to_str().ok_or("invalid test path")?).await?;
+        std::fs::write(project.join("note.txt"), "\x01".repeat(TEXT_STREAM_CHUNK))?;
+        let service = Service::open(&root.path().join("state")).await?;
+        let admission = service.workspace_text_streams.clone();
+        let request = Call {
+            protocol: VERSION,
+            id: "test".into(),
+            profile: "test".into(),
+            expected_identity: Some(service.store.identity.clone()),
+            request: Request::WorkspaceText {
+                workspace,
+                expected_root,
+                path: "note.txt".into(),
+            },
+        };
+
+        let slots = admission.available_permits() as u32;
+        let held = admission.clone().try_acquire_many_owned(slots)?;
+        let (mut peer, socket) = UnixStream::pair()?;
+        let worker = tokio::spawn(connection(service.clone(), socket));
+        codec::write(&mut peer, &request).await?;
+        let mut reader = codec::Reader::new(BufReader::new(peer));
+        let Some(Frame::Error(error)) = reader.next().await? else {
+            return Err("expected admission error frame".into());
+        };
+        assert_eq!(error.code, TEXT_STREAM_BUSY);
+        worker.await??;
+        drop(held);
+
+        let (mut peer, socket) = UnixStream::pair()?;
+        let worker = tokio::spawn(connection(service, socket));
+        codec::write(&mut peer, &request).await?;
+        drop(peer);
+        assert!(worker.await?.is_err());
+        assert_eq!(admission.available_permits(), slots as usize);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn workspace_text_checks_bindings_and_streams_one_revision()
