@@ -1,9 +1,9 @@
 import { artifactPath } from './e2e-artifacts';
 import { $, browser, expect } from '@wdio/globals';
-import { withExecuteOptions } from '@wdio/tauri-service';
 import { writeFileSync } from 'node:fs';
 import { invokeWindow } from './invoke';
 import { waitForMainWindow } from './e2e-startup';
+import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
 import { edgeScrollbar, holdScrollbar, openSelect, pointerAt } from './scroll-controls';
 import { toolRecords } from './tool-records';
 import { activityTimes } from './activity';
@@ -21,27 +21,23 @@ import { goalControls } from './goals';
 describe('Shared controls in native WebKit', () => {
   let main: string;
   let label: string;
+  let ready = false;
   after(async () => {
     // Fixture resources belong to a disposable window, never the next spec's Client.
-    if (label)
-      await browser.tauri.execute(
-        ({ core }) => {
-          setTimeout(() => {
-            void core.invoke('close_window', { cancel: false });
-          }, 50);
-          return true;
-        },
-        withExecuteOptions({ windowLabel: label }),
-      );
-    if (main) await browser.switchToWindow(main);
+    if (!label) return;
+    try {
+      if (ready) await requestTestWindowClose(main, label);
+    } finally {
+      await disposeTestWindow(main, label);
+    }
   });
   before(async () => {
     await waitForMainWindow();
     main = await browser.getWindowHandle();
-    label = await invokeWindow<string>('main', 'new_window');
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
-    await browser.switchToWindow((await browser.getWindowHandles()).find((handle) => handle !== main)!);
-    await $('button=Settings').waitForDisplayed();
+    await waitForWindows(main);
+    label = await invokeWindow<string>(main, 'new_window');
+    await switchToReadyWindow(main, label);
+    ready = true;
     await browser.execute(() => window.dispatchEvent(new Event('remote-codex:controls-fixture')));
     await $('button=Fixture settings').waitForDisplayed();
     await browser.execute(() => {

@@ -1,7 +1,7 @@
 import { $, browser, expect } from '@wdio/globals';
 import { withExecuteOptions } from '@wdio/tauri-service';
-import { closeContentTestWindow } from './content-windows';
 import { invokeWindow } from './invoke';
+import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
 
 const setFullscreen = (label: string, value: boolean) =>
   invokeWindow(label, 'plugin:window|set_fullscreen', { label, value });
@@ -65,6 +65,7 @@ async function enterFullscreen(label: string) {
 export async function fullscreenTitlebar() {
   await $('button=Settings').waitForDisplayed();
   const main = await browser.getWindowHandle();
+  await waitForWindows(main);
   let content: string | undefined;
   try {
     await layout(main, false);
@@ -83,21 +84,23 @@ export async function fullscreenTitlebar() {
       ).toBeLessThan(1);
     }
     content = await invokeWindow<string>(main, 'new_window', { target: null });
-    await browser.waitUntil(async () => (await browser.getWindowHandles()).includes(content!));
-    await browser.switchToWindow(content);
-    await $('button=Settings').waitForDisplayed();
+    await switchToReadyWindow(main, content);
     await layout(content, false);
-    await invokeWindow(content, 'plugin:window|set_focus', { label: content });
-    await browser.waitUntil(() => invokeWindow<boolean>(content!, 'plugin:window|is_focused', { label: content }));
+    if (process.platform === 'darwin') {
+      // A macOS fullscreen Space transition needs the child in front.
+      await invokeWindow(content, 'plugin:window|set_focus', { label: content });
+      await browser.waitUntil(() => invokeWindow<boolean>(content!, 'plugin:window|is_focused', { label: content }));
+    }
     await enterFullscreen(content);
+    expect(await nativeFullscreen(content)).toBe(true);
     await layout(main, false);
+    expect(await nativeFullscreen(main)).toBe(false);
     await setFullscreen(content, false);
     await layout(content, false);
+    expect(await nativeFullscreen(content)).toBe(false);
+    await requestTestWindowClose(main, content);
   } finally {
-    if (content) {
-      await setFullscreen(content, false);
-      await closeContentTestWindow(content);
-    }
+    if (content) await disposeTestWindow(main, content);
     await browser.switchToWindow(main);
     await setFullscreen(main, false);
     await layout(main, false);
