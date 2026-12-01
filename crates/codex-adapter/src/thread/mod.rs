@@ -158,7 +158,15 @@ impl Codex {
             options.instructions,
             goal_attachments::INSTRUCTIONS
         ));
-        params["dynamicTools"] = json!([crate::recovery::tool(), goal_attachments::tool()]);
+        let new_thread = match options.source {
+            OpenSource::New => true,
+            OpenSource::Frontend(creation) => !creation.is_fork(),
+            OpenSource::Resume(_) => false,
+        };
+        // Native Codex restores registered tools from the thread's rollout.
+        if new_thread {
+            params["dynamicTools"] = json!([crate::recovery::tool(), goal_attachments::tool()]);
+        }
         let events = self.engine.subscribe();
         let response = if let OpenSource::Resume(id) = options.source {
             if let Some(object) = params.as_object_mut() {
