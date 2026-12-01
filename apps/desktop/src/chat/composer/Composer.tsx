@@ -4,6 +4,7 @@ import { Activity, ArrowUp, Image, ListTodo, Square, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { failure } from '../../bridge/client';
+import { isMac } from '../../bridge/platform';
 import type { ComposerMode, ComposerReference, SessionAction } from '../../bridge/session';
 import { IconButton } from '../../ui/controls';
 import type { SlashCommand, SlashCommandHandler } from '../commands';
@@ -18,6 +19,9 @@ import { hasImage, hasImageItem, useAttachments } from './useAttachments';
 import { useFileCompletion } from './useFileCompletion';
 import { useComposerCommands } from './useComposerCommands';
 import { useIdeContext } from './ideContext';
+
+const writingSuggestions = isMac ? { writingsuggestions: 'false' } : {};
+
 export function Composer({
   chat,
   fileContext,
@@ -288,6 +292,7 @@ export function Composer({
           </div>
         )}
         <textarea
+          {...writingSuggestions}
           ref={input}
           aria-label={t('Message Codex')}
           rows={1}

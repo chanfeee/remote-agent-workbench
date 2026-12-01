@@ -57,6 +57,24 @@ describe('Shared controls in native WebKit', () => {
     });
   });
   it('renders formulas in both themes and completes streamed math', mathRendering);
+  it('opts the macOS message composer out of predictive text', async function () {
+    if (process.platform !== 'darwin') this.skip();
+    await $('button=Fixture goals').click();
+    try {
+      const input = $('textarea[aria-label="Message Codex"]');
+      await input.setValue('Please help me with');
+      await expect(input).toHaveValue('Please help me with');
+      await expect(input).toHaveAttribute('writingsuggestions', 'false');
+      if (await browser.execute(() => 'writingSuggestions' in HTMLElement.prototype)) {
+        expect(await input.getProperty('writingSuggestions')).toBe('false');
+      }
+      await expect(input).toHaveAttribute('aria-expanded', 'false');
+      await input.setValue('/stat');
+      await expect($('#command-status')).toBeDisplayed();
+    } finally {
+      await $('button=Fixture goals').click();
+    }
+  });
   it('opens conversation links in the owning remote editor and preserves tabs across navigation', fileLinks);
   it('copies remote file and directory paths through both menus', copyFilePaths);
   it('starts folder workspace drafts and aligns nested empty directories', fileFolderSessions);
