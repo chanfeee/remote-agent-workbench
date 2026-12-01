@@ -459,7 +459,8 @@ fn encode(value: impl serde::Serialize) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Service;
+    use remote_codex_protocol::RemoteConfig;
 
     #[tokio::test]
     async fn a_new_snapshot_reads_the_revision_committed_by_another_service()
