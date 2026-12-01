@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { developmentEnvironment, developmentProfileDirectory } from './development-environment.mjs';
@@ -26,8 +26,11 @@ if (args[0] === 'dev') {
   env.REMOTE_CODEX_DEV_ENV_DIR = frontend;
   env.VITE_REMOTE_CODEX_DEV = '1';
   if (profile !== defaultProfile) {
-    // Separate remembered Git repositories without exposing the profile path to the WebView.
-    env.VITE_REMOTE_CODEX_DEV_PROFILE_SCOPE = createHash('sha256').update(realpathSync(profile)).digest('hex');
+    const directory = realpathSync(profile);
+    if (!existsSync(defaultProfile) || realpathSync(defaultProfile) !== directory) {
+      // Separate remembered Git repositories without exposing the profile path to the WebView.
+      env.VITE_REMOTE_CODEX_DEV_PROFILE_SCOPE = createHash('sha256').update(directory).digest('hex');
+    }
   }
 
   const config = fileURLToPath(new URL('src-tauri/tauri.dev.conf.json', desktop));
