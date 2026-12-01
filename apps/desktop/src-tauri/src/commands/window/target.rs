@@ -22,7 +22,7 @@ pub(crate) enum WindowTarget {
     File {
         context: String,
         transfer: String,
-        document: FileDocument,
+        document: Box<FileDocument>,
         #[serde(skip)]
         binding: Option<FileServerBinding>,
     },
@@ -129,15 +129,17 @@ mod tests {
 
     #[test]
     fn file_window_binding_can_only_be_populated_by_the_native_launcher() -> Result<()> {
-        let target: WindowTarget = serde_json::from_value(json!({
+        let payload = json!({
             "kind": "file",
             "context": "origin-files",
             "transfer": "legacy-transfer",
-            "document": { "kind": "preview", "server": "saved", "root": "/workspace", "path": "file.txt" },
-            "binding": { "id": "injected" }
-        }))?;
+            "document": { "kind": "preview", "server": "saved", "root": "/workspace", "path": "file.txt" }
+        });
+        let mut injected = payload.clone();
+        injected["binding"] = json!({ "id": "injected" });
+        let target: WindowTarget = serde_json::from_value(injected)?;
         assert!(target.file_server_binding().is_err());
-        assert!(serde_json::to_value(target)?.get("binding").is_none());
+        assert_eq!(serde_json::to_value(target)?, payload);
         Ok(())
     }
 }
