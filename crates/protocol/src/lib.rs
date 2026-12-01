@@ -186,6 +186,9 @@ pub enum Frame {
     Execute {
         operation: String,
         message: Value,
+        /// Resubmitted automatically after attaching to the durable event stream.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replay: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         approval: Option<Box<CommandApproval>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

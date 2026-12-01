@@ -27,7 +27,7 @@ pub(super) async fn run(
         let result: Result<()> = tokio::select! {
             _ = stopping.changed() => break,
             command = input.recv() => match command {
-                Some(Input::Execute { operation, message, approval, permissions }) => {
+                Some(Input::Execute { operation, message, replay, approval, permissions }) => {
                     touched = Instant::now();
                     tokio::select! {
                         _ = stopping.changed() => break,
@@ -36,7 +36,7 @@ pub(super) async fn run(
                             &runtime,
                             &store,
                             &mut backend,
-                            (&operation, approval.as_deref(), permissions.as_deref()),
+                            (&operation, replay, approval.as_deref(), permissions.as_deref()),
                             message,
                         ) => result,
                     }

@@ -48,11 +48,16 @@ impl Operations {
         runtime: &Runtime,
         store: &Store,
         backend: &mut Executor,
-        authorized: (&str, Option<&CommandApproval>, Option<&SessionPermissions>),
+        authorized: (
+            &str,
+            bool,
+            Option<&CommandApproval>,
+            Option<&SessionPermissions>,
+        ),
         mut message: Value,
     ) -> Result<()> {
         let (channel, profile) = identity;
-        let (operation, approval, permissions) = authorized;
+        let (operation, replay, approval, permissions) = authorized;
         let method = message["method"].as_str();
         let original = message.get("id").cloned();
         let digest = format!(
@@ -104,6 +109,7 @@ impl Operations {
                 id: operation,
                 digest: &digest,
                 message: &message,
+                replay,
                 approval,
                 permissions,
                 job_kind,

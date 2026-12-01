@@ -24,6 +24,7 @@ pub(crate) enum Input {
     Execute {
         operation: String,
         message: Value,
+        replay: bool,
         approval: Option<Box<remote_codex_protocol::CommandApproval>>,
         permissions: Option<Box<remote_codex_protocol::SessionPermissions>>,
     },

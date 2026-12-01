@@ -18,6 +18,7 @@ pub(crate) struct Operation<'a> {
     pub id: &'a str,
     pub digest: &'a str,
     pub message: &'a Value,
+    pub replay: bool,
     pub approval: Option<&'a CommandApproval>,
     pub permissions: Option<&'a SessionPermissions>,
     pub job_kind: Option<&'a str>,
@@ -133,6 +134,7 @@ impl Store {
             id,
             digest,
             message,
+            replay,
             approval,
             permissions,
             job_kind,
@@ -146,7 +148,12 @@ impl Store {
         let (response, disposition) = if let Some(response) =
             operation_state(&mut *tx, &key, digest).await?
         {
-            (response.filter(|value| !value.is_null()), Dispatch::Handled)
+            // A reconnect reads the original reply from the event stream. Only
+            // an explicit repeat needs the cached reply appended again.
+            (
+                response.filter(|value| !replay && !value.is_null()),
+                Dispatch::Handled,
+            )
         } else {
             insert_operation(&mut tx, &key, digest).await?;
             let authorization = match (authorization, approval, permissions) {

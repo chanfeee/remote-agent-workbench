@@ -45,7 +45,7 @@ async fn session_permissions_do_not_change_the_server_default_or_another_channel
             let params=json!({"dataBase64":"MTIzCg==","path":url::Url::from_file_path(&file).map_err(|_|"invalid URI")?.to_string(),"sandbox":null});
             assert!(peer.call("fs/writeFile",params.clone()).await.is_err());
             if index==0 {grant=Some(Box::new(SessionPermissions{id:uuid::Uuid::new_v4().to_string(),channel,thread:"thread".into()}));}
-            let frame=Frame::Execute{operation:uuid::Uuid::new_v4().to_string(),message:json!({"id":1,"method":"fs/writeFile","params":params}),approval:None,permissions:grant.clone()};
+            let frame=Frame::Execute{operation:uuid::Uuid::new_v4().to_string(),message:json!({"id":1,"method":"fs/writeFile","params":params}),replay:false,approval:None,permissions:grant.clone()};
             codec::write(&mut peer.writer,&frame).await?;
             if index==0 {
                 peer.response().await?;

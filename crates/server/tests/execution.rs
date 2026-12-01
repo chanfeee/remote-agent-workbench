@@ -98,7 +98,12 @@ while IFS= read -r line; do
                 '{"method":"process/exited","params":{"processId":"proc","seq":3,"exitCode":17}}'
             printf '{"id":"%s","result":{"started":true}}\n' "$id"
             ;;
-        *'"method":"environment/status"'*) ;;
+        *'"method":"environment/status"'*)
+            if test "${last_pending_operation:-}" = "$id"; then
+                printf '{"id":"%s","result":{"duplicate":true}}\n' "$id"
+            fi
+            last_pending_operation="$id"
+            ;;
         *'"method":"fs/open"'*) printf '{"id":"%s","result":{"handleId":"stream"}}\n' "$id" ;;
         *) printf '{"id":"%s","result":{}}\n' "$id" ;;
     esac
@@ -279,7 +284,10 @@ async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> Tes
         let operation = uuid::Uuid::new_v4().to_string();
         let sandbox = json!({"permissions":{"type":"managed","file_system":{"type":"restricted"}}});
         let message = json!({"id":1,"method":"process/start","params":{"processId":"proc","sandbox":sandbox}});
-        peer.send(&operation, message.clone()).await?;
+        let resend = |operation: &str, message| Frame::Execute {
+            operation: operation.into(), message, replay: true, approval: None, permissions: None,
+        };
+        codec::write(&mut peer.writer, &resend(&operation, message.clone())).await?;
         let result = peer.response().await?;
         assert_eq!(result, json!({"started":true}));
         let history = service.store.execution_events(&channel, 0).await?;
@@ -302,9 +310,12 @@ async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> Tes
         ]));
         assert_eq!(output["chunks"], json!([stdout["params"], stderr["params"]]));
 
+        codec::write(&mut peer.writer, &resend(&operation, message.clone())).await?;
+        let automatic_cursor = expect_receipt(&mut peer, &operation).await?;
+
         peer.send(&operation, message.clone()).await?;
         assert_eq!(peer.response().await?, result);
-        let replay = service.store.execution_events(&channel, *last).await?;
+        let replay = service.store.execution_events(&channel, automatic_cursor).await?;
         assert_eq!(replay.len(), 2);
         assert_eq!(replay[0].1, *response);
         assert_eq!(replay[1].1, *accepted);
@@ -318,6 +329,14 @@ async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> Tes
         assert_eq!(events.len(), 3);
         assert_eq!(events[0].1, *accepted);
         assert_eq!(service.store.jobs("test", None).await?.len(), 1);
+
+        let pending_id = uuid::Uuid::new_v4().to_string();
+        let pending = json!({"id":1,"method":"environment/status"});
+        peer.send(&pending_id, pending.clone()).await?;
+        expect_receipt(&mut peer, &pending_id).await?;
+        codec::write(&mut peer.writer, &resend(&pending_id, pending)).await?;
+        expect_receipt(&mut peer, &pending_id).await?;
+        assert_eq!(peer.call("capabilities/discoverV2", json!({})).await?, json!({}));
 
         let handle = json!({"handleId":"stream"});
         let denied = peer.call("fs/writeBlock", handle.clone()).await;
@@ -338,6 +357,19 @@ async fn execution_batches_output_and_keeps_replay_and_overload_ordered() -> Tes
     service.shutdown().await;
     task.abort();
     test
+}
+
+async fn expect_receipt(peer: &mut Peer, operation: &str) -> TestResult<i64> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        match peer.reader.next::<Frame>().await? {
+            Some(Frame::Event { cursor, message }) => {
+                assert_eq!(message, json!({"method":"remoteCodex/operationAccepted","params":{"operation":operation}}));
+                peer.cursor = cursor;
+                Ok(cursor)
+            }
+            _ => Err("expected automatic resend receipt".into()),
+        }
+    }).await?
 }
 
 async fn heartbeat(peer: &mut Peer) -> TestResult {

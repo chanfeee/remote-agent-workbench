@@ -126,7 +126,7 @@ pub(super) async fn run(
                         continue;
                     }
                     let operation = approval.as_ref().map(|a| a.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                    let frame = Frame::Execute {operation:operation.clone(), message, approval, permissions};
+                    let frame = Frame::Execute {operation:operation.clone(), message, replay:false, approval, permissions};
                     if let Frame::Execute { message, .. } = &frame {
                         shell_correlations.track_start(message);
                     }
@@ -314,7 +314,11 @@ async fn replay_outbox(
         codec::write(&mut backend.writer, &Frame::Ack { cursor }).await?;
     }
     for frame in outbox.values() {
-        codec::write(&mut backend.writer, frame).await?;
+        let mut frame = frame.clone();
+        if let Frame::Execute { replay, .. } = &mut frame {
+            *replay = true;
+        }
+        codec::write(&mut backend.writer, &frame).await?;
     }
     Ok(())
 }

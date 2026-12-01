@@ -109,9 +109,9 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
                     None => reader.next::<Frame>().await,
                 }
             }=>match frame.checked("CONNECTION_CLOSED","execution subscriber disconnected")? {
-                Some(Frame::Execute{operation,message,approval,permissions})=>{
+                Some(Frame::Execute{operation,message,replay,approval,permissions})=>{
                     uuid::Uuid::parse_str(&operation).map_err(|_|Fault::new("INVALID_REQUEST","invalid execution operation identity"))?;
-                    handle.send_with_backpressure(Input::Execute{operation,message,approval,permissions}).await?;
+                    handle.send_with_backpressure(Input::Execute{operation,message,replay,approval,permissions}).await?;
                 }
                 Some(Frame::Ack{cursor:ack}) if ack<=cursor=>{
                     let (highest, next) = coalesce_acks(&mut reader, ack, cursor).await;
