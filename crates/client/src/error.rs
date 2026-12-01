@@ -20,7 +20,7 @@ pub enum ClientError {
     Io(#[from] std::io::Error),
     #[error("invalid stored data")]
     Data(#[from] serde_json::Error),
-    #[error("unsupported database format; this release requires local schema 14")]
+    #[error("unsupported database format; this release requires local schema 15")]
     Schema,
     #[error("state directory and database must be private, regular paths")]
     PrivatePath,

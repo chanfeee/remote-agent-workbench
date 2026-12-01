@@ -54,10 +54,23 @@ async fn pump(
     let result = async {
         let mut input = generation.native.take_events()?;
         let mut finished = generation.bridge.finished.clone();
+        let mut shell_updates = generation.bridge.shell_updates.subscribe();
+        let mut commands = super::shell_changes::RecentCommands::default();
         let mut ingress = super::telemetry::EventIngress::default();
         loop {
             let started = super::telemetry::start();
             let incoming = tokio::select! {
+                update = shell_updates.recv() => {
+                    let Some(runtime) = owner.upgrade() else { return Ok(()); };
+                    match update {
+                        Ok((thread, item)) if thread == runtime.binding.session.id => {
+                            commands.refresh(&runtime, Some(&item)).await;
+                        }
+                        Err(RecvError::Lagged(_)) => commands.refresh(&runtime, None).await,
+                        _ => {}
+                    }
+                    continue;
+                }
                 event = recv_native(&mut input, |skipped| {
                     if let Some(runtime) = owner.upgrade()
                         && runtime.summary_live()
@@ -81,6 +94,8 @@ async fn pump(
                 };
                 input = generation.native.take_events()?;
                 finished = generation.bridge.finished.clone();
+                shell_updates = generation.bridge.shell_updates.subscribe();
+                commands = Default::default();
                 ingress = super::telemetry::EventIngress::default();
                 runtime.continue_interrupted(true).await?;
                 if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) {
@@ -91,7 +106,7 @@ async fn pump(
             }
             let Some(event) = incoming else { continue; };
             ingress.observe(generation.generation_id, &runtime.binding.session.id, &event, started);
-            if !process(&runtime, &generation, event).await? { return Ok(()); }
+            if !process(&runtime, &generation, event, &mut commands).await? { return Ok(()); }
         }
     }.await;
     if let Some(runtime) = owner.upgrade() {
@@ -128,6 +143,7 @@ async fn process(
     runtime: &LocalRuntime,
     generation: &Generation,
     mut event: Value,
+    commands: &mut super::shell_changes::RecentCommands,
 ) -> Result<bool> {
     if let Some(reply) = generation.native.goal_attachment_response(&event).await {
         generation.native.send(reply)?;
@@ -207,7 +223,10 @@ async fn process(
     }
     let owns_thread = events::thread_id(&event) == Some(&runtime.binding.session.id);
     let completed = owns_thread && event["method"] == "turn/completed";
-    if let Some(public) = events::session_event(&event, &runtime.binding.session.id) {
+    if let Some(mut public) = events::session_event(&event, &runtime.binding.session.id) {
+        if owns_thread && let SessionEvent::ToolChanged { item, turn_id } = &mut public {
+            commands.observe(runtime, turn_id, item).await;
+        }
         {
             let mut intent = runtime
                 .intent

@@ -16,6 +16,7 @@ mod metadata;
 pub(crate) mod permissions;
 mod recovery;
 mod route;
+mod shell_changes;
 mod status;
 mod supervisor;
 mod telemetry;
@@ -105,6 +106,7 @@ impl LocalRuntime {
             false,
         )?;
         let recipe = Recipe {
+            store: store.clone(),
             program: options.program.clone(),
             runtime_cache: options.directory.join("cache/runtime"),
             home,

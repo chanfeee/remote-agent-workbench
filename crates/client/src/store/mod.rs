@@ -9,6 +9,7 @@ mod message_times;
 mod schema;
 mod servers;
 mod sessions;
+mod shell_changes;
 mod ssh_credentials;
 mod transfers;
 mod trust;

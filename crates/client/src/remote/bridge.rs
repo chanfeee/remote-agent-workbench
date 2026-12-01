@@ -4,7 +4,10 @@ use super::Remote;
 use crate::{ClientError, Result};
 use remote_codex_protocol::{Fault, MAX_FRAME, Request, SANDBOXED_CHANNEL_CAPABILITY};
 use std::{sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::watch};
+use tokio::{
+    net::TcpListener,
+    sync::{broadcast, watch},
+};
 use tokio_tungstenite::{
     accept_hdr_async_with_config,
     tungstenite::{
@@ -21,17 +24,23 @@ pub(crate) struct Bridge {
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
     pub(crate) finished: watch::Receiver<Option<remote_codex_protocol::Fault>>,
+    pub(crate) shell_updates: broadcast::Sender<(String, String)>,
+}
+
+pub(crate) struct BridgeSessionContext {
+    pub(crate) store: crate::store::LocalStore,
+    pub(crate) approvals: Arc<crate::local::approvals::Approvals>,
+    pub(crate) permissions: Arc<crate::local::permissions::Permissions>,
+    pub(crate) recovery: Arc<super::recovery::Recovery>,
 }
 
 impl Bridge {
     pub(crate) async fn start(
         remote: Arc<Remote>,
-        (revision, require_sandbox): (i64, bool),
+        (revision, require_sandbox, workspace): (i64, bool, &str),
         runtime: remote_codex_protocol::ExecutionRuntime,
         mcp: Vec<remote_codex_protocol::ExecutionCommand>,
-        approvals: Arc<crate::local::approvals::Approvals>,
-        permissions: Arc<crate::local::permissions::Permissions>,
-        recovery: Arc<super::recovery::Recovery>,
+        context: BridgeSessionContext,
     ) -> Result<Self> {
         if require_sandbox
             && !remote
@@ -54,7 +63,21 @@ impl Bridge {
         );
         let url = format!("ws://{}{}", listener.local_addr()?, capability);
         let channel = uuid::Uuid::new_v4().to_string();
-        let request = if require_sandbox {
+        let request = if remote
+            .identity
+            .capabilities
+            .iter()
+            .any(|c| c == remote_codex_protocol::SHELL_CHANGES_CAPABILITY)
+        {
+            Request::OpenWorkspaceExecution {
+                channel: channel.clone(),
+                revision,
+                runtime,
+                mcp,
+                workspace: workspace.to_owned(),
+                require_sandbox,
+            }
+        } else if require_sandbox {
             Request::OpenSandboxedExecution {
                 channel: channel.clone(),
                 revision,
@@ -73,7 +96,10 @@ impl Bridge {
         let (stop, mut stopped) = watch::channel(false);
         let connection = remote.clone();
         let id = channel.clone();
+        let server_id = remote.server.id.clone();
         let (finished, completion) = watch::channel(None);
+        let (shell_updates, _) = broadcast::channel(64);
+        let notify_shell_update = shell_updates.clone();
         let task = tokio::spawn(async move {
             let result: Result<()> = async {
             loop {
@@ -110,6 +136,11 @@ impl Bridge {
                     handshake = tokio::time::timeout(Duration::from_secs(5), handshake) => match handshake { Ok(Ok(ws)) => ws, _ => continue },
                     _ = stopped.changed() => return Ok(()),
                 };
+                let shell_sink = relay::ShellChangesSink::new(
+                    &context.store,
+                    &server_id,
+                    &notify_shell_update,
+                );
                 // An executor has one initialized native transport. Reconnection is
                 // handled below that transport, never by replaying initialize.
                 return relay::run(
@@ -117,9 +148,8 @@ impl Bridge {
                     &connection,
                     &id,
                     &mut stopped,
-                    &approvals,
-                    &permissions,
-                    &recovery,
+                    &context,
+                    &shell_sink,
                 )
                 .await;
             }
@@ -137,6 +167,7 @@ impl Bridge {
             stop,
             task,
             finished: completion,
+            shell_updates,
         })
     }
 

@@ -7,18 +7,42 @@ use std::collections::BTreeMap;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
+mod shell_changes;
+
+use shell_changes::{ShellCorrelations, shell_changes};
+
+pub(super) struct ShellChangesSink<'a> {
+    store: &'a crate::store::LocalStore,
+    server_id: &'a str,
+    updates: &'a tokio::sync::broadcast::Sender<(String, String)>,
+}
+
+impl<'a> ShellChangesSink<'a> {
+    pub(super) fn new(
+        store: &'a crate::store::LocalStore,
+        server_id: &'a str,
+        updates: &'a tokio::sync::broadcast::Sender<(String, String)>,
+    ) -> Self {
+        Self {
+            store,
+            server_id,
+            updates,
+        }
+    }
+}
+
 pub(super) async fn run(
     mut frontend: WebSocketStream<TcpStream>,
     remote: &Remote,
     id: &str,
     stopped: &mut watch::Receiver<bool>,
-    approvals: &crate::local::approvals::Approvals,
-    permissions: &crate::local::permissions::Permissions,
-    recovery: &super::super::recovery::Recovery,
+    context: &super::BridgeSessionContext,
+    shell_sink: &ShellChangesSink<'_>,
 ) -> Result<()> {
     let mut cursor = 0;
     let mut backend = attach(remote, id, cursor).await?;
     let mut outbox = BTreeMap::<String, Frame>::new();
+    let mut shell_correlations = ShellCorrelations::default();
     let mut heard = tokio::time::Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
     loop {
@@ -33,9 +57,9 @@ pub(super) async fn run(
                         frontend.send(Message::Text(response.to_string().into())).await.map_err(|_|ClientError::RemoteResponse)?;
                         continue;
                     }
-                    let approval = approvals.take(&message)?.map(Box::new);
+                    let approval = context.approvals.take(&message)?.map(Box::new);
                     let permissions = if approval.is_none() {
-                        match permissions.authorization(&message).await {
+                        match context.permissions.authorization(&message).await {
                             Ok(grant) => grant.map(Box::new),
                             Err(error) => {
                                 let response=remote_codex_adapter::thread::response(message["id"].clone(), Err(error));
@@ -52,6 +76,9 @@ pub(super) async fn run(
                     }
                     let operation = approval.as_ref().map(|a| a.id.clone()).unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     let frame = Frame::Execute {operation:operation.clone(), message, approval, permissions};
+                    if let Frame::Execute { message, .. } = &frame {
+                        shell_correlations.track_start(message);
+                    }
                     outbox.insert(operation, frame.clone());
                     codec::write(&mut backend.writer, &frame).await.is_err()
                 }
@@ -64,10 +91,30 @@ pub(super) async fn run(
                 Ok(Some(Frame::Event {cursor: next, message})) => {
                     heard = tokio::time::Instant::now();
                     if next > cursor {
-                        if message["method"] == "remoteCodex/operationAccepted" {
-                            if let Some(operation) = message.pointer("/params/operation").and_then(Value::as_str) { outbox.remove(operation); }
-                        } else {
-                            frontend.send(Message::Text(message.to_string().into())).await.map_err(|_| ClientError::RemoteResponse)?;
+                        match message["method"].as_str() {
+                            Some("remoteCodex/operationAccepted") => {
+                                if let Some(operation) = message.pointer("/params/operation").and_then(Value::as_str) { outbox.remove(operation); }
+                            }
+                            Some("remoteCodex/shellChanges") => {
+                                if let Ok(update) = shell_changes(&message)
+                                    && shell_correlations.matches(&update)
+                                {
+                                    shell_sink.store.save_shell_changes(
+                                        shell_sink.server_id,
+                                        &update.thread_id,
+                                        &update.item_id,
+                                        &update.changes,
+                                    ).await?;
+                                    if !update.changes.is_empty() {
+                                        let _ = shell_sink.updates.send((update.thread_id, update.item_id));
+                                    }
+                                }
+                            }
+                            _ => {
+                                shell_correlations.observe_response(&message);
+                                shell_correlations.process_exited(&message);
+                                frontend.send(Message::Text(message.to_string().into())).await.map_err(|_| ClientError::RemoteResponse)?;
+                            }
                         }
                         cursor = next;
                     }
@@ -83,7 +130,7 @@ pub(super) async fn run(
         if reconnect {
             loop {
                 let restored = tokio::select! {
-                    result = reconnect_channel(remote, id, cursor, recovery) => result,
+                    result = reconnect_channel(remote, id, cursor, &context.recovery) => result,
                     _ = stopped.changed() => return Ok(()),
                 };
                 backend = restored?;
@@ -96,8 +143,10 @@ pub(super) async fn run(
                 }
                 if delivered {
                     heard = tokio::time::Instant::now();
-                    if !recovery.rebuilding() {
-                        recovery.publish(remote_codex_core::session::EnvironmentState::Ready);
+                    if !context.recovery.rebuilding() {
+                        context
+                            .recovery
+                            .publish(remote_codex_core::session::EnvironmentState::Ready);
                     }
                     break;
                 }
@@ -200,6 +249,7 @@ async fn reconnect_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn account_credentials_are_rejected_before_ssh_serialization() {
         for path in ["env", "envPolicy"] {

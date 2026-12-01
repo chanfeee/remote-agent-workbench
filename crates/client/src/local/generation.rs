@@ -6,7 +6,8 @@ use crate::{
         skills::{SkillMap, SkillSelection},
     },
     progress::{PrepareEvent, PrepareStage},
-    remote::bridge::Bridge,
+    remote::bridge::{Bridge, BridgeSessionContext},
+    store::LocalStore,
 };
 use remote_codex_adapter::thread::{Codex, OpenSource, OpenThread, Thread};
 
@@ -14,6 +15,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 pub(super) struct Recipe {
+    pub store: LocalStore,
     pub program: remote_codex_adapter::program::Launch,
     pub runtime_cache: PathBuf,
     pub home: PathBuf,
@@ -98,12 +100,15 @@ impl Recipe {
             self.mode == "sandboxed" && execution_mode(&self.config)? == "unrestricted";
         let bridge = Bridge::start(
             remote.clone(),
-            (self.revision, require_sandbox),
+            (self.revision, require_sandbox, &self.cwd),
             runtime,
             mcp.commands,
-            approvals.clone(),
-            permissions.clone(),
-            recovery,
+            BridgeSessionContext {
+                store: self.store.clone(),
+                approvals: approvals.clone(),
+                permissions: permissions.clone(),
+                recovery,
+            },
         )
         .await?;
         progress(PrepareEvent::Stage(PrepareStage::StartLocalCodex));
