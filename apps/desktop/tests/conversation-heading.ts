@@ -134,21 +134,34 @@ export async function conversationHeading() {
       return { top: view.scrollTop, height: view.clientHeight };
     });
   try {
-    mark('Setting narrow window size and writing test preferences');
+    mark('Setting narrow window size');
     await browser.setWindowSize(900, 700);
-    await invokeWindow('main', 'preferences', {
-      value: {
-        ...preferences,
-        conversation_header_collapsed: false,
-        sidebar_visible: true,
-        workspaces_collapsed: false,
-        collapsed_nodes: [],
-      },
-    });
-    mark('Reloading window with test preferences');
-    await browser.refresh();
-    await $('button=Settings').waitForDisplayed();
-    await expect($('[aria-label="Conversation heading"]')).not.toExist();
+    // Fresh E2E profiles already have this layout. Seeded profiles may need a reload.
+    if (
+      preferences.conversation_header_collapsed ||
+      !preferences.sidebar_visible ||
+      preferences.workspaces_collapsed ||
+      preferences.collapsed_nodes.length
+    ) {
+      mark('Writing test preferences');
+      await invokeWindow('main', 'preferences', {
+        value: {
+          ...preferences,
+          conversation_header_collapsed: false,
+          sidebar_visible: true,
+          workspaces_collapsed: false,
+          collapsed_nodes: [],
+        },
+      });
+      mark('Reloading window with test preferences');
+      await browser.refresh();
+      mark('Waiting for main window after preferences reload');
+      await $('button=Settings').waitForDisplayed();
+    }
+    mark('Checking empty conversation layout');
+    expect(await browser.execute(() => document.querySelector('[aria-label="Conversation heading"]') === null)).toBe(
+      true,
+    );
     await install();
     mark('Opening first session and loading history');
     await $('[aria-label="Recent sessions"] button').click();
@@ -198,6 +211,7 @@ export async function conversationHeading() {
     );
     mark('Reloading window to verify persisted layout');
     await browser.refresh();
+    mark('Waiting for main window after persistence reload');
     await $('button=Settings').waitForDisplayed();
     await install();
     mark('Reopening session and checking persisted layout');
@@ -206,10 +220,16 @@ export async function conversationHeading() {
     await toggle().click();
     await expect(toggle()).toHaveAttribute('aria-expanded', 'true');
   } finally {
-    mark('Restoring original preferences and window size');
-    await invokeWindow('main', 'preferences', { value: preferences });
-    await browser.refresh();
-    await $('button=Settings').waitForDisplayed();
-    await browser.setWindowSize(size.width, size.height);
+    try {
+      mark('Restoring original preferences');
+      await invokeWindow('main', 'preferences', { value: preferences });
+      mark('Reloading restored preferences');
+      await browser.refresh();
+      mark('Waiting for main window after cleanup reload');
+      await $('button=Settings').waitForDisplayed();
+    } finally {
+      mark('Restoring window dimensions');
+      await browser.setWindowSize(size.width, size.height);
+    }
   }
 }
