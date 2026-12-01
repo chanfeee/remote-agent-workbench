@@ -50,7 +50,7 @@ impl Store {
             .bind(id)
             .fetch_optional(&self.pool)
             .await
-            .checked("STORAGE_ERROR", "cannot read execution owner")
+            .map_err(|error| ledger_error("cannot read execution owner", error))
     }
     pub async fn mark_channel_lost(&self, id: &str) -> Result<()> {
         let mut tx = self
@@ -91,7 +91,7 @@ impl Store {
                 .bind(channel)
                 .fetch_one(&self.pool)
                 .await
-                .checked("STORAGE_ERROR", "cannot inspect replay floor")?;
+                .map_err(|error| ledger_error("cannot inspect replay floor", error))?;
         if after < floor {
             return Err(Fault {
                 code: "EXECUTION_REPLAY_EXPIRED".into(),
@@ -100,7 +100,8 @@ impl Store {
             });
         }
         let rows:Vec<(i64,String)>=sqlx::query_as("SELECT cursor,record FROM exec_events WHERE channel=? AND cursor>? ORDER BY cursor LIMIT 64")
-            .bind(channel).bind(after).fetch_all(&self.pool).await.checked("STORAGE_ERROR","cannot read execution responses")?;
+            .bind(channel).bind(after).fetch_all(&self.pool).await
+            .map_err(|error| ledger_error("cannot read execution responses", error))?;
         rows.into_iter()
             .map(|(cursor, record)| {
                 Ok((
@@ -199,17 +200,32 @@ impl Store {
     }
 
     pub async fn acknowledge_events(&self, channel: &str, cursor: i64) -> Result<()> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.checked(
-            "STORAGE_ERROR",
-            "cannot retire acknowledged execution results",
-        )?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|error| ledger_error("cannot retire acknowledged execution results", error))?;
         prune_acknowledged(&mut tx, channel, cursor).await?;
         sqlx::query("UPDATE operations SET result='null' WHERE event_cursor<=? AND substr(id,1,instr(id,'/')-1)=? AND result<>'null'")
             .bind(cursor).bind(channel).execute(&mut *tx).await
-            .checked("STORAGE_ERROR", "cannot compact acknowledged execution results")?;
+            .map_err(|error| ledger_error("cannot compact acknowledged execution results", error))?;
         tx.commit()
             .await
-            .checked("STORAGE_ERROR", "cannot commit replay cleanup")
+            .map_err(|error| ledger_error("cannot commit replay cleanup", error))
+    }
+}
+
+pub(super) fn ledger_error(message: &str, error: sqlx::Error) -> Fault {
+    const SQLITE_BUSY: i32 = 5;
+    const SQLITE_LOCKED: i32 = 6;
+    if error
+        .as_database_error()
+        .and_then(|error| error.code()?.parse::<i32>().ok())
+        .is_some_and(|code| matches!(code & 0xff, SQLITE_BUSY | SQLITE_LOCKED))
+    {
+        Fault::new("EXECUTION_LEDGER_BUSY", message)
+    } else {
+        Fault::new("STORAGE_ERROR", message)
     }
 }
 
@@ -289,4 +305,84 @@ async fn record_approval(db: &mut SqliteConnection, grant: &CommandApproval) -> 
         .bind(json!(grant.argv).to_string()).bind(&grant.cwd).execute(db).await
         .checked("STORAGE_ERROR", "cannot record approval")?;
     Ok(written.rows_affected() == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::sqlite_options_for_fs;
+    use sqlx::{Connection, sqlite::SqliteLockingMode};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn held_ledger_lock_is_retryable_without_acknowledging_results()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let fixture = tempfile::tempdir()?;
+        let root = fixture.path().join("state");
+        crate::paths::private(&root)?;
+        let database = root.join("execution.sqlite3");
+        let options = sqlite_options_for_fs(true).busy_timeout(Duration::from_millis(40));
+        let store = Store::open_with_options(
+            &root,
+            options.clone(),
+            true,
+            "fixture-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
+        let channel = "fixture-channel";
+        let owner = "fixture-profile";
+        let operation = "fixture-channel/fixture-operation";
+        store.create_channel(channel, owner, 1).await?;
+        let result = json!({"fixture":true});
+        let cursor = store.append_event(channel, &result).await?;
+        let mut holder = SqliteConnection::connect_with(
+            &options
+                .filename(&database)
+                .locking_mode(SqliteLockingMode::Normal),
+        )
+        .await?;
+        insert_operation(&mut holder, operation, "fixture-digest").await?;
+        write_operation_result(&mut holder, operation, &result, Some(cursor)).await?;
+        let mut lock = holder.begin_with("BEGIN IMMEDIATE").await?;
+        for error in [
+            store.execution_events(channel, 0).await.unwrap_err(),
+            store.channel_owner(channel).await.unwrap_err(),
+            store.inspect_execution(owner, channel).await.unwrap_err(),
+            store.acknowledge_events(channel, cursor).await.unwrap_err(),
+        ] {
+            assert_eq!(error.code, "EXECUTION_LEDGER_BUSY");
+            assert!(!error.outcome_unknown);
+        }
+        let (_, stored) = read_operation(&mut *lock, operation)
+            .await?
+            .ok_or("missing operation")?;
+        assert_eq!(stored, Some(result.to_string()));
+        lock.rollback().await?;
+
+        assert_eq!(
+            store.execution_events(channel, 0).await?,
+            vec![(cursor, result)]
+        );
+        for _ in 0..2 {
+            store.acknowledge_events(channel, cursor).await?;
+            let (_, stored) = read_operation(&mut holder, operation)
+                .await?
+                .ok_or("missing operation")?;
+            assert_eq!(stored.as_deref(), Some("null"));
+        }
+        assert_eq!(
+            store.execution_events("missing", 0).await.unwrap_err().code,
+            "STORAGE_ERROR"
+        );
+        assert_eq!(
+            store
+                .inspect_execution("other", channel)
+                .await
+                .unwrap_err()
+                .code,
+            "EXECUTION_NOT_FOUND"
+        );
+        Ok(())
+    }
 }

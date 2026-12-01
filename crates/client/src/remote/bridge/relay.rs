@@ -1,6 +1,7 @@
 use super::*;
 use crate::{remote::Channel, ssh::SshHealth};
 use futures_util::{SinkExt, StreamExt};
+use remote_codex_core::session::EnvironmentState;
 use remote_codex_protocol::{Frame, codec};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -68,7 +69,7 @@ pub(super) async fn run(
                 route.inspect(id, cursor, &context.recovery).await?;
                 attach(route, id, cursor, &context.recovery).await?
             } else {
-                reconnect_channel(route, id, cursor, &context.recovery, true).await?
+                reconnect_channel(route, id, cursor, &context.recovery, true, None).await?
             });
             if context.recovery.manually_disconnected() {
                 drop(backend.take());
@@ -77,6 +78,7 @@ pub(super) async fn run(
             replay_outbox(
                 backend.as_mut().ok_or(ClientError::RemoteResponse)?,
                 &outbox,
+                cursor,
             )
             .await?;
             if context.recovery.manually_disconnected() {
@@ -90,6 +92,7 @@ pub(super) async fn run(
         let remote = route.current()?;
         let backend_ref = backend.as_mut().ok_or(ClientError::RemoteResponse)?;
         let mut inspect_immediately = false;
+        let mut reconnect_error = None;
         let reconnect = tokio::select! {
             _ = stopped.changed() => break,
             changed = manual.changed() => {
@@ -169,6 +172,11 @@ pub(super) async fn run(
                     codec::write(&mut backend_ref.writer, &Frame::Ack {cursor}).await.is_err()
                 }
                 Ok(Some(Frame::Heartbeat)) => { heard = tokio::time::Instant::now(); false },
+                Ok(Some(Frame::Error(fault))) if fault.code == "EXECUTION_LEDGER_BUSY" && !fault.outcome_unknown => {
+                    reconnect_error = Some(fault.into());
+                    inspect_immediately = true;
+                    true
+                }
                 Ok(Some(Frame::Error(fault))) if matches!(fault.code.as_str(), "EXECUTION_REPLAY_EXPIRED" | "EXECUTION_ON_OTHER_NODE") => {
                     // The service may acknowledge Attach before it reads replay.
                     route.hold();
@@ -194,6 +202,7 @@ pub(super) async fn run(
                     cursor,
                     &context.recovery,
                     std::mem::take(&mut inspect_immediately),
+                    reconnect_error.take(),
                 )
                 .await?;
                 if context.recovery.manually_disconnected() {
@@ -207,6 +216,7 @@ pub(super) async fn run(
                 if replay_outbox(
                     backend.as_mut().ok_or(ClientError::RemoteResponse)?,
                     &outbox,
+                    cursor,
                 )
                 .await
                 .is_ok()
@@ -293,7 +303,16 @@ pub(super) async fn attach(
     }
 }
 
-async fn replay_outbox(backend: &mut Channel, outbox: &BTreeMap<String, Frame>) -> Result<()> {
+async fn replay_outbox(
+    backend: &mut Channel,
+    outbox: &BTreeMap<String, Frame>,
+    cursor: i64,
+) -> Result<()> {
+    if cursor > 0 {
+        // Attach resumes after this cursor. Its previous acknowledgement may
+        // still have been in flight when the old transport closed.
+        codec::write(&mut backend.writer, &Frame::Ack { cursor }).await?;
+    }
     for frame in outbox.values() {
         codec::write(&mut backend.writer, frame).await?;
     }
@@ -306,18 +325,33 @@ async fn reconnect_channel(
     after: i64,
     recovery: &super::super::recovery::Recovery,
     immediate: bool,
+    error: Option<ClientError>,
 ) -> Result<Channel> {
-    let mut error = ClientError::Ssh(255);
+    let mut error = error.unwrap_or(ClientError::Ssh(255));
     let mut immediate = immediate;
     loop {
-        if recovery.rebuilding() && !immediate {
+        let ledger_busy = error.code() == "EXECUTION_LEDGER_BUSY" && !error.outcome_is_unknown();
+        if recovery.rebuilding() && !immediate && !ledger_busy {
             return Err(error);
         }
-        if immediate {
-            immediate = false;
-        } else {
+        if ledger_busy {
+            route.hold();
+            recovery.publish(EnvironmentState::Recovering {
+                reason: "Waiting for the remote execution database lock to clear".into(),
+            });
+            if !immediate {
+                let mut manual = recovery.subscribe_manual_pause();
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+                    result = manual.wait_for(|pause| pause.requested) => {
+                        result.map_err(|_| ClientError::RemoteResponse)?;
+                    }
+                }
+            }
+        } else if !immediate {
             recovery.wait(&error).await?;
         }
+        immediate = false;
         let result = async {
             route.inspect(id, after, recovery).await?;
             attach(route, id, after, recovery).await
