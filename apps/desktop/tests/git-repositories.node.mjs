@@ -65,3 +65,26 @@ test('legacy paths are offered separately and removed when a bound choice is sav
   assert.deepEqual(readGitRepositories(saved), {});
   assert.equal(readLegacyGitRepository(saved, [other]), null);
 });
+
+test('explicit development profiles keep their choices and legacy data separate', () => {
+  const saved = storage();
+  const key = gitOriginKey(origin, path);
+  const legacy = JSON.stringify({ server: other.name, path });
+  const defaultChoice = { [key]: gitRepositoryChoice(origin, origin, path) };
+  const firstProfileChoice = { [key]: gitRepositoryChoice(origin, other, path) };
+  const secondProfileChoice = { [key]: gitRepositoryChoice(origin, other, '/different/project') };
+  saved.setItem(legacyGitRepositoryKey, legacy);
+
+  writeGitRepositories(saved, defaultChoice);
+  assert.deepEqual(readGitRepositories(saved, {}, 'profile-1'), {});
+  writeGitRepositories(saved, firstProfileChoice, true, 'profile-1');
+  writeGitRepositories(saved, secondProfileChoice, true, 'profile-2');
+  assert.deepEqual(readGitRepositories(saved, {}, 'profile-1'), firstProfileChoice);
+  assert.deepEqual(readGitRepositories(saved, {}, 'profile-2'), secondProfileChoice);
+  assert.deepEqual(readGitRepositories(saved), defaultChoice);
+  assert.equal(saved.getItem(legacyGitRepositoryKey), legacy);
+
+  const unreadableLegacy = { getItem: () => assert.fail('custom profile read shared legacy metadata') };
+  assert.equal(readLegacyGitRepository(unreadableLegacy, [other], 'profile-1'), null);
+  assert.deepEqual(readLegacyGitRepository(saved, [other]), { server: other, path });
+});

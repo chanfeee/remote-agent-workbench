@@ -1,7 +1,14 @@
 import type { Server } from '../bridge/types';
 
-export const gitRepositoryChoicesKey = 'git-sidebar-repositories-v2';
+const profileScope = import.meta.env?.DEV ? import.meta.env.VITE_REMOTE_CODEX_DEV_PROFILE_SCOPE : undefined;
 export const legacyGitRepositoryKey = 'git-sidebar-repository';
+
+function choicesKey(scope?: string) {
+  const key = 'git-sidebar-repositories-v2';
+  return scope ? `${key}:${scope}` : key;
+}
+
+export const gitRepositoryChoicesKey = choicesKey(profileScope);
 
 interface RepositoryChoice {
   originServerId: string | null;
@@ -39,10 +46,11 @@ function absolutePath(value: unknown): value is string {
 export function readGitRepositories(
   storage: Pick<Storage, 'getItem'>,
   fallback: RepositoryChoices = {},
+  scope = profileScope,
 ): RepositoryChoices {
   let value: unknown;
   try {
-    value = JSON.parse(storage.getItem(gitRepositoryChoicesKey) ?? 'null');
+    value = JSON.parse(storage.getItem(choicesKey(scope)) ?? 'null');
   } catch {
     return fallback;
   }
@@ -66,16 +74,19 @@ export function writeGitRepositories(
   storage: Pick<Storage, 'setItem' | 'removeItem'>,
   choices: RepositoryChoices,
   replaceLegacy = false,
+  scope = profileScope,
 ) {
   try {
-    storage.setItem(gitRepositoryChoicesKey, JSON.stringify(choices));
-    if (replaceLegacy) storage.removeItem(legacyGitRepositoryKey);
+    storage.setItem(choicesKey(scope), JSON.stringify(choices));
+    if (replaceLegacy && !scope) storage.removeItem(legacyGitRepositoryKey);
   } catch {
     // The choice still works for the current window if persistence is unavailable.
   }
 }
 
-export function readLegacyGitRepository(storage: Pick<Storage, 'getItem'>, servers: Server[]) {
+export function readLegacyGitRepository(storage: Pick<Storage, 'getItem'>, servers: Server[], scope = profileScope) {
+  // Legacy choices predate profile isolation and can only be confirmed under the default profile.
+  if (scope) return null;
   const value = storedValue(storage, legacyGitRepositoryKey);
   if (!record(value) || !absolutePath(value.path)) return null;
   const server = servers.find((server) => server.name === value.server);
