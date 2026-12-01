@@ -1,7 +1,11 @@
-use crate::{error::Result, state::AppState};
+use crate::{
+    error::Result,
+    state::{AppState, unavailable},
+};
 use remote_codex_client::application::{
     ExtensionSelection, LocalExtensions, LoginStart, NativeStatus,
 };
+use std::sync::atomic::Ordering;
 use tauri::{State, WebviewWindow};
 
 #[tauri::command]
@@ -104,18 +108,19 @@ pub(crate) async fn session_defaults(
     server: String,
 ) -> Result<remote_codex_client::application::SessionDefaults> {
     let context = state.window(&window)?;
-    let mut native = context.native.lock().await;
-    if native.is_none() {
-        *native = Some(context.client.native().open().await?);
+    let native = context.native.lock().await;
+    if context.closing.load(Ordering::Acquire) {
+        return Err(unavailable());
     }
-    Ok(context
-        .client
-        .native()
-        .defaults(
-            native.as_ref().ok_or_else(crate::state::unavailable)?,
-            &server,
-        )
-        .await?)
+    let service = context.client.native();
+    if let Some(account) = native.as_ref() {
+        return Ok(service.defaults(account, &server).await?);
+    }
+    // A preview needs configuration data but has no account interaction to keep alive.
+    let preview = service.open().await?;
+    let defaults = service.defaults(&preview, &server).await;
+    preview.close().await;
+    Ok(defaults?)
 }
 
 #[tauri::command]
