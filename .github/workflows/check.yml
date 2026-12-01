@@ -14,6 +14,104 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  summary:
+    name: Check summary
+    needs: [frontend, rust, linux-service-vm, macos, windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+      - name: Summarize check results
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          # Keep the reporter inline so it can run without checking out the PR.
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+
+          checks = {
+              "frontend": "Frontend",
+              "rust": "Rust",
+              "linux-service-vm": "Linux VM",
+              "macos": "macOS",
+              "windows": "Windows",
+          }
+          results = json.loads(os.environ["CHECK_RESULTS"])
+          repository = os.environ["GITHUB_REPOSITORY"]
+          run_id = os.environ["GITHUB_RUN_ID"]
+          attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+          run_url = f"{os.environ['GITHUB_SERVER_URL']}/{repository}/actions/runs/{run_id}"
+          attempt_url = f"{run_url}/attempts/{attempt}"
+          endpoint = f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"
+
+          # A partial rerun may omit jobs inherited from an earlier attempt.
+          # Keep needs as the source for overall check results.
+          try:
+              response = subprocess.run(
+                  ["gh", "api", "--paginate", "--slurp", endpoint],
+                  capture_output=True, check=True, text=True, timeout=20,
+              )
+              jobs = {job["name"]: job for page in json.loads(response.stdout) for job in page["jobs"]}
+              availability = ""
+          except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+              jobs = {}
+              availability = "Job details unavailable. Results are from workflow dependencies."
+
+          def markdown(value):
+              return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", " ".join(value.split()))
+
+          def details(result, job, depends_on_rust):
+              if result == "skipped" and depends_on_rust:
+                  rust = results["rust"]["result"]
+                  if rust != "success":
+                      return {
+                          "failure": "Blocked by Rust failure",
+                          "cancelled": "Blocked by Rust cancellation",
+                          "skipped": "Rust dependency skipped",
+                      }.get(rust, "Rust prerequisite did not succeed")
+              if job is None:
+                  return f"[Open run](<{attempt_url}>)" if result == "failure" else ""
+              job_url = f"{run_url}/job/{int(job['id'])}"
+              if result in ("failure", "timed_out"):
+                  failed = [step for step in (job.get("steps") or []) if step["conclusion"] == "failure"]
+                  if failed:
+                      first = min(failed, key=lambda step: step["number"])
+                      return f"Failed step: [{markdown(first['name'])}](<{job_url}>)"
+              return f"[Open job](<{job_url}>)"
+
+          lines = [
+              "## Check results",
+              "",
+              f"[Workflow run · attempt {attempt}](<{attempt_url}>)",
+              "",
+              "| Check | Result | Details |",
+              "| --- | --- | --- |",
+          ]
+          for job_id, label in checks.items():
+              result = results[job_id]["result"]
+              depends_on_rust = job_id in ("linux-service-vm", "macos", "windows")
+              job = jobs.get(job_id)
+              detail = details(result, job, depends_on_rust)
+              lines.append(f"| {label} | {result} | {detail} |")
+              for name, matrix_job in sorted(jobs.items()):
+                  if name.startswith(f"{job_id} ("):
+                      matrix_result = matrix_job.get("conclusion") or result
+                      matrix_detail = details(matrix_result, matrix_job, depends_on_rust)
+                      variant = markdown(name[len(job_id) + 2:].removesuffix(")"))
+                      lines.append(f"| ↳ {variant} | {matrix_result} | {matrix_detail} |")
+          if availability:
+              lines.extend(("", availability))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(lines) + "\n")
+          PY
+
   frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
