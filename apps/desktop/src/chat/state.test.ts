@@ -284,3 +284,61 @@ it('applies message and tool deltas, optimistic IDs and control barriers in one 
     { id: 'optimistic', clientId: 'optimistic', role: 'user', text: 'Question', sentAt: 7 },
   ]);
 });
+
+it('indexes earlier rows when a streaming tail batch also resolves a user alias or updates an MCP tool', () => {
+  const state = reduceEvent(initialChat(session, 'dev', settings, []), {
+    type: 'turn_started',
+    id: 'turn',
+    timing: { ...emptyTiming(), started_at: 100 },
+  });
+  state.messages = [
+    { id: 'historical', role: 'user', turn: 'older', text: 'Earlier turn' },
+    { id: 'optimistic', clientId: 'client', role: 'user', text: 'Follow up', sentAt: 125 },
+    { id: 'native', role: 'user', turn: 'turn', text: 'Follow up' },
+    {
+      id: 'tool',
+      role: 'assistant',
+      turn: 'turn',
+      text: '',
+      tool: { id: 'tool', kind: 'mcpToolCall', status: 'inProgress', title: 'Tool', output: '', changes: [] },
+    },
+    { id: 'answer', role: 'assistant', turn: 'turn', text: 'First' },
+  ];
+  const stream: SessionEvent = {
+    type: 'message',
+    turn_id: 'turn',
+    item_id: 'answer',
+    text: ' last',
+    phase: null,
+    complete: false,
+  };
+  const user: SessionEvent = {
+    type: 'user_message',
+    turn_id: 'turn',
+    item_id: 'native',
+    client_id: 'client',
+    text: 'Follow up',
+  };
+  const progress: SessionEvent = {
+    type: 'mcp_tool_progress',
+    thread_id: session.id,
+    turn_id: 'turn',
+    item_id: 'tool',
+    message: 'Reading',
+  };
+  for (const events of [[stream, user, progress], [stream, progress, user]]) {
+    const next = reduceBatch(state, events);
+    expect(next.messages.map(({ id, text }) => [id, text])).toEqual([
+      ['historical', 'Earlier turn'],
+      ['native', 'Follow up'],
+      ['tool', ''],
+      ['answer', 'First last'],
+    ]);
+    expect(next.messages[0]).toBe(state.messages[0]);
+    expect(next.messages[1].sentAt).toBe(125);
+    expect(next.messages[2]).toBe(state.messages[3]);
+    expect(next.mcpProgress.get('tool')).toBe('Reading');
+    expect(state.messages.map(({ id }) => id)).toEqual(['historical', 'optimistic', 'native', 'tool', 'answer']);
+    expect(state.messages[4].text).toBe('First');
+  }
+});

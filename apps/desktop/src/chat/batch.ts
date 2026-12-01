@@ -69,63 +69,85 @@ interface Edit {
 }
 
 class BatchMessages {
-  private messages: (Message | undefined)[] = [];
+  private messages: (Message | undefined)[];
   private hasDuplicate = false;
-  private indexes = new Map<string, number>();
+  private indexes?: Map<string, number>;
   private edits = new Map<number, Edit>();
   private userTurns = new Set<string>();
 
   constructor(initial: Message[]) {
-    initial.forEach((message, index) => {
-      this.messages.push(message);
-      this.indexes.set(`item:${message.id}`, index);
-      if (message.clientId) this.indexes.set(`client:${message.clientId}`, index);
-      if (message.role === 'user' && message.turn) this.userTurns.add(message.turn);
-    });
+    this.messages = initial.slice();
   }
 
   item(id: string): Message | undefined {
-    const index = this.indexes.get(`item:${id}`);
+    if (!this.indexes) {
+      const tail = this.messages[this.messages.length - 1];
+      if (tail?.id === id) return tail;
+    }
+    const index = (this.indexes ??= this.indexMessages()).get(`item:${id}`);
     return index === undefined ? undefined : this.messages[index];
   }
 
-  private edit(id: string, clientId?: string): Edit {
-    const key = `item:${id}`;
-    const byId = this.indexes.get(key);
-    const byClient = clientId ? this.indexes.get(`client:${clientId}`) : undefined;
-    const index = Math.min(byId ?? this.messages.length, byClient ?? this.messages.length);
-    const existing = this.messages[index];
-    let edit = this.edits.get(index);
-    if (!edit) {
-      edit = { message: existing ? { ...existing } : { id, role: 'assistant', text: '' } };
-      this.edits.set(index, edit);
-      this.messages[index] = edit.message;
+  private edit(event: MessageEvent): Edit {
+    const id = event.type === 'tool_changed' ? event.item.id : event.item_id;
+    const tailIndex = this.messages.length - 1;
+    const tail = this.messages[tailIndex];
+    // Streaming updates to the tail assistant row leave IDs and user turns intact.
+    if (!this.indexes && event.type !== 'user_message' && tail?.role === 'assistant' && tail.id === id) {
+      return this.editAt(tailIndex, id);
     }
+
+    const clientId = event.type === 'user_message' ? event.client_id : undefined;
+    const indexes = (this.indexes ??= this.indexMessages());
+    const key = `item:${id}`;
+    const byId = indexes.get(key);
+    const byClient = clientId ? indexes.get(`client:${clientId}`) : undefined;
+    const index = Math.min(byId ?? this.messages.length, byClient ?? this.messages.length);
+    const edit = this.editAt(index, id);
     if (byId !== undefined && byClient !== undefined && byId !== byClient) {
       const duplicate = Math.max(byId, byClient);
       const alias = this.messages[duplicate]?.clientId;
-      if (alias) this.indexes.delete(`client:${alias}`);
-      this.indexes.delete(`item:${this.messages[duplicate]!.id}`);
+      if (alias) indexes.delete(`client:${alias}`);
+      indexes.delete(`item:${this.messages[duplicate]!.id}`);
       this.messages[duplicate] = undefined;
       this.hasDuplicate = true;
       this.edits.delete(duplicate);
     }
-    if (edit.message.id !== id) this.indexes.delete(`item:${edit.message.id}`);
-    this.indexes.set(key, index);
-    if (clientId) this.indexes.set(`client:${clientId}`, index);
+    if (edit.message.id !== id) indexes.delete(`item:${edit.message.id}`);
+    indexes.set(key, index);
+    if (clientId) indexes.set(`client:${clientId}`, index);
     edit.message.id = id;
+    if (event.type === 'user_message' && edit.message.clientId && edit.message.clientId !== clientId)
+      indexes.delete(`client:${edit.message.clientId}`);
+    return edit;
+  }
+
+  private indexMessages(): Map<string, number> {
+    const indexes = new Map<string, number>();
+    this.messages.forEach((message, index) => {
+      if (!message) return;
+      indexes.set(`item:${message.id}`, index);
+      if (message.clientId) indexes.set(`client:${message.clientId}`, index);
+      if (message.role === 'user' && message.turn) this.userTurns.add(message.turn);
+    });
+    return indexes;
+  }
+
+  private editAt(index: number, id: string): Edit {
+    const previous = this.edits.get(index);
+    if (previous) return previous;
+    const existing = this.messages[index];
+    const edit: Edit = { message: existing ? { ...existing } : { id, role: 'assistant', text: '' } };
+    this.edits.set(index, edit);
+    this.messages[index] = edit.message;
     return edit;
   }
 
   receive(state: ChatState, event: MessageEvent) {
-    const edit = this.edit(
-      event.type === 'tool_changed' ? event.item.id : event.item_id,
-      event.type === 'user_message' ? (event.client_id ?? undefined) : undefined,
-    );
+    const edit = this.edit(event);
     const message = edit.message;
     switch (event.type) {
       case 'user_message': {
-        if (message.clientId && message.clientId !== event.client_id) this.indexes.delete(`client:${message.clientId}`);
         message.clientId = event.client_id ?? undefined;
         message.role = 'user';
         message.text = event.text;
