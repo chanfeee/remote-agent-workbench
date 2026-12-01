@@ -224,9 +224,10 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
       }
       if (action.action === 'settings' || action.action === 'goal') {
         try {
-          const usage = store.get(id)?.status.usage;
+          const chat = store.get(id);
+          const atRequest = { usage: chat?.status.usage, environment: chat?.environment };
           const snapshot = await call('session_snapshot', { id });
-          if (current()) update(id, (chat) => (chat.closed ? chat : applySnapshot(chat, snapshot, usage)));
+          if (current()) update(id, (chat) => (chat.closed ? chat : applySnapshot(chat, snapshot, atRequest)));
         } catch (error) {
           if (action.action === 'goal' && action.goal.action === 'set')
             throw {
@@ -246,11 +247,14 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
   const revert = useCallback(
     async (id: string, turn: string) => {
       const epoch = invalidateHistory(id, true);
+      const environment = store.get(id)?.environment;
       try {
         const result = await call('session_revert', { id, beforeTurnId: turn });
         if (history.current.get(id)?.epoch === epoch)
           update(id, (chat) => ({
-            ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot),
+            ...applySnapshot(replaceHistory(chat, result.history, chat.edit?.removedTurns), result.snapshot, {
+              environment,
+            }),
             edit: chat.edit && { ...chat.edit, reverted: true, uncertain: false },
           }));
       } finally {
@@ -258,20 +262,23 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (chain?.epoch === epoch) chain.mutating = false;
       }
     },
-    [invalidateHistory, update],
+    [invalidateHistory, store, update],
   );
   const reloadEdit = useCallback(
     async (id: string) => {
       const epoch = invalidateHistory(id, true);
       try {
         const page = await call('session_history', { id, cursor: null });
+        const environment = store.get(id)?.environment;
         const snapshot = await call('session_snapshot', { id });
         if (history.current.get(id)?.epoch === epoch)
           update(id, (chat) => {
             const submitted = page.turns.some((t) => t.items.some((i) => i.client_id === chat.edit?.clientId));
             const reverted = !page.turns.some((t) => chat.edit?.removedTurns.includes(t.id));
             return {
-              ...applySnapshot(replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []), snapshot),
+              ...applySnapshot(replaceHistory(chat, page, reverted ? chat.edit?.removedTurns : []), snapshot, {
+                environment,
+              }),
               edit: !submitted && chat.edit ? { ...chat.edit, reverted, uncertain: false } : undefined,
             };
           });
@@ -280,7 +287,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (chain?.epoch === epoch) chain.mutating = false;
       }
     },
-    [invalidateHistory, update],
+    [invalidateHistory, store, update],
   );
   const close = useCallback(
     async (id: string) => {

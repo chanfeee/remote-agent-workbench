@@ -104,7 +104,13 @@ export function initialChat(session: Session, server: string, settings: Settings
 export function applySnapshot(
   chat: ChatState,
   snapshot: SessionSnapshot,
-  usageAtRequest = chat.status.usage,
+  {
+    usage = chat.status.usage,
+    environment = chat.environment,
+  }: {
+    usage?: SessionStatus['usage'];
+    environment?: Environment;
+  } = {},
 ): ChatState {
   const discarded = !!snapshot.current_turn && chat.discardedTurns.includes(snapshot.current_turn.id);
   const current = discarded ? null : snapshot.current_turn;
@@ -114,12 +120,13 @@ export function applySnapshot(
       goal: snapshot.goal,
       plan: snapshot.plan && !chat.discardedTurns.includes(snapshot.plan.turn) ? snapshot.plan : null,
       settings: snapshot.settings,
-      environment: snapshot.environment,
+      // A live transition can arrive before an out-of-band snapshot returns.
+      environment: chat.environment === environment ? snapshot.environment : chat.environment,
       status: {
         ...snapshot.status,
         usage: discarded
           ? null
-          : chat.status.usage !== usageAtRequest
+          : chat.status.usage !== usage
             ? chat.status.usage
             : (snapshot.status.usage ?? chat.status.usage),
       },

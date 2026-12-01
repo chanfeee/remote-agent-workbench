@@ -220,7 +220,7 @@ it('preserves known usage across empty snapshots and ignores restoration overtak
   const compacted = { ...recorded, last_tokens: 100, total_tokens: 8200 };
   const live = reduceEvent(known, { type: 'usage_changed', usage: compacted });
   const older = { ...snapshot, status: { ...snapshot.status, usage: recorded } };
-  expect(applySnapshot(live, older, recorded).status.usage).toEqual(compacted);
+  expect(applySnapshot(live, older, { usage: recorded }).status.usage).toEqual(compacted);
   expect(applySnapshot(state, older).status.usage).toEqual(recorded);
   const reverted = { ...state, discardedTurns: ['removed'] };
   const stale = { ...older, current_turn: { id: 'removed', status: 'completed', timing: emptyTiming() } };
