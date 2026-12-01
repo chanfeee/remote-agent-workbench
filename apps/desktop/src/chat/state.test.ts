@@ -326,7 +326,10 @@ it('indexes earlier rows when a streaming tail batch also resolves a user alias 
     item_id: 'tool',
     message: 'Reading',
   };
-  for (const events of [[stream, user, progress], [stream, progress, user]]) {
+  for (const events of [
+    [stream, user, progress],
+    [stream, progress, user],
+  ]) {
     const next = reduceBatch(state, events);
     expect(next.messages.map(({ id, text }) => [id, text])).toEqual([
       ['historical', 'Earlier turn'],
