@@ -10,15 +10,19 @@ import { useDirectoryBrowser } from './useDirectoryBrowser';
 
 export function WorkspaceDialog({
   server,
+  initialPath = '/',
+  chooseRepository = false,
   onClose,
   onOpen,
 }: {
-  server: Server;
+  server: Pick<Server, 'name'>;
+  initialPath?: string;
+  chooseRepository?: boolean;
   onClose: () => void;
   onOpen: (server: string, path: string) => Promise<unknown>;
 }) {
   const { t } = useI18n();
-  const [path, setPath] = useState('/');
+  const [path, setPath] = useState(initialPath);
   const [page, setPage] = useState<{ path: string; contents: DirectoryPage } | null>(null);
   const [error, setError] = useState<LocalizableText>('');
   const browser = useDirectoryBrowser(server.name, (error) => setError(failure(error).message));
@@ -68,8 +72,14 @@ export function WorkspaceDialog({
   return (
     <Modal
       closeLabel={t('Close')}
-      title={t('Add workspace · {server}', { server: server.name })}
-      description={t('Choose a directory on this server, or browse to create a new folder.')}
+      title={t(chooseRepository ? 'Choose Git repository · {server}' : 'Add workspace · {server}', {
+        server: server.name,
+      })}
+      description={t(
+        chooseRepository
+          ? 'Choose a Git repository on this server.'
+          : 'Choose a directory on this server, or browse to create a new folder.',
+      )}
       onClose={() => {
         if (pending !== 'create' && pending !== 'open') onClose();
       }}
@@ -112,16 +122,18 @@ export function WorkspaceDialog({
               <ArrowUp size={14} />
               {t('Parent directory')}
             </button>
-            <button
-              disabled={busy || creating}
-              onClick={() => {
-                setCreating(true);
-                setError('');
-              }}
-            >
-              <FolderPlus size={14} />
-              {t('New folder')}
-            </button>
+            {!chooseRepository && (
+              <button
+                disabled={busy || creating}
+                onClick={() => {
+                  setCreating(true);
+                  setError('');
+                }}
+              >
+                <FolderPlus size={14} />
+                {t('New folder')}
+              </button>
+            )}
           </div>
           {creating && (
             <NewWorkspaceFolder parent={path} busy={busy} onCreate={create} onCancel={() => setCreating(false)} />
@@ -161,7 +173,7 @@ export function WorkspaceDialog({
               .finally(() => setPending(null));
           }}
         >
-          {pending === 'open' ? t('Opening…') : t('Open workspace')}
+          {pending === 'open' ? t('Opening…') : t(chooseRepository ? 'Use this repository' : 'Open workspace')}
         </button>
       </div>
     </Modal>

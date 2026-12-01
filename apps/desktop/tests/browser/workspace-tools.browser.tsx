@@ -4,7 +4,7 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EditorArea } from '../../src/app/ResourcePanels';
 import { call } from '../../src/bridge/client';
-import type { FileContext, GitStatusReport } from '../../src/bridge/files';
+import type { FileContext } from '../../src/bridge/files';
 import type { ToolItem } from '../../src/bridge/types';
 import { ToolMessage } from '../../src/chat/ToolMessage';
 import { FileTree } from '../../src/files/FileTree';
@@ -80,70 +80,6 @@ it('opens Workspace Search from the shortcut and sends the query, glob and case 
   });
   await result.click();
   expect(open).toHaveBeenCalledExactlyOnceWith(context, path);
-  await expect.element(dialog).not.toBeInTheDocument();
-});
-
-it('shows branch, staged and working changes and opens only files that still exist', async () => {
-  const status: GitStatusReport = {
-    available: true,
-    branch: 'feature/fixture',
-    truncated: false,
-    entries: [
-      { path: 'staged.txt', status: 'M ', staged: true, unstaged: false },
-      { path: 'modified.txt', status: ' M', staged: false, unstaged: true },
-      { path: 'removed.txt', status: ' D', staged: false, unstaged: true },
-      { path: 'untracked.txt', status: '??', staged: false, unstaged: true },
-    ],
-  };
-  invoke.mockImplementation(async (command) => {
-    if (command === 'file_git_status') return status;
-    if (command === 'file_git_diff')
-      return {
-        diff: '--- a/modified.txt\n+++ b/modified.txt\n@@ -1 +1 @@\n-before\n+after\n',
-        next_cursor: null,
-        truncated: false,
-      };
-    throw new Error(`Unexpected command: ${command}`);
-  });
-  const open = mountTools();
-  const showChanges = page.getByRole('button', { name: 'Workspace Git Changes' });
-  await showChanges.click();
-  const dialog = page.getByRole('dialog', { name: 'Workspace Git Changes' });
-  await expect.element(dialog.getByText('feature/fixture')).toBeVisible();
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('file_git_status', { context: context.id });
-  await expect.element(dialog.getByRole('heading', { name: 'Staged' })).toBeVisible();
-  await expect.element(dialog.getByRole('heading', { name: 'Working tree' })).toBeVisible();
-  const patch = dialog.getByRole('region', { name: 'File changes' });
-  const openFile = dialog.getByRole('button', { name: 'Open file', exact: true });
-
-  await dialog.getByRole('button', { name: 'M staged.txt' }).click();
-  await expect.element(patch.getByText('+after')).toBeVisible();
-  expect(invoke).toHaveBeenLastCalledWith('file_git_diff', {
-    context: context.id,
-    path: 'staged.txt',
-    staged: true,
-    cursor: undefined,
-  });
-  await expect.element(openFile).toBeVisible();
-
-  await dialog.getByRole('button', { name: 'D removed.txt' }).click();
-  await expect.element(openFile).not.toBeInTheDocument();
-  await dialog.getByRole('button', { name: 'M modified.txt' }).click();
-  await expect.element(patch.getByText('+after')).toBeVisible();
-  expect(invoke).toHaveBeenLastCalledWith('file_git_diff', {
-    context: context.id,
-    path: 'modified.txt',
-    staged: false,
-    cursor: undefined,
-  });
-  await openFile.click();
-  expect(open).toHaveBeenCalledExactlyOnceWith(context, 'modified.txt');
-  await expect.element(dialog).not.toBeInTheDocument();
-
-  await showChanges.click();
-  await dialog.getByRole('button', { name: '?? untracked.txt' }).click();
-  expect(open).toHaveBeenNthCalledWith(2, context, 'untracked.txt');
-  expect(invoke).toHaveBeenLastCalledWith('file_git_status', { context: context.id });
   await expect.element(dialog).not.toBeInTheDocument();
 });
 

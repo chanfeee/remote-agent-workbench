@@ -1,4 +1,5 @@
 import { useI18n } from '../i18n';
+import { PanelRight } from 'lucide-react';
 import { visibleIn } from '../files/context';
 import EditorPane from '../files/Editor';
 import type { useFileActions } from '../files/useFileActions';
@@ -6,6 +7,7 @@ import type { useFiles } from '../files/useFiles';
 import { TerminalPanel } from '../terminal/TerminalPanel';
 import type { useTerminals } from '../terminal/useTerminals';
 import { ResizeHandle } from '../ui/ResizeHandle';
+import { IconButton } from '../ui/controls';
 import styles from './App.module.css';
 import type { useApplication } from './useApplication';
 import type { useNavigation } from './useNavigation';
@@ -37,6 +39,25 @@ export function hasEditorContent(nav: Props['nav'], files: Props['files']) {
   return Boolean(
     nav.fileContext &&
     (files.tabs.some((b) => visibleIn(nav.fileContext, b)) || files.diff?.workspace === nav.fileContext.id),
+  );
+}
+
+export function EditorToggle({
+  app,
+  nav,
+  files,
+  closeGitDiff,
+}: Pick<Props, 'app' | 'nav' | 'files'> & { closeGitDiff?: () => void }) {
+  const { t } = useI18n();
+  const hasContent = hasEditorContent(nav, files);
+  return (
+    <IconButton
+      label={t(closeGitDiff ? 'Hide Git diff' : hasContent ? 'Toggle editor' : 'Open a file to show the editor')}
+      disabled={!closeGitDiff && !hasContent}
+      onClick={closeGitDiff ?? (() => app.changePreferences({ editor_visible: !app.preferences.editor_visible }))}
+    >
+      <PanelRight size={17} />
+    </IconButton>
   );
 }
 

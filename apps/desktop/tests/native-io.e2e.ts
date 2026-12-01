@@ -13,6 +13,7 @@ import type {
 import { closeContentTestWindow, contentWindows } from './content-windows';
 import { artifactPath } from './e2e-artifacts';
 import { invokeWindow } from './invoke';
+import { gitSidebarAcceptance } from './git-sidebar-acceptance';
 import { loopbackSsh } from './loopback-ssh';
 import { nativeIoText, startNativeIoModel } from './native-io-model';
 
@@ -117,6 +118,9 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
     await $('.monaco-editor').waitForDisplayed();
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/content\s+after\s+reconnect/));
   });
+
+  it('browses to a nested Git repository and displays an untracked patch in the native sidebar', () =>
+    gitSidebarAcceptance(windowLabel, server));
 
   const codex = process.env.REMOTE_CODEX_E2E_CODEX;
   if (codex) {

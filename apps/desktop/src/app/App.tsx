@@ -5,7 +5,7 @@ import { IdeContextProvider } from '../chat/composer/ideContext';
 import { useLocalizedDialog } from '../i18n/controls';
 import { translate, useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
-import { Cable, ChevronDown, PanelLeft, PanelRight, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Cable, ChevronDown, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
 import { useState } from 'react';
 import type { Server } from '../bridge/types';
@@ -30,7 +30,7 @@ import { TransferButton } from '../transfers/TransferButton';
 import { useTransfers } from '../transfers/useTransfers';
 import { IconButton } from '../ui/controls';
 import styles from './App.module.css';
-import { EditorArea, TerminalArea, hasEditorContent } from './ResourcePanels';
+import { EditorArea, EditorToggle, TerminalArea } from './ResourcePanels';
 import { SessionHome } from './SessionHome';
 import { Sidebar } from './Sidebar';
 import { StatusBar } from './StatusBar';
@@ -38,6 +38,7 @@ import { useApplication } from './useApplication';
 import { useNavigation } from './useNavigation';
 import { useResourceActions } from './useResourceActions';
 import { useWindowActions } from './useWindowActions';
+import { useGitSidebar } from './useGitSidebar';
 import { ContentWindow } from './ContentWindow';
 import { EditorSkeleton } from '../files/FileLoading';
 
@@ -117,6 +118,7 @@ function WorkspaceApp({
   const approval = useApprovalCommand(selected?.session.id ?? null);
   const prefs = app.preferences;
   const conversationTarget = nav.opening?.target ?? nav.target;
+  const git = useGitSidebar(app, nav, files);
   const jobsServer = conversationTarget?.server ?? nav.fileContext?.server ?? nav.serverHome?.name;
   const conversationTitle = nav.opening
     ? (nav.opening.title ?? t('Conversation'))
@@ -246,13 +248,8 @@ function WorkspaceApp({
               run(files.open(context.id, path, context.server, context.path));
             }}
           />
-          <IconButton
-            label={hasEditorContent(nav, files) ? t('Toggle editor') : t('Open a file to show the editor')}
-            disabled={!hasEditorContent(nav, files)}
-            onClick={() => app.changePreferences({ editor_visible: !prefs.editor_visible })}
-          >
-            <PanelRight size={17} />
-          </IconButton>
+          {git.button}
+          <EditorToggle app={app} nav={nav} files={files} closeGitDiff={git.patch ? git.closeDiff : undefined} />
           <IconButton
             label={t('Toggle terminal ({shortcut})', { shortcut: modifierKey + '`' })}
             disabled={Boolean(nav.opening)}
@@ -272,6 +269,7 @@ function WorkspaceApp({
               files={files}
               fileRevision={fileRevision}
               transfers={transfers}
+              gitChanges={git.sidebar}
               onForkSession={(id) => run(nav.forkSession(id))}
               onSettings={(tab = 'General') => setSettings(tab)}
               onAddServer={() => setServerDialog('new')}
@@ -386,6 +384,7 @@ function WorkspaceApp({
                         run(nav.openSession(selected.server, selected.session.id, selected.session.cwd));
                     }}
                     onDiff={(change) => {
+                      git.closeDiff();
                       files.setDiff({ ...change, workspace: nav.workspace?.id });
                       app.changePreferences({ editor_visible: true });
                     }}
@@ -393,7 +392,7 @@ function WorkspaceApp({
                   />
                 )}
               </div>
-              <EditorArea app={app} nav={nav} files={files} fileActions={fileActions} />
+              {git.patch ?? <EditorArea app={app} nav={nav} files={files} fileActions={fileActions} />}
             </div>
             <TerminalArea app={app} nav={nav} terminals={terminals} />
             <StatusBar
@@ -426,6 +425,7 @@ function WorkspaceApp({
             />
           </div>
         </div>
+        {git.picker}
         {serverDialog && (
           <ServerDialog
             server={serverDialog === 'new' ? null : serverDialog}

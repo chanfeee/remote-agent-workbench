@@ -1,6 +1,6 @@
 import { useI18n } from '../i18n';
 import { Settings } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { call } from '../bridge/client';
 import type { Server, Workspace } from '../bridge/types';
 import type { WorkspaceTarget } from '../bridge/files';
@@ -29,6 +29,7 @@ export function Sidebar({
   files,
   fileRevision,
   transfers,
+  gitChanges,
   onSettings,
   onForkSession,
   onAddServer,
@@ -63,6 +64,7 @@ export function Sidebar({
   files: Pick<ReturnType<typeof useFiles>, 'open' | 'moveWindow' | 'refresh'>;
   fileRevision: number;
   transfers: TransferActions;
+  gitChanges?: ReactNode;
   onForkSession: (id: string) => void;
   onSettings: (tab?: 'General' | 'Updates') => void;
   onAddServer: () => void;
@@ -74,6 +76,7 @@ export function Sidebar({
   const area = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(500);
   const [newFolder, setNewFolder] = useState<WorkspaceTarget | null>(null);
+  const showingGit = Boolean(gitChanges);
   useEffect(() => {
     if (!area.current) return;
     const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height));
@@ -97,7 +100,12 @@ export function Sidebar({
   return (
     <>
       <aside className={styles.sidebar} style={{ width: p.sidebar_width }}>
-        <div className={styles.trees} ref={area} style={{ gridTemplateRows: rows }}>
+        {gitChanges}
+        <div
+          className={styles.trees}
+          ref={area}
+          style={{ gridTemplateRows: rows, display: showingGit ? 'none' : undefined }}
+        >
           <div className={styles.area}>
             <ConnectionTree
               catalog={app.catalog}

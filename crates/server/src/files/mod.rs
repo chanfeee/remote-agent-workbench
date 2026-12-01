@@ -94,6 +94,7 @@ impl Files {
                 context_lines,
                 cursor,
             } => encode(git::diff(
+                &dir,
                 workspace,
                 path.as_deref(),
                 *staged,

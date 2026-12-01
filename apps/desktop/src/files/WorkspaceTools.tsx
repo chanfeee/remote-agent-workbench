@@ -1,10 +1,9 @@
 import { useI18n } from '../i18n';
 import { useEffect, useState } from 'react';
-import { FileSearch, GitBranch, Search } from 'lucide-react';
+import { FileSearch, Search } from 'lucide-react';
 import { modifierKey } from '../bridge/platform';
 import type { FileContext } from '../bridge/files';
 import { IconButton } from '../ui/controls';
-import { GitChanges } from './GitChanges';
 import { QuickOpen } from './QuickOpen';
 import { WorkspaceSearch } from './WorkspaceSearch';
 import './workspace-tools.css';
@@ -17,7 +16,7 @@ export function WorkspaceTools({
   onOpen: (context: FileContext, path: string) => void;
 }) {
   const { t } = useI18n();
-  const [tool, setTool] = useState<'quick' | 'text' | 'git' | null>(null);
+  const [tool, setTool] = useState<'quick' | 'text' | null>(null);
   useEffect(() => {
     if (!context) return;
     const keyboard = (event: KeyboardEvent) => {
@@ -54,12 +53,8 @@ export function WorkspaceTools({
       >
         <Search size={16} />
       </IconButton>
-      <IconButton label={t('Workspace Git Changes')} disabled={!context} onClick={() => setTool('git')}>
-        <GitBranch size={16} />
-      </IconButton>
       {active && tool === 'quick' && <QuickOpen key={active.context} {...active} />}
       {active && tool === 'text' && <WorkspaceSearch key={active.context} {...active} />}
-      {active && tool === 'git' && <GitChanges key={active.context} {...active} />}
     </>
   );
 }
