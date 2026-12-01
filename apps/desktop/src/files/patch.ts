@@ -17,25 +17,6 @@ interface PatchHunk {
   split: PatchRow[];
 }
 
-function alignRows(unified: PatchRow[]): PatchRow[] {
-  const split: PatchRow[] = [];
-  let before = 0;
-  let after = 0;
-  for (const row of unified) {
-    if (!row.changed) {
-      split.push(row);
-      before = after = split.length;
-      continue;
-    }
-    // Each side fills its own column until the next shared context line.
-    const index = row.before ? before++ : after++;
-    const pair = (split[index] ??= { before: undefined, after: undefined, changed: true });
-    if (row.before) pair.before = row.before;
-    else pair.after = row.after;
-  }
-  return split;
-}
-
 export function parseChanges(text: string): PatchHunk[] {
   return parsePatch(text).flatMap((file) =>
     file.hunks.map((hunk, index) => {
@@ -43,17 +24,34 @@ export function parseChanges(text: string): PatchHunk[] {
       let after = hunk.newStart;
       let noNewline = false;
       const unified: PatchRow[] = [];
+      const split: PatchRow[] = [];
+      // Each side fills its own column until the next shared context row.
+      let splitBefore = 0;
+      let splitAfter = 0;
       for (const line of hunk.lines) {
         switch (line[0]) {
-          case '-':
-            unified.push({ before: { number: before++, text: line.slice(1) }, changed: true });
+          case '-': {
+            const entry = { number: before++, text: line.slice(1) };
+            unified.push({ before: entry, changed: true });
+            if (splitBefore < splitAfter) split[splitBefore].before = entry;
+            else split.push({ before: entry, after: undefined, changed: true });
+            splitBefore++;
             break;
-          case '+':
-            unified.push({ after: { number: after++, text: line.slice(1) }, changed: true });
+          }
+          case '+': {
+            const entry = { number: after++, text: line.slice(1) };
+            unified.push({ after: entry, changed: true });
+            if (splitAfter < splitBefore) split[splitAfter].after = entry;
+            else split.push({ before: undefined, after: entry, changed: true });
+            splitAfter++;
             break;
+          }
           case ' ': {
             const text = line.slice(1);
-            unified.push({ before: { number: before++, text }, after: { number: after++, text }, changed: false });
+            const row = { before: { number: before++, text }, after: { number: after++, text }, changed: false };
+            unified.push(row);
+            split.push(row);
+            splitBefore = splitAfter = split.length;
             break;
           }
           case '\\':
@@ -67,16 +65,12 @@ export function parseChanges(text: string): PatchHunk[] {
       const omitted =
         hunk.oldStart > (previous ? previous.oldStart + previous.oldLines : 1) ||
         hunk.newStart > (previous ? previous.newStart + previous.newLines : 1);
-      let split: PatchRow[] | undefined;
       return {
         label: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
         omitted,
         noNewline,
         unified,
-        // The viewer starts in unified mode and may never need the split rows.
-        get split() {
-          return (split ??= alignRows(unified));
-        },
+        split,
       };
     }),
   );

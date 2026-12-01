@@ -53,3 +53,23 @@ it('aligns each changed block independently and reuses the split rows', () => {
   expect(hunk.noNewline).toBe(true);
   expect(hunk.split).toBe(split);
 });
+
+it('pairs interleaved changes by each side’s order and keeps the unified input order', () => {
+  const [hunk] = parseChanges('@@ -1,4 +1,4 @@\n+first\n-old\n-next\n+second\n+third\n same\n-last\n');
+  expect(hunk.unified.map((row) => (row.after ?? row.before)?.text)).toEqual([
+    'first',
+    'old',
+    'next',
+    'second',
+    'third',
+    'same',
+    'last',
+  ]);
+  expect(hunk.split.map((row) => [row.before?.text, row.after?.text])).toEqual([
+    ['old', 'first'],
+    ['next', 'second'],
+    [undefined, 'third'],
+    ['same', 'same'],
+    ['last', undefined],
+  ]);
+});
