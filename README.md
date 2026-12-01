@@ -150,6 +150,8 @@ To resume a conversation, click its session in the sidebar.
 
 In an open conversation, **Disconnect session** in the status bar detaches its remote execution connection. The conversation stays open and can still receive model output. Running remote commands are subject to the server's disconnect policy. Choose **Reconnect session** to restore execution for the same conversation.
 
+When an SSH alias reconnects to another cluster node, RAW tries a separate connection through the same alias to find the original execution. If that probe also misses, open **Jobs** in the status bar to check existing work and its output. **Retry** checks the original execution again and keeps the current conversation. If an alert says earlier events are unavailable or the local connection closed before reattachment, check Jobs and its output before reopening the conversation. If the alias repeatedly reaches a different node, use your cluster’s supported SSH configuration to point the alias at the original node. RAW shows node names when available.
+
 ### CLI
 
 Add a server and start a session, replacing the example host and workspace path:

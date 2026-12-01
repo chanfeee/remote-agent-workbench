@@ -104,6 +104,15 @@ export const app = {
     '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试 · {seconds} 秒后重试',
   'Restoring execution environment…': '正在恢复执行环境…',
   'Connection requires attention': '连接需要处理',
+  'The execution belongs to a different cluster node. Check Jobs. Retry uses the configured SSH alias to reconnect to the original execution.':
+    '此执行属于集群中的另一节点。请查看「任务」。点击「重试」会使用已配置的 SSH 别名重新连接原执行。',
+  'The execution is still running, but earlier events are no longer available. Check Jobs and its output before reopening the conversation. Retry checks the original execution.':
+    '执行仍在运行，但较早的事件已无法获取。重新打开会话前，请检查「任务」及其输出。点击「重试」会检查原执行。',
+  'The local connection closed before the original execution could be reattached. Check Jobs and its output before reopening this conversation.':
+    '尚未接回原执行，本地连接已关闭。重新打开此会话前，请检查「任务」及其输出。',
+  'Original node: {node}': '原执行节点：{node}',
+  'Connected node: {node}': '当前连接节点：{node}',
+  'Connection check: {detail}': '连接检查：{detail}',
   Disconnected: '连接已断开',
   'Workspace open': '工作区已打开',
   'Server files open': '服务器文件已打开',
