@@ -108,20 +108,20 @@ impl WindowState {
             )),
             notice: Some(Arc::new(move |event| {
                 if let Ok(channel) = notice.lock() {
-                    let message = match event {
+                    let message = event.message();
+                    let event = match event {
                         ClientNotice::CredentialCleanupPending => Event::Notice {
                             message: "Some retired credentials could not be removed. Cleanup will retry later.".into(),
                         },
-                        _ => Event::ConfigurationSync {
-                            message: event.message().into(),
-                            failed: matches!(
-                                event,
-                                ClientNotice::ConfigurationSyncConflict
-                                    | ClientNotice::ConfigurationSyncFailed
-                            ),
+                        ClientNotice::ConfigurationSync { server_id, server, revision, status } => Event::ConfigurationSync {
+                            server_id,
+                            server,
+                            revision,
+                            status,
+                            message: message.into(),
                         },
                     };
-                    let _ = channel.send(message);
+                    let _ = channel.send(event);
                 }
             })),
             ..Default::default()

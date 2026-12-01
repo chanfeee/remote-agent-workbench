@@ -70,7 +70,7 @@ pub use config::ConfigService;
 pub use handle::{SessionHandle, TerminalAttachment};
 pub use jobs::{Job, JobOutputChunk, JobOutputPage, JobOutputRecord, JobsPage};
 pub use local_extensions::{ExtensionSelection, LocalExtensions};
-pub use notice::{ClientNotice, NoticeHandler};
+pub use notice::{ClientNotice, ConfigurationSyncStatus, NoticeHandler};
 pub use remote_codex_core::session::{
     ApprovalDecision, CachedSession, HistoryPage, ReviewTarget, Session, SessionEvent,
     SessionSettings,

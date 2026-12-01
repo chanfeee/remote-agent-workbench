@@ -23,7 +23,11 @@ struct Running {
     result: ConfigSyncWaiter,
 }
 
-type Outcome = std::result::Result<i64, Arc<ClientError>>;
+#[derive(Clone)]
+pub(super) struct Outcome {
+    pub(super) revision: i64,
+    pub(super) result: std::result::Result<(), Arc<ClientError>>,
+}
 
 #[derive(Clone)]
 pub(super) struct ConfigSyncWaiter {
@@ -99,6 +103,7 @@ impl SyncState {
                 if settled.is_some_and(|revision| running.requested > revision) {
                     continue;
                 }
+                let revision = settled.unwrap_or(running.requested);
                 state.rejected = outcome
                     .as_ref()
                     .err()
@@ -110,7 +115,12 @@ impl SyncState {
                     })
                     .and_then(|failure| failure.revision);
                 state.running.take();
-                complete.send_replace(Some(outcome.map_err(|failure| Arc::new(failure.error))));
+                complete.send_replace(Some(Outcome {
+                    revision,
+                    result: outcome
+                        .map(|_| ())
+                        .map_err(|failure| Arc::new(failure.error)),
+                }));
                 return;
             }
         });
@@ -167,8 +177,20 @@ mod tests {
             .start(&owner, 2, true, || async { Ok(42) })
             .ok_or(ClientError::RemoteResponse)?;
         release.notify_one();
-        assert!(matches!(first.settled().await, Some(Ok(2))));
-        assert!(matches!(second.settled().await, Some(Ok(2))));
+        assert!(matches!(
+            first.settled().await,
+            Some(Outcome {
+                revision: 2,
+                result: Ok(())
+            })
+        ));
+        assert!(matches!(
+            second.settled().await,
+            Some(Outcome {
+                revision: 2,
+                result: Ok(())
+            })
+        ));
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         Ok(())
     }
@@ -202,7 +224,7 @@ mod tests {
             })
             .ok_or(ClientError::RemoteResponse)?;
         assert!(
-            matches!(first.settled().await, Some(Err(error)) if error.code() == "REVISION_CONFLICT")
+            matches!(first.settled().await, Some(Outcome { revision: 3, result: Err(error) }) if error.code() == "REVISION_CONFLICT")
         );
         assert!(
             owner
@@ -214,7 +236,13 @@ mod tests {
             .lock()
             .start(&owner, 4, false, || async { Ok(4) })
             .ok_or(ClientError::RemoteResponse)?;
-        assert!(matches!(newer.settled().await, Some(Ok(4))));
+        assert!(matches!(
+            newer.settled().await,
+            Some(Outcome {
+                revision: 4,
+                result: Ok(())
+            })
+        ));
         Ok(())
     }
 }

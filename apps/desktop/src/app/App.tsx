@@ -291,15 +291,32 @@ function WorkspaceApp({
                 </IconButton>
               </div>
             )}
-            {app.configurationSync && (
-              <div className={styles.banner} role={app.configurationSync.failed ? 'alert' : 'status'}>
-                {app.configurationSync.failed ? <Cable size={16} /> : <Info size={16} />}
-                <span>{translate(locale, app.configurationSync.message)}</span>
-                <IconButton label={t('Dismiss notice')} onClick={app.dismissConfigurationSync}>
-                  <X size={14} />
-                </IconButton>
-              </div>
-            )}
+            {Object.values(app.configurationSync)
+              .filter((notice) => !notice.dismissed)
+              .map((notice) => {
+                const failed = notice.status === 'conflict' || notice.status === 'failed';
+                const server =
+                  app.catalog.servers.find((server) => server.id === notice.server_id)?.name ?? notice.server;
+                return (
+                  <div
+                    key={notice.server_id}
+                    className={styles.banner}
+                    role={failed ? 'alert' : 'status'}
+                    aria-label={server}
+                  >
+                    {failed ? <Cable size={16} /> : <Info size={16} />}
+                    <span>
+                      <strong>{server}</strong> {translate(locale, notice.message)}
+                    </span>
+                    <IconButton
+                      label={t('Dismiss notice')}
+                      onClick={() => app.dismissConfigurationSync(notice.server_id)}
+                    >
+                      <X size={14} />
+                    </IconButton>
+                  </div>
+                );
+              })}
             <div className={styles.content}>
               <div className={styles.chatColumn}>
                 {(nav.opening || nav.selected || nav.draftKey) && (

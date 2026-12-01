@@ -402,7 +402,13 @@ for (const rename of ['settings', 'broadcast'] as const) {
     } else {
       edited = true;
       for (const event of [
-        { kind: 'server_invalidated', server: server.name, next_name: next.name, endpoint_changed: false },
+        {
+          kind: 'server_invalidated',
+          server_id: server.id,
+          server: server.name,
+          next_name: next.name,
+          endpoint_changed: false,
+        },
         { kind: 'catalog_changed' },
       ] as const) {
         for (const listener of listeners) listener(event);

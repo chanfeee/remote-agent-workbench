@@ -170,6 +170,7 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
   for (const listener of listeners)
     listener({
       kind: 'server_invalidated',
+      server_id: server.id,
       server: context.server,
       next_name: renamed.server,
       endpoint_changed: false,

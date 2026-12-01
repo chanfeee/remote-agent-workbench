@@ -1,4 +1,4 @@
-use super::{Client, ClientNotice};
+use super::{Client, ClientNotice, ConfigurationSyncStatus};
 use crate::{
     ClientError, Result,
     config::{ConfigInput, ConfigKey, ConfigReport},
@@ -184,6 +184,18 @@ impl ConfigService {
         deferred: bool,
     ) {
         let state = &self.client.0;
+        let notify = state.options.notice.clone().map(|notice| {
+            let name = server.name.clone();
+            let id = server.id.clone();
+            move |revision, status| {
+                notice(ClientNotice::ConfigurationSync {
+                    server_id: id.clone(),
+                    server: name.clone(),
+                    revision,
+                    status,
+                });
+            }
+        });
         let Ok(Some(waiter)) = state.connections.synchronize_after_config_change(
             &state.store,
             server,
@@ -194,39 +206,26 @@ impl ConfigService {
         ) else {
             return;
         };
-        let notice = state.options.notice.clone();
         let wait = if deferred {
             Duration::from_millis(250)
         } else {
             Duration::from_secs(40)
         };
         match tokio::time::timeout(wait, waiter.clone().settled()).await {
-            Ok(Some(Ok(_))) if deferred => {
-                if let Some(notice) = notice
+            Ok(Some(outcome)) if deferred || outcome.result.is_err() => {
+                if let Some(notify) = notify
                     && waiter.claim_notice()
                 {
-                    notice(ClientNotice::ConfigurationSyncApplied);
-                }
-            }
-            Ok(Some(Err(error))) => {
-                if let Some(notice) = notice
-                    && waiter.claim_notice()
-                {
-                    notice(sync_failure(&error));
+                    notify(outcome.revision, sync_status(&outcome.result));
                 }
             }
             Err(_) => {
-                if let Some(notice) = notice
-                    && waiter.claim_notice()
-                {
-                    notice(ClientNotice::ConfigurationSyncPending);
-                    if deferred {
+                if let Some(notify) = notify {
+                    notify(revision, ConfigurationSyncStatus::Pending);
+                    if deferred && waiter.claim_notice() {
                         tokio::spawn(async move {
-                            if let Some(result) = waiter.settled().await {
-                                notice(match result {
-                                    Ok(_) => ClientNotice::ConfigurationSyncApplied,
-                                    Err(error) => sync_failure(&error),
-                                });
+                            if let Some(outcome) = waiter.settled().await {
+                                notify(outcome.revision, sync_status(&outcome.result));
                             }
                         });
                     }
@@ -237,10 +236,12 @@ impl ConfigService {
     }
 }
 
-fn sync_failure(error: &ClientError) -> ClientNotice {
-    if error.code() == "REVISION_CONFLICT" {
-        ClientNotice::ConfigurationSyncConflict
-    } else {
-        ClientNotice::ConfigurationSyncFailed
+fn sync_status(
+    result: &std::result::Result<(), std::sync::Arc<ClientError>>,
+) -> ConfigurationSyncStatus {
+    match result {
+        Ok(()) => ConfigurationSyncStatus::Applied,
+        Err(error) if error.code() == "REVISION_CONFLICT" => ConfigurationSyncStatus::Conflict,
+        Err(_) => ConfigurationSyncStatus::Failed,
     }
 }

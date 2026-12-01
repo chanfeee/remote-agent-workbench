@@ -149,6 +149,7 @@ pub(crate) async fn server_trust_identity(
         close_server_files(&windows, &name).await?;
         synchronize_server_caches(&windows, None, &server.id, None).await?;
         state.broadcast(Event::ServerInvalidated {
+            server_id: server.id,
             server: name.clone(),
             next_name: Some(name.clone()),
             endpoint_changed: true,
@@ -183,6 +184,7 @@ pub(crate) async fn server_update(
     )
     .await?;
     state.broadcast(Event::ServerInvalidated {
+        server_id: server.id.clone(),
         server: name,
         next_name: Some(server.name.clone()),
         endpoint_changed,
@@ -204,6 +206,7 @@ pub(crate) async fn server_remove(
     servers.remove(&name).await?;
     synchronize_server_caches(&windows, Some(&context), &server.id, None).await?;
     state.broadcast(Event::ServerInvalidated {
+        server_id: server.id,
         server: name,
         next_name: None,
         endpoint_changed: true,

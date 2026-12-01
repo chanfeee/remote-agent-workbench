@@ -70,11 +70,15 @@ pub(crate) enum Event {
         message: String,
     },
     ConfigurationSync {
+        server_id: String,
+        server: String,
+        revision: i64,
+        status: ConfigurationSyncStatus,
         message: String,
-        failed: bool,
     },
     CatalogChanged,
     ServerInvalidated {
+        server_id: String,
         server: String,
         next_name: Option<String>,
         endpoint_changed: bool,
