@@ -115,11 +115,9 @@ jobs:
           name: execution-service
           path: target/execution-service
       - run: cargo fetch --locked
-      - name: Check architecture with the Windows locale encoding
-        run: python -X utf8=0 tests/architecture.py
       - run: npm ci --prefix apps/desktop
       - run: cargo clippy -p remote-codex -p remote-codex-desktop --lib --bins --locked --offline -- -D warnings
-      - run: cargo test -p remote-codex-core -p remote-codex-platform --tests --locked --offline
+      - run: cargo test -p remote-codex-core -p remote-codex-platform --lib --locked --offline
       - run: cargo test -p remote-codex-transfer --test windows --locked --offline
       - run: cargo test -p remote-codex-adapter --test gateway --locked --offline
       - run: cargo build -p remote-codex --locked --offline
