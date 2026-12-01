@@ -51,8 +51,6 @@ export async function gitSidebarAcceptance(windowLabel: string, server: string) 
       await invokeWindow(windowLabel, 'workspace_close', { id: workspace.id });
     }
     await browser.switchToWindow(gitWindow);
-    await invokeWindow(gitWindow, 'plugin:window|set_focus', { label: gitWindow });
-    await browser.waitUntil(() => browser.execute(() => !document.hidden));
     await $('.file-row[data-path="nested"]').waitForDisplayed();
     await $('section[aria-label="Start working"] button[aria-label="New session"]').click();
     const input = $('textarea[aria-label="Message Codex"]');
@@ -93,6 +91,10 @@ export async function gitSidebarAcceptance(windowLabel: string, server: string) 
     await $('[aria-label="Git diff"]').$('button=Open file').click();
     await expect($('.editor-file-path')).toHaveText(path.join(repo, 'untracked.txt'));
     await panel.$('button[aria-label="Close Git changes"]').click();
+    await $('.monaco-editor').waitForExist();
+    // WebDriver can address this WebView while its native window is in the background.
+    await invokeWindow(gitWindow, 'plugin:window|set_focus', { label: gitWindow });
+    await browser.waitUntil(() => browser.execute(() => !document.hidden));
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/new\s+contents/));
     await expect(diff).not.toExist();
     await expect(input).toHaveValue('Keep this draft in the parent workspace.');
