@@ -219,6 +219,89 @@ mod tests {
     use remote_codex_core::session::SessionEvent;
 
     #[test]
+    fn native_result_items_keep_their_id_and_safe_details_in_live_and_history()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let items = [
+            json!({"id":"standalone","type":"functionCallOutput","namespace":"fixture",
+                "name":"report","output":[{"type":"input_text","text":"Partial report"},
+                    {"type":"input_image","image_url":"data:image/png;base64,media-payload"},
+                    {"type":"input_audio","audio_url":"https://example.test/media-payload"},
+                    {"type":"encrypted_content","encrypted_content":"encrypted-payload"}]}),
+            json!({"id":"dynamic","type":"dynamicToolCall","namespace":"fixture",
+                "tool":"report","arguments":{},"status":"completed","success":true,
+                "contentItems":[{"type":"inputText","text":"Invoked report"}]}),
+            json!({"id":"view-call","type":"imageView","path":"/executor/work/input.png"}),
+            json!({"id":"saved-call","type":"imageGeneration","status":"completed",
+                "savedPath":"/executor/work/result.png","result":"media-payload"}),
+            json!({"id":"image-call","type":"imageGeneration","status":"failed","result":"",
+                "failure":{"type":"usageLimitExceeded","limitId":"image_gen","resetsAt":null}}),
+        ];
+        let history = turn(
+            &json!({"id":"turn","status":"failed","items":items}),
+            "thread",
+        );
+        assert_eq!(history.items.len(), items.len());
+        let mut live_items = Vec::new();
+        for (expected, persisted) in items.iter().zip(&history.items) {
+            let event = crate::events::public_event(&json!({"method":"item/completed",
+                "params":{"threadId":"thread","turnId":"turn","item":expected}}))
+            .ok_or("native result missing")?;
+            let SessionEvent::ToolChanged {
+                item: live,
+                turn_id,
+            } = event
+            else {
+                return Err("expected native tool event".into());
+            };
+            assert_eq!(turn_id, "turn");
+            assert_eq!(expected["id"].as_str(), Some(live.id.as_str()));
+            assert_eq!(persisted.id, live.id);
+            assert_eq!(
+                serde_json::to_value(&persisted.tool)?,
+                serde_json::to_value(&live)?
+            );
+            assert!(live.links.is_empty() && live.read_files.is_empty());
+            live_items.push(live);
+        }
+        assert_eq!(live_items[0].title, live_items[1].title);
+        assert_ne!(live_items[0].id, live_items[1].id);
+        assert_eq!(
+            live_items[0].output,
+            concat!(
+                "Partial report\n\nImage result (preview unavailable).\n\n",
+                "Audio result (preview unavailable).\n\nEncrypted result."
+            )
+        );
+        assert_eq!(live_items[1].output, "Invoked report");
+        assert_eq!(
+            live_items[2].input.as_deref(),
+            Some("/executor/work/input.png")
+        );
+        assert_eq!(
+            live_items[3].output,
+            "Saved image at /executor/work/result.png"
+        );
+        assert_eq!(live_items[4].status, "failed");
+        assert_eq!(
+            live_items[4].output,
+            "Image generation usage limit reached."
+        );
+
+        let started = json!({"id":"image-call","type":"imageGeneration",
+            "status":"in_progress","result":""});
+        let event = crate::events::public_event(&json!({"method":"item/started",
+            "params":{"threadId":"thread","turnId":"turn","item":started}}))
+        .ok_or("image generation start missing")?;
+        let SessionEvent::ToolChanged { item: live, .. } = event else {
+            return Err("expected native tool event".into());
+        };
+        assert_eq!(live.id, live_items[4].id);
+        assert_eq!(live.status, "inProgress");
+        assert!(live.output.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn tool_details_and_completion_survive_live_and_history_projection()
     -> Result<(), Box<dyn std::error::Error>> {
         let item = json!({"id":"search","type":"webSearch","query":"Rust async",

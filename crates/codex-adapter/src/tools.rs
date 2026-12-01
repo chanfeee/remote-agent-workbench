@@ -90,6 +90,34 @@ pub fn project(value: &Value) -> Option<ToolItem> {
             }
             formatted(&value["arguments"])
         }
+        "functionCallOutput" => {
+            let name = text(value, "name");
+            if item.id.is_empty() || name.trim().is_empty() {
+                return None;
+            }
+            // Standalone output is already materialized when its lifecycle begins.
+            item.title = joined([text(value, "namespace").into(), name.into()], " · ");
+            item.output = function_output(&value["output"]);
+            item.status = "completed".into();
+            String::new()
+        }
+        "imageView" => {
+            let path = text(value, "path");
+            if item.id.is_empty() || path.trim().is_empty() {
+                return None;
+            }
+            // The executor reports this item after reading the image. Its path is display text.
+            item.title = "View image".into();
+            item.status = "completed".into();
+            path.into()
+        }
+        "imageGeneration" => {
+            if item.id.is_empty() {
+                return None;
+            }
+            image_generation(value, &mut item);
+            String::new()
+        }
         "webSearch" => web_search(value, &mut item),
         "collabAgentToolCall" => collab_agent(value, &mut item),
         "subAgentActivity" => subagent_activity(value, &mut item)?,
@@ -97,6 +125,54 @@ pub fn project(value: &Value) -> Option<ToolItem> {
     };
     item.input = (!input.trim().is_empty()).then_some(input);
     Some(item)
+}
+
+const FUNCTION_OUTPUT_LIMIT: usize = 64 * 1024;
+
+fn function_output(value: &Value) -> String {
+    let parts = value
+        .as_str()
+        .into_iter()
+        .chain(array(value).filter_map(|part| match text(part, "type") {
+            "input_text" => part["text"].as_str(),
+            "input_image" => Some("Image result (preview unavailable)."),
+            "input_audio" => Some("Audio result (preview unavailable)."),
+            "encrypted_content" => Some("Encrypted result."),
+            _ => None,
+        }));
+    let mut output = String::new();
+    for part in parts.filter(|part| !part.trim().is_empty()) {
+        let separator = if output.is_empty() { "" } else { "\n\n" };
+        let remaining = FUNCTION_OUTPUT_LIMIT - output.len();
+        if remaining < separator.len() + part.len() {
+            if let Some(available) = remaining.checked_sub(separator.len()) {
+                output.push_str(separator);
+                output.push_str(&part[..part.floor_char_boundary(available)]);
+            }
+            output.push_str("\n\nOutput truncated.");
+            break;
+        }
+        output.push_str(separator);
+        output.push_str(part);
+    }
+    output
+}
+
+fn image_generation(value: &Value, item: &mut ToolItem) {
+    item.title = "Generate image".into();
+    if item.status == "in_progress" {
+        item.status = "inProgress".into();
+    }
+    if text(&value["failure"], "type") == "usageLimitExceeded" {
+        item.status = "failed".into();
+        item.output = "Image generation usage limit reached.".into();
+    } else if item.status == "failed" {
+        item.output = "Image generation failed.".into();
+    } else if let Some(path) = value["savedPath"].as_str().filter(|path| !path.is_empty()) {
+        item.output = format!("Saved image at {path}");
+    } else if item.status == "completed" {
+        item.output = "Image preview unavailable.".into();
+    }
 }
 
 fn read_files(actions: &Value) -> Vec<ToolReadFile> {

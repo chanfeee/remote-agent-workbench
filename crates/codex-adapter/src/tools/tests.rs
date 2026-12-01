@@ -127,6 +127,40 @@ fn execution_records_have_readable_input_results_and_errors()
 }
 
 #[test]
+fn native_result_projection_bounds_text_and_omits_image_payloads()
+-> Result<(), Box<dyn std::error::Error>> {
+    let text = format!("{}文", "a".repeat(FUNCTION_OUTPUT_LIMIT - 1));
+    let item = project(&json!({"id":"output","type":"functionCallOutput",
+        "name":"report","output":text}))
+    .ok_or("function output missing")?;
+    assert_eq!(item.title, "report");
+    assert_eq!(
+        item.output,
+        format!("{}\n\nOutput truncated.", &text[..text.len() - 3])
+    );
+
+    for image in [
+        json!({"id":"file-call","type":"imageGeneration","status":"completed",
+            "fileId":"file_private"}),
+        json!({"id":"inline-call","type":"imageGeneration","status":"completed",
+            "result":"media-payload"}),
+        json!({"id":"redacted-call","type":"imageGeneration","status":"completed",
+            "result":""}),
+    ] {
+        let item = project(&image).ok_or("image generation missing")?;
+        assert_eq!(item.output, "Image preview unavailable.");
+        assert!(item.links.is_empty());
+    }
+    let item = project(
+        &json!({"id":"failed","type":"imageGeneration","status":"failed",
+        "result":"","failure":null}),
+    )
+    .ok_or("image failure missing")?;
+    assert_eq!(item.output, "Image generation failed.");
+    Ok(())
+}
+
+#[test]
 fn command_execution_projects_only_unambiguous_native_reads()
 -> Result<(), Box<dyn std::error::Error>> {
     // The shell wrapper and action shape match a native app-server commandExecution notification.
