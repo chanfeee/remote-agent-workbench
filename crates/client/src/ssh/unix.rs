@@ -216,9 +216,14 @@ exec /bin/sleep 60
         let scoped: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         let stored: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         interaction::scope(Some(scoped.clone()), async {
-            let mut options = ConnectOptions::default();
+            let ssh_config = std::path::PathBuf::from("/fixture/ssh/config");
+            let mut options = ConnectOptions {
+                config: Some(ssh_config.clone()),
+                ..Default::default()
+            };
             let reconnect = options.for_reconnect(false, false);
             assert!(reconnect.batch);
+            assert_eq!(reconnect.config.as_ref(), Some(&ssh_config));
             assert!(
                 reconnect
                     .interaction

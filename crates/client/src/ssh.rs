@@ -318,7 +318,7 @@ exit 0
     }
 
     #[tokio::test]
-    async fn development_ssh_resolves_its_own_alias_host_keys_and_identity() -> Result<()> {
+    async fn isolated_ssh_profile_resolves_its_alias_host_keys_and_identity() -> Result<()> {
         let profile = tempfile::Builder::new().prefix("raw dev ").tempdir()?;
         let ssh = profile.path().join(".ssh");
         std::fs::create_dir(&ssh)?;
@@ -331,9 +331,15 @@ exit 0
             ),
         )?;
         let endpoint = SshEndpoint::parse("fixture", None)?;
-        let output = ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
-            .args(["-G", "--", endpoint.host()])
-            .output()
+        let output = TEST_SSH
+            .scope("/usr/bin/ssh".into(), async {
+                ssh_command(&ConnectOptions::default(), &endpoint, Some(profile.path()))
+                    .env_clear()
+                    .env("HOME", profile.path())
+                    .args(["-G", "--", endpoint.host()])
+                    .output()
+                    .await
+            })
             .await?;
         assert!(output.status.success(), "{:?}", output.stderr);
         let config = String::from_utf8(output.stdout).map_err(|_| ClientError::RemoteResponse)?;
@@ -360,4 +366,72 @@ exit 0
         ));
         Ok(())
     }
+
+    #[tokio::test]
+    async fn default_ssh_uses_terminal_alias_identity_agent_and_kerberos_settings() -> Result<()> {
+        let home = tempfile::Builder::new().prefix("raw ssh home ").tempdir()?;
+        let ssh = home.path().join(".ssh");
+        std::fs::create_dir(&ssh)?;
+        let identity = ssh.join("identity");
+        std::fs::write(
+            ssh.join("config"),
+            format!(
+                "Host fixture\n  HostName fixture.example.invalid\n  IdentityFile \"{}\"\n  IdentityAgent SSH_AUTH_SOCK\n  GSSAPIAuthentication yes\n",
+                identity.display()
+            ),
+        )?;
+        let endpoint = SshEndpoint::parse("fixture", None)?;
+        let options = ConnectOptions {
+            config: Some(ssh.join("config")),
+            ..Default::default()
+        };
+        let output = TEST_SSH
+            .scope("/usr/bin/ssh".into(), async {
+                ssh_command(&options, &endpoint, None)
+                    .env_clear()
+                    .env("HOME", home.path())
+                    .env("SSH_AUTH_SOCK", ssh.join("fixture-agent.sock"))
+                    .args(["-G", "--", endpoint.host()])
+                    .output()
+                    .await
+            })
+            .await?;
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let config = String::from_utf8(output.stdout).map_err(|_| ClientError::RemoteResponse)?;
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "hostname fixture.example.invalid")
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == format!("identityfile {}", identity.display()))
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "identityagent SSH_AUTH_SOCK")
+        );
+        assert!(
+            config
+                .lines()
+                .any(|line| line == "gssapiauthentication yes")
+        );
+
+        let default_command = ssh_command(&ConnectOptions::default(), &endpoint, None);
+        let default_args = default_command
+            .as_std()
+            .get_args()
+            .filter_map(|argument| argument.to_str())
+            .collect::<Vec<_>>();
+        assert!(!default_args.contains(&"-F"));
+        assert!(!default_args.contains(&"IdentityAgent=none"));
+        assert!(!default_args.contains(&"IdentityFile=none"));
+        Ok(())
+    }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "ssh/agent_fixture_tests.rs"]
+mod agent_fixture_tests;
