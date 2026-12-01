@@ -215,6 +215,8 @@ pub enum SessionEvent {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum EnvironmentState {
     Ready,
+    /// The owner disconnected this session's remote execution channel.
+    Disconnected,
     Reconnecting {
         attempt: u32,
         max_attempts: u16,

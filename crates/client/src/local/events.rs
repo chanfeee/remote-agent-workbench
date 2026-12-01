@@ -79,7 +79,7 @@ async fn pump(
                         report_lag(&runtime, generation.generation_id, skipped);
                     }
                 }) => Some(event?),
-                _ = finished.changed() => None,
+                _ = bridge_finished(&mut finished) => None,
                 _ = revoked.changed() => return if *revoked.borrow() {Err(ClientError::Argument("session control moved to another frontend"))} else {Ok(())},
                 _ = closed.changed() => return Ok(()),
             };
@@ -99,9 +99,16 @@ async fn pump(
                 commands = Default::default();
                 review_turn = Default::default();
                 ingress = super::telemetry::EventIngress::default();
+                tokio::select! {
+                    biased;
+                    _ = revoked.changed() => return Ok(()),
+                    _ = closed.changed() => return Ok(()),
+                    _ = bridge_finished(&mut finished) => continue,
+                    result = runtime.recovery.wait_for_transport_ready() => result?,
+                }
                 runtime.continue_interrupted(true).await?;
+                runtime.recovery.finish_rebuild()?;
                 if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) {
-                    runtime.recovery.publish(EnvironmentState::Ready);
                     super::usage::start(&runtime)?;
                 }
                 continue;
@@ -119,6 +126,11 @@ async fn pump(
         runtime.closed.send_replace(Some(reason));
         runtime.shutdown().await;
     }
+}
+
+// Observe a fault already recorded during generation handoff as well as new ones.
+async fn bridge_finished(finished: &mut tokio::sync::watch::Receiver<Option<Fault>>) {
+    let _ = finished.wait_for(Option::is_some).await;
 }
 
 async fn recv_native(input: &mut Receiver<Value>, mut lagged: impl FnMut(u64)) -> Result<Value> {

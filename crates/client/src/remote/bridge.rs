@@ -93,6 +93,7 @@ impl Bridge {
             }
         };
         remote.call(request).await?;
+        context.recovery.mark_transport_ready();
         let (stop, mut stopped) = watch::channel(false);
         let connection = remote.clone();
         let id = channel.clone();
@@ -102,10 +103,39 @@ impl Bridge {
         let notify_shell_update = shell_updates.clone();
         let task = tokio::spawn(async move {
             let result: Result<()> = async {
+            let mut manual = context.recovery.subscribe_manual_pause();
+            let mut resumed_existing_channel = false;
+            let mut preflighted_resume = false;
             loop {
+                let pause = *manual.borrow_and_update();
+                if pause.requested {
+                    // No native websocket is attached yet. Keep the listener
+                    // alive and acknowledge that this generation will not
+                    // attach until the user explicitly reconnects.
+                    context.recovery.acknowledge_parked(pause.epoch);
+                    resumed_existing_channel = true;
+                    preflighted_resume = false;
+                    context.recovery.wait_until_resumed().await?;
+                    continue;
+                }
+                if resumed_existing_channel && !preflighted_resume {
+                    tokio::select! {
+                        result = relay::inspect_channel(&connection, &id, 0) => result?,
+                        changed = manual.changed() => {
+                            changed.map_err(|_| ClientError::RemoteResponse)?;
+                            continue;
+                        }
+                    }
+                    context.recovery.mark_transport_ready();
+                    preflighted_resume = true;
+                }
                 let stream = tokio::select! {
                     incoming = listener.accept() => incoming?.0,
                     _ = stopped.changed() => return Ok(()),
+                    changed = manual.changed() => {
+                        changed.map_err(|_| ClientError::RemoteResponse)?;
+                        continue;
+                    }
                 };
                 let expected = capability.clone();
                 let handshake = accept_hdr_async_with_config(
@@ -136,6 +166,7 @@ impl Bridge {
                     handshake = tokio::time::timeout(Duration::from_secs(5), handshake) => match handshake { Ok(Ok(ws)) => ws, _ => continue },
                     _ = stopped.changed() => return Ok(()),
                 };
+                resumed_existing_channel |= context.recovery.manually_disconnected();
                 let shell_sink = relay::ShellChangesSink::new(
                     &context.store,
                     &server_id,
@@ -150,6 +181,7 @@ impl Bridge {
                     &mut stopped,
                     &context,
                     &shell_sink,
+                    resumed_existing_channel,
                 )
                 .await;
             }
@@ -158,6 +190,13 @@ impl Bridge {
                 Err(error) => error.into_fault(),
                 Ok(()) => remote_codex_protocol::Fault::unknown("execution transport closed"),
             };
+            context.recovery.mark_transport_unavailable();
+            let pause = context.recovery.current_manual_pause();
+            if pause.requested {
+                // The relay has exited. Its owner handles the original fault
+                // after an explicit reconnect, including any required diagnosis.
+                context.recovery.acknowledge_parked(pause.epoch);
+            }
             finished.send_replace(Some(fault));
         });
         Ok(Self {

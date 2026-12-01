@@ -8,6 +8,34 @@ use remote_codex_core::session::{ApprovalDecision, ReviewTarget, SessionEvent, S
 use std::{ffi::OsString, sync::atomic::Ordering};
 
 impl LocalRuntime {
+    pub(crate) async fn disconnect(&self) -> Result<()> {
+        let mut closed = self.closed.subscribe();
+        let mut revoked = self.lease.revoked.clone();
+        self.ensure_session_control()?;
+        tokio::select! {
+            result = self.recovery.disconnect() => result,
+            _ = closed.changed() => self.ensure_session_control(),
+            _ = revoked.changed() => self.ensure_session_control(),
+        }
+    }
+
+    pub(crate) fn reconnect(&self) -> Result<()> {
+        self.ensure_session_control()?;
+        self.recovery.reconnect()
+    }
+
+    pub(super) fn ensure_session_control(&self) -> Result<()> {
+        if self.summary_live() {
+            Ok(())
+        } else {
+            Err(remote_codex_protocol::Fault::new(
+                "SESSION_CLOSED",
+                "session control is no longer available",
+            )
+            .into())
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> Result<remote_codex_core::desktop::SessionSnapshot> {
         let generation = self.current()?;
         let intent = self
@@ -198,13 +226,7 @@ impl LocalRuntime {
     }
 
     pub(crate) async fn interrupt(&self, turn: &str) -> Result<()> {
-        if self.closed.borrow().is_some() || *self.lease.revoked.borrow() {
-            return Err(remote_codex_protocol::Fault::new(
-                "SESSION_CLOSED",
-                "session control is no longer available",
-            )
-            .into());
-        }
+        self.ensure_session_control()?;
         self.cancel_continuation(turn)?;
         if self.recovery.ready().is_err() {
             let _ = self.current()?.native.queue_interrupt(turn);

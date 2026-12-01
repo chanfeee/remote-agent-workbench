@@ -216,6 +216,7 @@ async fn dispatch(
         | OperationKind::GoalDefine => {
             if operation.kind != OperationKind::GoalDefine
                 && !(recovery_turn.is_some()
+                    && !runtime.recovery.manually_disconnected()
                     && matches!(
                         *runtime.recovery.state.borrow(),
                         remote_codex_core::session::EnvironmentState::Recovering { .. }

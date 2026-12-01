@@ -39,6 +39,8 @@ pub(crate) enum SessionAction {
         goal: GoalAction,
     },
     Retry,
+    Disconnect,
+    Reconnect,
     Compact,
     Review {
         target: ReviewTarget,
@@ -100,6 +102,14 @@ pub(crate) async fn session_action(
         }
         SessionAction::Retry => {
             handle.retry();
+            None
+        }
+        SessionAction::Disconnect => {
+            handle.disconnect().await?;
+            None
+        }
+        SessionAction::Reconnect => {
+            handle.reconnect()?;
             None
         }
         SessionAction::Compact => {

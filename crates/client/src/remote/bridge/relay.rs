@@ -38,16 +38,64 @@ pub(super) async fn run(
     stopped: &mut watch::Receiver<bool>,
     context: &super::BridgeSessionContext,
     shell_sink: &ShellChangesSink<'_>,
+    mut resume_existing_channel: bool,
 ) -> Result<()> {
     let mut cursor = 0;
-    let mut backend = attach(remote, id, cursor).await?;
+    let mut manual = context.recovery.subscribe_manual_pause();
+    if context.recovery.manually_disconnected() {
+        let pause = context.recovery.current_manual_pause();
+        context.recovery.acknowledge_parked(pause.epoch);
+        context.recovery.wait_until_resumed().await?;
+        resume_existing_channel = true;
+    }
+    let mut backend = Some(if resume_existing_channel {
+        inspect_channel(remote, id, cursor).await?;
+        attach(remote, id, cursor).await?
+    } else {
+        attach(remote, id, cursor).await?
+    });
+    context.recovery.mark_transport_ready();
     let mut outbox = BTreeMap::<String, Frame>::new();
     let mut shell_correlations = ShellCorrelations::default();
     let mut heard = tokio::time::Instant::now();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
     loop {
+        if context.recovery.manually_disconnected() {
+            let pause = context.recovery.current_manual_pause();
+            context.recovery.mark_transport_unavailable();
+            drop(backend.take());
+            context.recovery.acknowledge_parked(pause.epoch);
+            context.recovery.wait_until_resumed().await?;
+            backend = Some(if context.recovery.rebuilding() {
+                inspect_channel(remote, id, cursor).await?;
+                attach(remote, id, cursor).await?
+            } else {
+                reconnect_channel(remote, id, cursor, &context.recovery, true).await?
+            });
+            if context.recovery.manually_disconnected() {
+                drop(backend.take());
+                continue;
+            }
+            replay_outbox(
+                backend.as_mut().ok_or(ClientError::RemoteResponse)?,
+                &outbox,
+            )
+            .await?;
+            if context.recovery.manually_disconnected() {
+                drop(backend.take());
+                continue;
+            }
+            heard = tokio::time::Instant::now();
+            context.recovery.mark_transport_ready();
+            continue;
+        }
+        let backend_ref = backend.as_mut().ok_or(ClientError::RemoteResponse)?;
         let reconnect = tokio::select! {
             _ = stopped.changed() => break,
+            changed = manual.changed() => {
+                changed.map_err(|_| ClientError::RemoteResponse)?;
+                false
+            }
             incoming = frontend.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     if outbox.len() >= 64 { return Err(ClientError::Argument("execution queue is full")); }
@@ -80,14 +128,14 @@ pub(super) async fn run(
                         shell_correlations.track_start(message);
                     }
                     outbox.insert(operation, frame.clone());
-                    codec::write(&mut backend.writer, &frame).await.is_err()
+                    codec::write(&mut backend_ref.writer, &frame).await.is_err()
                 }
                 Some(Ok(Message::Ping(_))) => { frontend.flush().await.map_err(|_| ClientError::RemoteResponse)?; false }
                 Some(Ok(Message::Pong(_))) => false,
                 Some(Ok(Message::Close(_))) | None => break,
                 _ => return Err(ClientError::RemoteResponse),
             },
-            frame = backend.reader.next::<Frame>() => match frame {
+            frame = backend_ref.reader.next::<Frame>() => match frame {
                 Ok(Some(Frame::Event {cursor: next, message})) => {
                     heard = tokio::time::Instant::now();
                     if next > cursor {
@@ -118,42 +166,52 @@ pub(super) async fn run(
                         }
                         cursor = next;
                     }
-                    codec::write(&mut backend.writer, &Frame::Ack {cursor}).await.is_err()
+                    codec::write(&mut backend_ref.writer, &Frame::Ack {cursor}).await.is_err()
                 }
                 Ok(Some(Frame::Heartbeat)) => { heard = tokio::time::Instant::now(); false },
                 Ok(Some(Frame::Error(fault))) => return Err(fault.into()),
                 Ok(None) | Err(_) => true,
                 _ => return Err(ClientError::RemoteResponse),
             },
-            _ = heartbeat.tick() => remote.ssh.health() == SshHealth::Unhealthy || heard.elapsed() > Duration::from_secs(45) || codec::write(&mut backend.writer, &Frame::Heartbeat).await.is_err(),
+            _ = heartbeat.tick() => remote.ssh.health() == SshHealth::Unhealthy || heard.elapsed() > Duration::from_secs(45) || codec::write(&mut backend_ref.writer, &Frame::Heartbeat).await.is_err(),
         };
+        if context.recovery.manually_disconnected() {
+            continue;
+        }
         if reconnect {
+            context.recovery.mark_transport_unavailable();
+            drop(backend.take());
             loop {
-                let restored = tokio::select! {
-                    result = reconnect_channel(remote, id, cursor, &context.recovery) => result,
-                    _ = stopped.changed() => return Ok(()),
-                };
-                backend = restored?;
-                let mut delivered = true;
-                for frame in outbox.values() {
-                    if codec::write(&mut backend.writer, frame).await.is_err() {
-                        delivered = false;
-                        break;
-                    }
+                let restored =
+                    reconnect_channel(remote, id, cursor, &context.recovery, false).await?;
+                if context.recovery.manually_disconnected() {
+                    drop(restored);
+                    let pause = context.recovery.current_manual_pause();
+                    context.recovery.acknowledge_parked(pause.epoch);
+                    context.recovery.wait_until_resumed().await?;
+                    continue;
                 }
-                if delivered {
+                backend = Some(restored);
+                if replay_outbox(
+                    backend.as_mut().ok_or(ClientError::RemoteResponse)?,
+                    &outbox,
+                )
+                .await
+                .is_ok()
+                {
+                    context.recovery.mark_transport_ready();
                     heard = tokio::time::Instant::now();
-                    if !context.recovery.rebuilding() {
-                        context
-                            .recovery
-                            .publish(remote_codex_core::session::EnvironmentState::Ready);
-                    }
                     break;
                 }
+                drop(backend.take());
             }
         }
     }
-    let _ = codec::write(&mut backend.writer, &Frame::Detach).await;
+    // Preserve the native websocket's normal close semantics. A manual pause
+    // parks inline above and only drops the owned remote channel.
+    if let Some(mut backend) = backend {
+        let _ = codec::write(&mut backend.writer, &Frame::Detach).await;
+    }
     Ok(())
 }
 
@@ -188,43 +246,61 @@ async fn attach(remote: &Remote, channel: &str, after: i64) -> Result<Channel> {
     Ok(stream)
 }
 
+pub(super) async fn inspect_channel(remote: &Remote, id: &str, after: i64) -> Result<()> {
+    remote.recover(false).await?;
+    let status: remote_codex_protocol::ExecutionStatus = serde_json::from_value(
+        remote
+            .call(Request::InspectExecution { channel: id.into() })
+            .await?,
+    )?;
+    if status.state == "other_node" {
+        return Err(remote_codex_protocol::Fault {
+            code: "EXECUTION_ON_OTHER_NODE".into(),
+            message: "execution is still running on another cluster node; inspect remote jobs or wait before resuming".into(),
+            outcome_unknown: true,
+        }
+        .into());
+    }
+    if status.state != "running" || after < status.replay_floor {
+        return Err(remote_codex_protocol::Fault {
+            code: "EXECUTION_LOST".into(),
+            message: status
+                .reason
+                .unwrap_or_else(|| "execution replay expired".into()),
+            outcome_unknown: true,
+        }
+        .into());
+    }
+    Ok(())
+}
+
+async fn replay_outbox(backend: &mut Channel, outbox: &BTreeMap<String, Frame>) -> Result<()> {
+    for frame in outbox.values() {
+        codec::write(&mut backend.writer, frame).await?;
+    }
+    Ok(())
+}
+
 async fn reconnect_channel(
     remote: &Remote,
     id: &str,
     after: i64,
     recovery: &super::super::recovery::Recovery,
+    immediate: bool,
 ) -> Result<Channel> {
     let mut error = ClientError::Ssh(255);
+    let mut immediate = immediate;
     loop {
         if recovery.rebuilding() {
             return Err(error);
         }
-        recovery.wait(&error).await?;
+        if immediate {
+            immediate = false;
+        } else {
+            recovery.wait(&error).await?;
+        }
         let result = async {
-            remote.recover(false).await?;
-            let status: remote_codex_protocol::ExecutionStatus = serde_json::from_value(
-                remote
-                    .call(Request::InspectExecution { channel: id.into() })
-                    .await?,
-            )?;
-            if status.state == "other_node" {
-                return Err(remote_codex_protocol::Fault {
-                    code: "EXECUTION_ON_OTHER_NODE".into(),
-                    message: "execution is still running on another cluster node; inspect remote jobs or wait before resuming".into(),
-                    outcome_unknown: true,
-                }
-                .into());
-            }
-            if status.state != "running" || after < status.replay_floor {
-                return Err(remote_codex_protocol::Fault {
-                    code: "EXECUTION_LOST".into(),
-                    message: status
-                        .reason
-                        .unwrap_or_else(|| "execution replay expired".into()),
-                    outcome_unknown: true,
-                }
-                .into());
-            }
+            inspect_channel(remote, id, after).await?;
             attach(remote, id, after).await
         }
         .await;

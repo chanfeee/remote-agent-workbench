@@ -70,6 +70,13 @@ impl SessionHandle {
     pub fn retry(&self) {
         self.runtime.retry();
     }
+    /// Detach this session's execution channel until its owner reconnects it.
+    pub async fn disconnect(&self) -> Result<()> {
+        self.runtime.disconnect().await
+    }
+    pub fn reconnect(&self) -> Result<()> {
+        self.runtime.reconnect()
+    }
     /// Invoke only while the frontend owns a safe interactive authentication surface.
     pub async fn authenticate(&self) -> Result<()> {
         self.runtime.authenticate().await
