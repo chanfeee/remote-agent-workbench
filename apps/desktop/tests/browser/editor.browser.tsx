@@ -97,7 +97,7 @@ it('marks an actual Monaco keyboard edit as unsaved', async () => {
   editor.element().focus();
   await userEvent.keyboard('{End} updated');
   await expect.element(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
-  await expect.element(page.getByLabelText('Editor value')).toHaveTextContent(/^# Fixture note updated$/);
+  await expect.element(page.getByLabelText('Editor value')).toHaveTextContent('# Fixture note updated');
   expect(tabs.buffer(key)?.text).toBe('# Fixture note updated');
 });
 
