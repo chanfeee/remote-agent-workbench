@@ -42,7 +42,7 @@ impl Context {
                 None
             },
             service: ServiceBundle {
-                bytes: Arc::from(bundled::SERVICE),
+                bytes: bundled::SERVICE,
                 sha256: bundled::SERVICE_SHA.into(),
             },
             progress: Some(Arc::new(move |event| {

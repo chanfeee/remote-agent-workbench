@@ -88,7 +88,8 @@ use std::{
 
 #[derive(Clone, Default)]
 pub struct ServiceBundle {
-    pub bytes: Arc<[u8]>,
+    /// The executable image embedded by the CLI or desktop build.
+    pub bytes: &'static [u8],
     pub sha256: String,
 }
 
@@ -285,7 +286,7 @@ impl State {
 
     fn bundle(&self) -> crate::servers::ServerBundle<'_> {
         crate::servers::ServerBundle {
-            bytes: &self.options.service.bytes,
+            bytes: self.options.service.bytes,
             sha256: &self.options.service.sha256,
         }
     }
