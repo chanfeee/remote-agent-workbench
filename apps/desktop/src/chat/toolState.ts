@@ -2,6 +2,10 @@ import type { ToolItem } from '../bridge/types';
 
 const MAX_MCP_PROGRESS_ITEMS = 64;
 
+export function isWorkspaceRead(tool: ToolItem) {
+  return tool.kind === 'mcpToolCall' && tool.title === 'raw_agent_workspace · read_workspace_file';
+}
+
 const ended = (status: string) =>
   ['completed', 'failed', 'declined', 'cancelled', 'canceled', 'interrupted'].includes(status);
 

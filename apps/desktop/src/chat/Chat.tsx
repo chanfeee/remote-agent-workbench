@@ -177,6 +177,7 @@ export function Chat({
             activePlan={latestPlan?.plan ? latestPlan.id : undefined}
             revisingPlan={revision}
             onDiff={onDiff}
+            onCommandDisclosure={pauseFollow}
             onOpenFile={onOpenFile}
             report={report}
             onPlan={canChoosePlan ? choosePlan : undefined}

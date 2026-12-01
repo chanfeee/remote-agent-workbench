@@ -81,3 +81,47 @@ it('joins earlier replies to their questions and gives only the first user in ea
     .map(([, id]) => id);
   expect(editableIds).toEqual(['first']);
 });
+
+it('folds restored tool activity by visible order and keeps legacy and current turn boundaries', () => {
+  const command = (id: string, turn?: string): Message => ({
+    id,
+    turn,
+    role: 'assistant',
+    text: '',
+    tool: {
+      id,
+      kind: 'commandExecution',
+      status: 'completed',
+      title: `printf ${id}`,
+      output: `output-${id}`,
+      changes: [],
+    },
+  });
+  const repeated = command('older-2', 'a');
+  const messages: Message[] = [
+    command('legacy-1'),
+    command('legacy-2'),
+    { id: 'legacy-reply', role: 'assistant', text: 'Legacy reply' },
+    command('legacy-3'),
+    command('older-1', 'a'),
+    repeated,
+    repeated,
+    { id: 'reply', turn: 'a', role: 'assistant', text: 'Reply between commands' },
+    command('older-3', 'a'),
+    command('newer-1', 'b'),
+    command('legacy-4'),
+    { id: 'user', role: 'user', text: '/review' },
+    command('legacy-5'),
+  ];
+  const html = renderToStaticMarkup(
+    <Conversation messages={messages} turns={{}} onDiff={() => {}} report={() => {}} />,
+  );
+  const groups = [...html.matchAll(/class="tool-title" title="([^"]+)"/g)].map((match) => match[1]);
+  expect(groups).toEqual(['2 commands', '1 command', '1 command', '2 commands', '1 command', '1 command', '1 command']);
+  expect(html.match(/aria-expanded="false"/g)).toHaveLength(groups.length);
+  expect(html).toContain('Reply between commands');
+  expect(html).toContain('Legacy reply');
+  expect(html).toContain('/review');
+  expect(html).not.toContain('printf');
+  expect(html).not.toContain('output-');
+});

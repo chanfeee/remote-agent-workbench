@@ -3,9 +3,10 @@ import { Bot, Brain, ChevronRight, FileDiff, FileText, Globe, Plug, Terminal, Wr
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
+import { linkKind } from '../files/links';
 import type { FileChange } from '../files/useFiles';
 import { ToolOutput } from './ToolOutput';
-import { isRunningMcpTool } from './toolState';
+import { isRunningMcpTool, isWorkspaceRead } from './toolState';
 import './ToolMessage.css';
 import { RowMenu } from '../ui/RowMenu';
 
@@ -36,12 +37,14 @@ const statuses: Partial<Record<string, Message>> = {
 export const ToolMessage = memo(function ToolMessage({
   tool,
   mcpProgress,
+  inline = false,
   onDiff,
   onOpenFile,
   report,
 }: {
   tool: ToolItem;
   mcpProgress?: string;
+  inline?: boolean;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
@@ -50,7 +53,8 @@ export const ToolMessage = memo(function ToolMessage({
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
-  const reads = tool.kind === 'commandExecution' && tool.changes.length === 0 ? tool.read_files : undefined;
+  const command = tool.kind === 'commandExecution';
+  const reads = command && tool.changes.length === 0 ? tool.read_files : undefined;
   const readTitle =
     reads?.length === 1
       ? t('Read {file}', { file: reads[0].name })
@@ -58,8 +62,16 @@ export const ToolMessage = memo(function ToolMessage({
         ? t('Read {count} files', { count: reads.length })
         : '';
   const activityPrefix = 'Subagent · ';
-  let title =
-    readTitle || (tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title));
+  const namedTool = tool.title.trim() && tool.title !== tool.kind ? tool.title : '';
+  const input = tool.input || (inline && command && namedTool !== kind.title ? namedTool : '');
+  let title = readTitle || (namedTool ? translate(locale, namedTool) : t(kind.title));
+  if (inline && command && !readTitle) {
+    title = t('Command');
+  } else if (inline && tool.kind === 'webSearch' && tool.input && tool.title.startsWith('Search the web · ')) {
+    title = t(kind.title);
+  } else if (inline && isWorkspaceRead(tool)) {
+    title = t('Read workspace file');
+  }
   if (tool.kind === 'subAgentActivity' && tool.title.startsWith(activityPrefix)) {
     title = `${t('Subagent')} · ${tool.title.slice(activityPrefix.length)}`;
   }
@@ -67,7 +79,7 @@ export const ToolMessage = memo(function ToolMessage({
   const status = (tool.kind === 'subagentWait' ? waitStatus[tool.status] : undefined) ?? statuses[tool.status];
   const Icon = readTitle ? FileText : kind.icon;
   const hasDetails = Boolean(
-    tool.input?.trim() ||
+    input?.trim() ||
     tool.output.trim() ||
     tool.output_source ||
     tool.links?.length ||
@@ -81,7 +93,7 @@ export const ToolMessage = memo(function ToolMessage({
         {title}
       </span>
       {status && <small className="tool-status">{t(status)}</small>}
-      {hasDetails && <ChevronRight className="tool-chevron" size={13} aria-hidden="true" />}
+      {hasDetails && !inline && <ChevronRight className="tool-chevron" size={13} aria-hidden="true" />}
     </>
   );
   return (
@@ -92,7 +104,7 @@ export const ToolMessage = memo(function ToolMessage({
       data-kind={tool.kind}
       data-status={tool.status}
     >
-      {hasDetails ? (
+      {hasDetails && !inline ? (
         <button
           type="button"
           className="tool-heading"
@@ -105,30 +117,41 @@ export const ToolMessage = memo(function ToolMessage({
       ) : (
         <div className="tool-heading">{heading}</div>
       )}
-      {isRunningMcpTool(tool) && mcpProgress && (
-        <div className="tool-progress" role="status" title={mcpProgress}>
-          {mcpProgress}
-        </div>
-      )}
-      {hasDetails && expanded && (
+      {isRunningMcpTool(tool) && mcpProgress && <ToolProgress text={mcpProgress} />}
+      {hasDetails && (inline || expanded) && (
         <div className="tool-details" id={id}>
-          {tool.input && (
+          {input && (
             <section>
-              <h3>
-                {tool.kind === 'commandExecution' ? t('Command') : tool.kind === 'webSearch' ? t('Query') : t('Input')}
-              </h3>
-              <pre>{tool.input}</pre>
+              {(!inline || !command || readTitle) && (
+                <h3>{command ? t('Command') : tool.kind === 'webSearch' ? t('Query') : t('Input')}</h3>
+              )}
+              <pre>{input}</pre>
             </section>
           )}
           {!!reads?.length && (
             <section>
               <h3>{t('Files')}</h3>
               <ul className="tool-read-files">
-                {reads.map(({ path }) => (
-                  <li key={path}>
-                    <code>{path}</code>
-                  </li>
-                ))}
+                {reads.map(({ path }) => {
+                  const href = path.startsWith('/') ? path.split('/').map(encodeURIComponent).join('/') : '';
+                  return (
+                    <li key={path}>
+                      {onOpenFile && linkKind(href) === 'file' ? (
+                        <a
+                          href={href}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            void onOpenFile(href).catch(report);
+                          }}
+                        >
+                          <code>{path}</code>
+                        </a>
+                      ) : (
+                        <code>{path}</code>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
@@ -164,30 +187,35 @@ export const ToolMessage = memo(function ToolMessage({
           />
         </div>
       )}
-      {tool.changes.length > 0 && (
-        <div className="tool-changes" role="group" aria-label={t('File changes')}>
-          {tool.kind === 'commandExecution' && <small>{t('Workspace changes during command')}</small>}
-          {tool.changes.map((change) => (
-            <RowMenu
-              key={change.path}
-              items={[
-                {
-                  label: t('View changes'),
-                  action: () => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change),
-                },
-              ]}
-            >
-              <button
-                className="diff-link"
-                onClick={() => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change)}
-              >
-                <FileDiff size={14} aria-hidden="true" />
-                <span>{change.path}</span>
-              </button>
-            </RowMenu>
-          ))}
-        </div>
-      )}
+      {!inline && !!tool.changes.length && <ToolChanges tool={tool} onDiff={onDiff} />}
     </div>
   );
 });
+
+export function ToolProgress({ text }: { text: string }) {
+  return (
+    <div className="tool-progress" role="status" title={text}>
+      {text}
+    </div>
+  );
+}
+
+export function ToolChanges({ tool, onDiff }: { tool: ToolItem; onDiff: (change: FileChange) => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="tool-changes" role="group" aria-label={t('File changes')}>
+      {tool.kind === 'commandExecution' && <small>{t('Workspace changes during command')}</small>}
+      {tool.changes.map((change) => {
+        const open = () => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change);
+        return (
+          <RowMenu key={change.path} items={[{ label: t('View changes'), action: open }]}>
+            <button className="diff-link" onClick={open}>
+              <FileDiff size={14} aria-hidden="true" />
+              <span>{change.path}</span>
+            </button>
+          </RowMenu>
+        );
+      })}
+    </div>
+  );
+}

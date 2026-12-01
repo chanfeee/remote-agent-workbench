@@ -139,3 +139,20 @@ button.tool-heading:hover {
   padding: 5px 8px;
   color: var(--text);
 }
+
+.command-group-items {
+  padding-inline-start: 14px;
+}
+.command-group-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+.command-group-status [data-status='failed'],
+.command-group-status [data-status='declined'] {
+  color: var(--danger);
+}
+.command-group-status [data-status='inProgress'] {
+  animation: pulse 1.5s ease-in-out infinite;
+}
