@@ -6,7 +6,7 @@ use nix::{
 use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Stdio,
