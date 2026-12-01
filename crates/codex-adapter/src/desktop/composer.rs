@@ -92,33 +92,12 @@ async fn resources(engine: &Engine, thread: Option<&str>) -> Result<Vec<Composer
     let Some(thread) = thread else {
         return Ok(Vec::new());
     };
-    let mut result = Vec::new();
-    let mut cursor = None;
-    let mut cursors = BTreeSet::new();
-    loop {
-        let response = engine
-            .call(
-                "mcpServerStatus/list",
-                json!({"threadId":thread,"cursor":cursor,"limit":100}),
-            )
-            .await?;
-        result.extend(resource_references(&response)?);
-        let Some(next) = response["nextCursor"].as_str() else {
-            return Ok(result);
-        };
-        if !cursors.insert(next.to_string()) {
-            return Err(Fault::new(
-                "NATIVE_CATALOG",
-                "MCP status repeated a pagination cursor",
-            ));
-        }
-        cursor = Some(next.to_string());
-    }
+    super::mcp_status::list(engine, thread, resource_references).await
 }
 
-fn resource_references(value: &Value) -> Result<Vec<ComposerReference>, Fault> {
+fn resource_references(servers: &[Value]) -> Result<Vec<ComposerReference>, Fault> {
     let mut items = Vec::new();
-    for server in array(value, "data")? {
+    for server in servers {
         let Some(name) = server["name"].as_str() else {
             continue;
         };

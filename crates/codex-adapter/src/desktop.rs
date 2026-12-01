@@ -1,4 +1,5 @@
 mod composer;
+mod mcp_status;
 mod memory;
 pub use composer::tab::tab_plugin;
 
@@ -90,25 +91,18 @@ impl Thread {
         Ok(crate::defaults::catalog(&self.codex.engine).await?.models)
     }
     pub async fn mcp_status(&self) -> Result<Vec<McpStatus>, Fault> {
-        let value = self
-            .codex
-            .engine
-            .call(
-                "mcpServerStatus/list",
-                json!({"threadId":self.binding.session.id}),
-            )
-            .await?;
-        Ok(value["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|v| McpStatus {
-                name: text(v, "name"),
-                status: v["runtimeStatus"].as_str().unwrap_or("unknown").into(),
-                authentication: text(v, "authStatus"),
-                tools: v["tools"].as_object().map_or(0, |v| v.len()),
-            })
-            .collect())
+        mcp_status::list(&self.codex.engine, &self.binding.session.id, |servers| {
+            Ok(servers
+                .iter()
+                .map(|v| McpStatus {
+                    name: text(v, "name"),
+                    status: v["runtimeStatus"].as_str().unwrap_or("unknown").into(),
+                    authentication: text(v, "authStatus"),
+                    tools: v["tools"].as_object().map_or(0, |v| v.len()),
+                })
+                .collect())
+        })
+        .await
     }
 }
 pub fn settings(value: &Value) -> ConfirmedSettings {
