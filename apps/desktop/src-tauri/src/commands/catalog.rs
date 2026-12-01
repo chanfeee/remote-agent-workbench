@@ -258,14 +258,19 @@ pub(crate) async fn server_config(
 ) -> Result<remote_codex_client::config::ConfigReport> {
     let context = state.window(&window)?;
     if let Some(updates) = updates {
-        context
+        let report = context
             .client
             .config()
-            .set_many(&name, &updates, revision.ok_or_else(unavailable)?)
+            .set_many_deferred(&name, &updates, revision.ok_or_else(unavailable)?)
             .await?;
         state.changed();
+        return Ok(report);
     }
-    Ok(context.client.config().list(&name, false).await?)
+    Ok(context
+        .client
+        .config()
+        .list_with_reconciliation(&name)
+        .await?)
 }
 #[tauri::command]
 pub(crate) async fn workspace_open(

@@ -83,7 +83,7 @@ impl Store {
             });
         let hint =
             format!(". Database {database:?}. Retry after the database lock is released.{dotlock}");
-        preflight::sqlite_fault("STORAGE_ERROR", message, error, Some(&hint))
+        preflight::sqlite_fault("CONFIG_STORAGE_BUSY", message, error, Some(&hint))
     }
 }
 
@@ -138,7 +138,7 @@ mod tests {
                 .await
                 .err()
                 .ok_or("configuration unexpectedly saved while a competing lock was held")?;
-            assert_eq!(error.code, "STORAGE_ERROR");
+            assert_eq!(error.code, "CONFIG_STORAGE_BUSY");
             assert!(!error.outcome_unknown);
             assert!(error.message.contains("(code: 5) database is locked"));
             assert!(error.message.contains(&format!("Database {database:?}")));

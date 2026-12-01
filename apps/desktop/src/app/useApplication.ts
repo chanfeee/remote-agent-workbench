@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attach, call, failure, listen, watchFullscreen } from '../bridge/client';
-import type { AuthPrompt, Catalog, Preferences, Progress, WindowTarget } from '../bridge/types';
+import type { AppEvent, AuthPrompt, Catalog, Preferences, Progress, WindowTarget } from '../bridge/types';
 
 import { acceptPreferences, useAppPreferences } from '../settings/preferences';
 
@@ -25,6 +25,7 @@ export function useApplication() {
   const [ready, setReady] = useState(false);
   const [startupTarget, setStartupTarget] = useState<WindowTarget | null>(null);
   const [error, setError] = useState('');
+  const [configurationSync, setConfigurationSync] = useState<Extract<AppEvent, { kind: 'configuration_sync' }>>();
   const [catalog, setCatalog] = useState<Catalog>({
     servers: [],
     workspaces: [],
@@ -74,6 +75,7 @@ export function useApplication() {
           return next;
         });
       if (event.kind === 'notice') setError(event.message);
+      if (event.kind === 'configuration_sync') setConfigurationSync(event);
       if (event.kind === 'authentication')
         setPrompts((previous) => [...previous, { id: event.id, prompt: event.prompt }]);
       if (event.kind === 'authentication_ended')
@@ -133,6 +135,8 @@ export function useApplication() {
     startupTarget,
     error,
     setError,
+    configurationSync,
+    dismissConfigurationSync: () => setConfigurationSync(undefined),
     report,
     catalog,
     refresh,

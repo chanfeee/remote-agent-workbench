@@ -245,15 +245,16 @@ impl Recovery {
         // timeouts only after closing the failed generation, without replaying requests.
         let recoverable = transient(error)
             || (self.rebuilding()
-                && matches!(
-                    error.code(),
-                    "INVALID_REMOTE_RESPONSE"
-                        | "CODEX_RESPONSE_TIMEOUT"
-                        | "CODEX_CHANGED"
-                        | "RUNTIME_UNAVAILABLE"
-                        | "RECOVERY_RETRIES_EXHAUSTED"
-                        | "RECOVERY_SETTINGS_UNCONFIRMED"
-                ));
+                && (super::configuration::storage_busy(error)
+                    || matches!(
+                        error.code(),
+                        "INVALID_REMOTE_RESPONSE"
+                            | "CODEX_RESPONSE_TIMEOUT"
+                            | "CODEX_CHANGED"
+                            | "RUNTIME_UNAVAILABLE"
+                            | "RECOVERY_RETRIES_EXHAUSTED"
+                            | "RECOVERY_SETTINGS_UNCONFIRMED"
+                    )));
         let wake = if !recoverable || used >= u32::from(limit) {
             let (code, message) = if let ClientError::RemoteFault(code, message, _) = error
                 && code == "RECOVERY_RETRIES_EXHAUSTED"

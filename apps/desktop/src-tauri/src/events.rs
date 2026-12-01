@@ -69,6 +69,10 @@ pub(crate) enum Event {
     Notice {
         message: String,
     },
+    ConfigurationSync {
+        message: String,
+        failed: bool,
+    },
     CatalogChanged,
     ServerInvalidated {
         server: String,

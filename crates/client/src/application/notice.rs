@@ -8,6 +8,14 @@ use std::sync::{Arc, atomic::Ordering};
 pub enum ClientNotice {
     #[serde(rename = "CREDENTIAL_CLEANUP_PENDING")]
     CredentialCleanupPending,
+    #[serde(rename = "CONFIGURATION_SYNC_PENDING")]
+    ConfigurationSyncPending,
+    #[serde(rename = "CONFIGURATION_SYNC_APPLIED")]
+    ConfigurationSyncApplied,
+    #[serde(rename = "CONFIGURATION_SYNC_CONFLICT")]
+    ConfigurationSyncConflict,
+    #[serde(rename = "CONFIGURATION_SYNC_FAILED")]
+    ConfigurationSyncFailed,
 }
 
 impl ClientNotice {
@@ -15,6 +23,16 @@ impl ClientNotice {
         match self {
             Self::CredentialCleanupPending => {
                 "Old credential cleanup is pending. Unlock the system credential store if needed; remote-codex will retry on a later command."
+            }
+            Self::ConfigurationSyncPending => {
+                "Server settings saved locally. Remote synchronization is pending."
+            }
+            Self::ConfigurationSyncApplied => "Server settings applied remotely.",
+            Self::ConfigurationSyncConflict => {
+                "Server settings were saved locally, but the remote configuration revision conflicts with them."
+            }
+            Self::ConfigurationSyncFailed => {
+                "Server settings were saved locally. Remote synchronization could not complete."
             }
         }
     }

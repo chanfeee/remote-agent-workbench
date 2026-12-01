@@ -98,12 +98,35 @@ impl WindowState {
         let notice = events.clone();
         let client = Client::open(ClientOptions {
             disable_saved_ssh_passwords: true,
-            desktop_discovery: true, codex_program: program, local_extensions: Some(local_extensions),
+            desktop_discovery: true,
+            codex_program: program,
+            local_extensions: Some(local_extensions),
             service: ServiceBundle::embedded(SERVICE, SERVICE_SHA.into()),
-            authentication: Some(crate::authentication::handler(authentication.clone(), events.clone())),
-            notice: Some(Arc::new(move |_| { if let Ok(channel) = notice.lock() { let _ = channel.send(Event::Notice { message: "Some retired credentials could not be removed. Cleanup will retry later.".into() }); } })),
+            authentication: Some(crate::authentication::handler(
+                authentication.clone(),
+                events.clone(),
+            )),
+            notice: Some(Arc::new(move |event| {
+                if let Ok(channel) = notice.lock() {
+                    let message = match event {
+                        ClientNotice::CredentialCleanupPending => Event::Notice {
+                            message: "Some retired credentials could not be removed. Cleanup will retry later.".into(),
+                        },
+                        _ => Event::ConfigurationSync {
+                            message: event.message().into(),
+                            failed: matches!(
+                                event,
+                                ClientNotice::ConfigurationSyncConflict
+                                    | ClientNotice::ConfigurationSyncFailed
+                            ),
+                        },
+                    };
+                    let _ = channel.send(message);
+                }
+            })),
             ..Default::default()
-        }).await?;
+        })
+        .await?;
         Ok(Self {
             client,
             grants: Default::default(),

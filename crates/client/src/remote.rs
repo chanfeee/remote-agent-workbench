@@ -1,13 +1,13 @@
 pub(crate) mod bridge;
 pub(crate) mod channel;
-mod configuration;
+pub(crate) mod configuration;
 pub(crate) mod recovery;
 
 use crate::{
     ClientError, Result,
     servers::start,
     ssh::{ConnectOptions, SshTransport},
-    store::{ConnectionRecord, LocalStore, ServerAccess},
+    store::{ConfigSnapshot, ConnectionRecord, LocalStore, ServerAccess},
 };
 pub(crate) use channel::Channel;
 use remote_codex_protocol::{Hello, Request};
@@ -266,6 +266,26 @@ impl Remote {
         Ok(hello)
     }
 
+    pub(crate) async fn probe(&self) -> Result<Hello> {
+        self.verify_recovery_hello(serde_json::from_value(self.call(Request::Hello).await?)?)
+    }
+
+    pub(crate) async fn bind_identity(&self, store: &LocalStore) -> Result<()> {
+        if self.access.remote_identity.is_some() {
+            return Ok(());
+        }
+        store
+            .bind_remote_identity(
+                &self.server,
+                &self.identity.identity,
+                self.access
+                    .service_root
+                    .as_deref()
+                    .ok_or(ClientError::RemoteResponse)?,
+            )
+            .await
+    }
+
     pub(crate) async fn call(&self, request: Request) -> Result<serde_json::Value> {
         let mut channel = self.channel().await?;
         tokio::time::timeout(
@@ -276,21 +296,24 @@ impl Remote {
         .map_err(|_| ClientError::Timeout)?
     }
 
-    pub(crate) async fn synchronize(&self, store: &LocalStore) -> Result<()> {
-        let config = configuration::resolve(store, &self.server).await?;
-        let revision = config.revision;
-        self.call(Request::Configure(config)).await?;
-        store
-            .acknowledge_config(
-                &self.server.id,
-                revision,
-                &self.identity.identity,
-                self.access
-                    .service_root
-                    .as_deref()
-                    .ok_or(ClientError::RemoteResponse)?,
-            )
-            .await
+    pub(crate) async fn synchronize(&self, store: &LocalStore) -> Result<ConfigSnapshot> {
+        self.synchronize_checked(store, |_| Ok(())).await
+    }
+
+    pub(crate) async fn synchronize_checked(
+        &self,
+        store: &LocalStore,
+        check: impl Fn(&ConfigSnapshot) -> Result<()>,
+    ) -> Result<ConfigSnapshot> {
+        configuration::synchronize(self, store, check).await
+    }
+
+    pub(crate) async fn reconcile_config(
+        &self,
+        store: &LocalStore,
+    ) -> std::result::Result<i64, configuration::ConfigureFailure> {
+        let snapshot = configuration::reconcile(self, store, &|_| Ok(())).await?;
+        Ok(snapshot.revision.saved)
     }
 
     pub(crate) async fn close(self) -> Result<()> {

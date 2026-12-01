@@ -1,4 +1,7 @@
-use super::State;
+use super::{
+    State,
+    configuration_sync::{ConfigSync, ConfigSyncWaiter},
+};
 use crate::{
     ClientError, Result,
     remote::{Remote, recovery},
@@ -12,6 +15,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -24,6 +28,7 @@ pub(crate) struct ConnectionPool {
 struct ConnectionSlot {
     closing: AtomicBool,
     remote: tokio::sync::Mutex<Option<Arc<Remote>>>,
+    config_sync: ConfigSync,
 }
 
 impl ConnectionPool {
@@ -59,7 +64,7 @@ impl ConnectionPool {
         Ok(())
     }
 
-    pub(super) fn cached_healthy(&self, server_id: &str) -> Option<Arc<Remote>> {
+    pub(crate) fn cached_healthy(&self, server_id: &str) -> Option<Arc<Remote>> {
         let slot = self.lock_slots().get(server_id).cloned()?;
         let cached = slot.remote.try_lock().ok()?;
         if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
@@ -71,55 +76,46 @@ impl ConnectionPool {
             .cloned()
     }
 
-    pub(crate) async fn synchronize_after_config_change(
+    pub(super) fn synchronize_after_config_change(
         &self,
         store: &LocalStore,
         server: ConnectionRecord,
+        revision: i64,
+        explicit: bool,
         ssh_config: Option<std::path::PathBuf>,
         use_saved_passwords: bool,
-    ) {
-        let Ok(slot) = self.slot(&server.id) else {
-            return;
-        };
-        let cached = slot.remote.lock().await;
+    ) -> Result<Option<ConfigSyncWaiter>> {
+        let slot = self.slot(&server.id)?;
+        let store = store.clone();
+        let remote = self
+            .cached_healthy(&server.id)
+            .filter(|remote| remote.server.endpoint == server.endpoint);
+        let mut sync = slot.config_sync.lock();
         if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
-            return;
+            return Err(ClientError::Argument("application client is closed"));
         }
-        if let Some(remote) = cached.as_ref() {
-            let _ = remote.synchronize(store).await;
-        } else if let Ok(remote) =
-            Remote::connect_running(store, server, ssh_config, true, use_saved_passwords).await
-        {
-            let _ = remote.synchronize(store).await;
-            let _ = remote.close().await;
-        }
-    }
-
-    pub(crate) async fn synchronize_cached(
-        &self,
-        server_id: &str,
-        store: &LocalStore,
-    ) -> Result<bool> {
-        if self.closed.load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        let slot = self
-            .lock_slots()
-            .get(server_id)
-            .filter(|slot| !slot.closing.load(Ordering::Acquire))
-            .cloned();
-        let Some(slot) = slot else {
-            return Ok(false);
-        };
-        let cached = slot.remote.lock().await;
-        if self.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
-            return Ok(false);
-        }
-        let Some(remote) = cached.as_ref().filter(|remote| remote.ssh.healthy()) else {
-            return Ok(false);
-        };
-        remote.synchronize(store).await?;
-        Ok(true)
+        Ok(sync.start(&slot.config_sync, revision, explicit, move || {
+            let (store, remote, server, ssh_config) = (
+                store.clone(),
+                remote.clone(),
+                server.clone(),
+                ssh_config.clone(),
+            );
+            async move {
+                if let Some(remote) = &remote {
+                    return remote.reconcile_config(&store).await;
+                }
+                let remote = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    Remote::connect_running(&store, server, ssh_config, true, use_saved_passwords),
+                )
+                .await
+                .map_err(|_| ClientError::Timeout)??;
+                let result = remote.reconcile_config(&store).await;
+                let _ = remote.close().await;
+                result
+            }
+        }))
     }
 
     pub(super) async fn rename_cached(&self, server_id: &str, next_name: &str) {
@@ -174,6 +170,10 @@ impl ConnectionPool {
 
 async fn close_slot(slot: Arc<ConnectionSlot>) -> Result<()> {
     slot.closing.store(true, Ordering::Release);
+    let task = slot.config_sync.lock().cancel();
+    if let Some(task) = task {
+        let _ = task.await;
+    }
     if let Some(remote) = slot.remote.lock().await.take() {
         remote.shutdown().await?;
     }
@@ -199,13 +199,12 @@ impl State {
     }
 
     pub(super) async fn connect(&self, record: ConnectionRecord) -> Result<Arc<Remote>> {
-        Ok(self.connect_with_hello(record, true).await?.0)
+        Ok(self.connect_with_hello(record).await?.0)
     }
 
     pub(super) async fn connect_with_hello(
         &self,
         record: ConnectionRecord,
-        synchronize_cached: bool,
     ) -> Result<(Arc<Remote>, Hello)> {
         self.ensure_open()?;
         let server_id = record.id.clone();
@@ -221,9 +220,6 @@ impl State {
         )
         .await?;
         if let Some((remote, hello)) = recovered {
-            if synchronize_cached {
-                remote.synchronize(&self.store).await?;
-            }
             self.ensure_open()?;
             if self.connections.closed.load(Ordering::Acquire)
                 || slot.closing.load(Ordering::Acquire)
@@ -251,10 +247,7 @@ impl State {
             ),
         )
         .await?;
-        self.progress(crate::progress::PrepareEvent::Stage(
-            crate::progress::PrepareStage::Synchronize,
-        ));
-        remote.synchronize(&self.store).await?;
+        remote.bind_identity(&self.store).await?;
         let remote = Arc::new(remote);
         if self.ensure_open().is_err()
             || self.connections.closed.load(Ordering::Acquire)
@@ -405,7 +398,7 @@ esac
                 original.mark_deferred_upgrade();
                 state.connections.cache_connection(original.clone()).await?;
 
-                let (waiting, hello) = state.connect_with_hello(record.clone(), false).await?;
+                let (waiting, hello) = state.connect_with_hello(record.clone()).await?;
                 assert!(Arc::ptr_eq(&waiting, &original));
                 assert_eq!(hello.build_id, "old");
                 assert!(root.join("waiting").is_file());
@@ -423,8 +416,8 @@ esac
                 assert!(renamed.deferred_upgrade());
                 let updated = state.store.find_connection("after-rename").await?;
                 let (a, b) = tokio::join!(
-                    state.connect_with_hello(updated.clone(), false),
-                    state.connect_with_hello(updated.clone(), false),
+                    state.connect_with_hello(updated.clone()),
+                    state.connect_with_hello(updated.clone()),
                 );
                 let (upgraded, hello) = a?;
                 assert!(Arc::ptr_eq(&upgraded, &b?.0));
@@ -439,7 +432,7 @@ esac
                 fs::write(root.join("pause"), [])?;
                 let (open, (eviction, release)) =
                     tokio::time::timeout(Duration::from_secs(5), async {
-                        tokio::join!(state.connect_with_hello(updated, false), async {
+                        tokio::join!(state.connect_with_hello(updated), async {
                             while !root.join("entered").exists() {
                                 tokio::time::sleep(Duration::from_millis(10)).await;
                             }

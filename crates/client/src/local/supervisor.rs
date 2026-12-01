@@ -162,31 +162,35 @@ impl LocalRuntime {
     ) -> Result<(Generation, Option<Goal>)> {
         self.remote.recover(false).await?;
         self.recipe.mcp.check(&self.remote).await?;
-        let snapshot = self.store.config_snapshot(&self.remote.server.id).await?;
-        for (key, _) in snapshot
-            .effective
-            .entries()
-            .chain(self.recipe.config.entries())
-        {
-            if matches!(
-                key,
-                crate::config::ConfigKey::Background
-                    | crate::config::ConfigKey::DisconnectGraceSeconds
-                    | crate::config::ConfigKey::ReconnectMaxAttempts
-                    | crate::config::ConfigKey::ExecutionMode
-            ) {
-                continue;
-            }
-            if snapshot.effective.get(key) != self.recipe.config.get(key) {
-                return Err(Fault::new(
-                    "CONFIGURATION_CHANGED",
-                    "execution configuration changed; reopen this session to apply it",
-                )
-                .into());
-            }
-        }
         let mcp = self.recipe.resolve_mcp(&self.binding.environment_id)?;
-        self.remote.synchronize(&self.store).await?;
+        let snapshot = self
+            .remote
+            .synchronize_checked(&self.store, |snapshot| {
+                for (key, _) in snapshot
+                    .effective
+                    .entries()
+                    .chain(self.recipe.config.entries())
+                {
+                    if matches!(
+                        key,
+                        crate::config::ConfigKey::Background
+                            | crate::config::ConfigKey::DisconnectGraceSeconds
+                            | crate::config::ConfigKey::ReconnectMaxAttempts
+                            | crate::config::ConfigKey::ExecutionMode
+                    ) {
+                        continue;
+                    }
+                    if snapshot.effective.get(key) != self.recipe.config.get(key) {
+                        return Err(Fault::new(
+                            "CONFIGURATION_CHANGED",
+                            "execution configuration changed; reopen this session to apply it",
+                        )
+                        .into());
+                    }
+                }
+                Ok(())
+            })
+            .await?;
         let mut recipe = self.recipe.clone();
         recipe.revision = snapshot.revision.saved;
         recipe.config = snapshot.effective;

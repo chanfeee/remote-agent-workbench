@@ -46,7 +46,7 @@ async fn updating_connection_preserves_catalog_and_retires_old_password() -> cra
         .set_service_installation(&server, "/fixture/service", "/fixture/state", revision)
         .await?;
     store
-        .acknowledge_config(&server.id, 0, &binding.remote_identity, "/fixture/state")
+        .acknowledge_config(&server, 0, &binding.remote_identity, "/fixture/state")
         .await?;
     let password = SecretRef::new("fixture-password")?;
     store

@@ -93,7 +93,7 @@ impl ServerService {
         let state = &self.client.0;
         state.ensure_open()?;
         let record = state.store.find_connection(server).await?;
-        let (remote, hello) = state.connect_with_hello(record, false).await?;
+        let (remote, hello) = state.connect_with_hello(record).await?;
         Ok((remote, supports_background_jobs(&hello)))
     }
 }

@@ -115,6 +115,23 @@ it('opens and cancels the server form from the empty application home', async ()
   expect(bridge.invoke.mock.calls.some(([name]) => name === 'server_save')).toBe(false);
 });
 
+it('shows configuration progress and replaces it with the verified outcome', async () => {
+  render(<App />);
+  await expect.element(page.getByRole('region', { name: 'Start working' })).toBeVisible();
+  const pending = 'Server settings saved locally. Remote synchronization is pending.';
+  const applied = 'Server settings applied remotely.';
+  const conflict = 'Server settings were saved locally, but the remote configuration revision conflicts with them.';
+  emit({ kind: 'configuration_sync', failed: false, message: pending });
+  await expect.element(page.getByRole('status').getByText(pending)).toBeVisible();
+  emit({ kind: 'configuration_sync', failed: false, message: applied });
+  await expect.element(page.getByRole('status').getByText(applied)).toBeVisible();
+  await expect.element(page.getByText(pending)).not.toBeInTheDocument();
+  emit({ kind: 'configuration_sync', failed: true, message: conflict });
+  await expect.element(page.getByRole('alert').getByText(conflict)).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss notice' }).click();
+  await expect.element(page.getByText(conflict)).not.toBeInTheDocument();
+});
+
 it('toggles the sidebar with the window shortcut and persists the new visibility', async () => {
   render(<App />);
   const tree = page.getByRole('region', { name: 'Connections and sessions' });

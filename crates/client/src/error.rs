@@ -98,14 +98,16 @@ impl ClientError {
     }
 
     pub fn retryable(&self) -> bool {
-        matches!(
-            self,
-            Self::RevisionConflict
-                | Self::Ssh(255)
-                | Self::Ssh(75)
-                | Self::Timeout
-                | Self::Download(_)
-        ) || matches!(self, Self::RemoteFault(code, _, _) if code == "SSH_FAILED")
+        crate::remote::configuration::storage_busy(self)
+            || matches!(
+                self,
+                Self::RevisionConflict
+                    | Self::Ssh(255)
+                    | Self::Ssh(75)
+                    | Self::Timeout
+                    | Self::Download(_)
+            )
+            || matches!(self, Self::RemoteFault(code, _, _) if code == "SSH_FAILED")
             || matches!(self, Self::RemoteFault(code, _, false) if matches!(code.as_str(), "SERVICE_UPDATE_BUSY" | "SETTINGS_BUSY" | "HISTORY_READ_STALE" | "HISTORY_READ_TIMEOUT"))
     }
 

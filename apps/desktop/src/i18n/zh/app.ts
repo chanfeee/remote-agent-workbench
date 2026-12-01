@@ -1,6 +1,13 @@
 export const app = {
   Settings: '设置',
   'Dismiss error': '关闭错误提示',
+  'Dismiss notice': '关闭通知',
+  'Server settings saved locally. Remote synchronization is pending.': '服务器设置已保存到本机，正在等待远程同步。',
+  'Server settings applied remotely.': '远程服务器已应用设置。',
+  'Server settings were saved locally, but the remote configuration revision conflicts with them.':
+    '服务器设置已保存到本机，但与远程配置版本冲突。',
+  'Server settings were saved locally. Remote synchronization could not complete.':
+    '服务器设置已保存到本机，远程同步未能完成。',
   'Conversation heading': '会话标题',
   'RAW version': 'RAW 版本',
   'Resize editor': '调整编辑器大小',

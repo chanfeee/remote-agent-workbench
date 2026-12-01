@@ -88,12 +88,16 @@ impl LocalRuntime {
         options: OpenOptions<'_>,
     ) -> Result<Arc<Self>> {
         let home = options.home;
-        let snapshot = store.config_snapshot(&remote.server.id).await?;
+        if let Some(binding) = &options.existing {
+            binding::validate(binding, &remote, &home)?;
+        }
+        let progress = options.progress.unwrap_or_else(|| Arc::new(|_| {}));
+        progress(crate::progress::PrepareEvent::Stage(
+            crate::progress::PrepareStage::Synchronize,
+        ));
+        let snapshot = remote.synchronize(store).await?;
         let mode = match &options.existing {
-            Some(binding) => {
-                binding::validate(binding, &remote, &home)?;
-                binding.execution_mode.clone()
-            }
+            Some(binding) => binding.execution_mode.clone(),
             None => execution_mode(&snapshot.effective)?.to_owned(),
         };
         let lease = match &options.existing {
@@ -124,7 +128,6 @@ impl LocalRuntime {
             config: snapshot.effective,
         };
         let recovery = Arc::new(Recovery::new(store.clone(), remote.server.id.clone()));
-        let progress = options.progress.unwrap_or_else(|| Arc::new(|_| {}));
         let generation = recipe
             .open(
                 remote.clone(),

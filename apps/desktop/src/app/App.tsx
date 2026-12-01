@@ -5,7 +5,7 @@ import { IdeContextProvider } from '../chat/composer/ideContext';
 import { useLocalizedDialog } from '../i18n/controls';
 import { translate, useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
-import { Cable, ChevronDown, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Cable, ChevronDown, Info, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
 import { useState } from 'react';
 import type { Server } from '../bridge/types';
@@ -70,6 +70,8 @@ function WorkspaceApp({
     | 'startupTarget'
     | 'error'
     | 'setError'
+    | 'configurationSync'
+    | 'dismissConfigurationSync'
     | 'report'
     | 'catalog'
     | 'refresh'
@@ -280,11 +282,20 @@ function WorkspaceApp({
           )}
           <div className={styles.workspace}>
             {app.error && (
-              <div className={styles.errorBanner} role="alert">
+              <div className={styles.banner} role="alert">
                 <Cable size={16} />
                 <span>{translate(locale, app.error)}</span>
                 <button onClick={() => setSettings('General')}>{t('Settings')}</button>
                 <IconButton label={t('Dismiss error')} onClick={() => app.setError('')}>
+                  <X size={14} />
+                </IconButton>
+              </div>
+            )}
+            {app.configurationSync && (
+              <div className={styles.banner} role={app.configurationSync.failed ? 'alert' : 'status'}>
+                {app.configurationSync.failed ? <Cable size={16} /> : <Info size={16} />}
+                <span>{translate(locale, app.configurationSync.message)}</span>
+                <IconButton label={t('Dismiss notice')} onClick={app.dismissConfigurationSync}>
                   <X size={14} />
                 </IconButton>
               </div>

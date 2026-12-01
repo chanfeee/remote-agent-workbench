@@ -4,6 +4,7 @@ pub(crate) mod composer;
 pub mod composer_host;
 pub(crate) mod composer_roles;
 mod config;
+mod configuration_sync;
 pub(crate) mod connections;
 mod directory;
 #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
