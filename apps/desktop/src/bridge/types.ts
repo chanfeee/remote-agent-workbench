@@ -172,10 +172,27 @@ interface InputField {
   choices: string[];
   secret: boolean;
 }
+export interface PermissionRequest {
+  kind: 'permissions';
+  reason: string | null;
+  cwd: string | null;
+  environment: string | null;
+  filesystem: {
+    access: 'read' | 'write' | 'deny' | 'unrecognized';
+    kind: 'path' | 'glob' | 'special' | 'unrecognized';
+    target: string | null;
+  }[];
+  filesystem_omitted: number;
+  glob_scan_max_depth: string | null;
+  network: 'absent' | 'unspecified' | 'enabled' | 'disabled' | 'unrecognized';
+  network_scope_unrecognized: boolean;
+  unrecognized: boolean;
+}
 export type Interaction =
   | { kind: 'questions'; fields: InputField[] }
   | { kind: 'mcp_form'; fields: InputField[]; server: string; message: string }
   | { kind: 'mcp_url'; server: string; message: string; url: string }
+  | PermissionRequest
   | { kind: 'unsupported'; message: string };
 export type Environment =
   | { status: 'ready' | 'closed' | 'disconnected' }

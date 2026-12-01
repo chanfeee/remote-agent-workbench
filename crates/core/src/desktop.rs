@@ -124,10 +124,57 @@ pub enum Interaction {
         message: String,
         url: String,
     },
+    Permissions {
+        reason: Option<String>,
+        cwd: Option<String>,
+        environment: Option<String>,
+        filesystem: Vec<PermissionPath>,
+        filesystem_omitted: usize,
+        glob_scan_max_depth: Option<String>,
+        network: PermissionNetwork,
+        network_scope_unrecognized: bool,
+        unrecognized: bool,
+    },
     Unsupported {
         message: String,
     },
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PermissionPath {
+    pub access: PermissionAccess,
+    pub kind: PermissionPathKind,
+    pub target: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionAccess {
+    Read,
+    Write,
+    Deny,
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionPathKind {
+    Path,
+    Glob,
+    Special,
+    Unrecognized,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionNetwork {
+    Absent,
+    Unspecified,
+    Enabled,
+    Disabled,
+    Unrecognized,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InteractionAnswer {
     pub action: InteractionDecision,
