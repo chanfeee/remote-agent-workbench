@@ -2,11 +2,11 @@
 use remote_codex_core::config::{BASE_PROCESS_ENVIRONMENT, is_blocked_executor_environment};
 use remote_codex_protocol::{Fault, codec};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::Path, process::Stdio};
+use std::{collections::BTreeMap, path::Path, process::Stdio, sync::Arc};
 use tokio::{
     io::BufReader,
     process::{Child, ChildStdin},
-    sync::mpsc,
+    sync::{Mutex, mpsc},
 };
 
 fn configure_environment(
@@ -31,9 +31,21 @@ fn configure_environment(
 
 pub struct Executor {
     child: Child,
-    input: ChildStdin,
+    input: ExecutorInput,
     output: mpsc::Receiver<Result<Value, Fault>>,
     reader: tokio::task::JoinHandle<()>,
+}
+
+/// Serializes messages to the same native executor, including control requests.
+#[derive(Clone)]
+pub struct ExecutorInput(Arc<Mutex<ChildStdin>>);
+
+impl ExecutorInput {
+    pub async fn send(&self, value: &Value) -> Result<(), Fault> {
+        codec::write(&mut *self.0.lock().await, value)
+            .await
+            .map_err(|_| Fault::unknown("native execution transport closed"))
+    }
 }
 
 impl Executor {
@@ -87,15 +99,16 @@ impl Executor {
         });
         Ok(Self {
             child,
-            input,
+            input: ExecutorInput(Arc::new(Mutex::new(input))),
             output,
             reader,
         })
     }
+    pub fn input(&self) -> ExecutorInput {
+        self.input.clone()
+    }
     pub async fn send(&mut self, value: &Value) -> Result<(), Fault> {
-        codec::write(&mut self.input, value)
-            .await
-            .map_err(|_| Fault::unknown("native execution transport closed"))
+        self.input.send(value).await
     }
     pub async fn next(&mut self) -> Option<Result<Value, Fault>> {
         self.output.recv().await

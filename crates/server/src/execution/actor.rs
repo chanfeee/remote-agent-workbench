@@ -1,9 +1,12 @@
-use super::{Execution, Input, job_not_running, job_unavailable, operations::Operations};
+use super::{
+    Execution, Input,
+    operations::{ActiveJobs, Operations},
+};
 use crate::{Result, config::Runtime, storage::Store};
-use remote_codex_adapter::executor::Executor;
+use remote_codex_adapter::executor::{Executor, ExecutorInput};
 use serde_json::{Value, json};
 use std::{
-    sync::Weak,
+    sync::{Weak, atomic::Ordering},
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, watch};
@@ -14,11 +17,23 @@ pub(super) async fn run(
     mut updates: tokio::sync::watch::Receiver<crate::profiles::LiveSettings>,
     store: Store,
     mut backend: Executor,
-    (mut input, mut stopping): (mpsc::Receiver<Input>, watch::Receiver<()>),
+    (mut input, mut stopping, jobs, mut transport): (
+        mpsc::Receiver<Input>,
+        watch::Receiver<()>,
+        ActiveJobs,
+        watch::Receiver<Option<tokio::time::Instant>>,
+    ),
     handle: &Weak<Execution>,
 ) {
     let (id, profile) = identity;
-    let mut operations = Operations::default();
+    let mut operations = Operations::new(jobs);
+    let mut grace_settings = updates.clone();
+    let mut foreground_expired = false;
+    let owns_epoch = |epoch| {
+        handle
+            .upgrade()
+            .is_some_and(|handle| handle.epoch.load(Ordering::Acquire) == epoch)
+    };
     let mut touched = Instant::now();
     let mut attached = true;
     let mut detached = false;
@@ -30,7 +45,12 @@ pub(super) async fn run(
                 Some(Input::Execute { operation, message, replay, approval, permissions }) => {
                     touched = Instant::now();
                     tokio::select! {
+                        biased;
                         _ = stopping.changed() => break,
+                        _ = wait_for_foreground_grace(handle, &mut transport, &mut grace_settings) => {
+                            foreground_expired = true;
+                            break;
+                        }
                         result = operations.dispatch(
                             (id, profile),
                             &runtime,
@@ -41,23 +61,13 @@ pub(super) async fn run(
                         ) => result,
                     }
                 }
-                Some(Input::TerminateProcess { process_id, job_id, reply }) => {
-                    if operations.has_process(&process_id, &job_id) {
-                        let sent = terminate_process(&mut backend, &process_id, "cancel").await;
-                        let _ = reply.send(sent.as_ref().map(|_| ()).map_err(|_| job_unavailable()));
-                        sent
-                    } else {
-                        let _ = reply.send(Err(job_not_running()));
-                        Ok(())
-                    }
-                }
-                Some(Input::Touch) => {
+                Some(Input::Touch(epoch)) if owns_epoch(epoch) => {
                     attached = true;
                     detached = false;
                     touched = Instant::now();
                     Ok(())
                 }
-                Some(Input::Detached) => {
+                Some(Input::Detached(epoch)) if owns_epoch(epoch) => {
                     attached = false;
                     detached = true;
                     touched = Instant::now();
@@ -71,16 +81,22 @@ pub(super) async fn run(
                     }
                     Ok(())
                 }
-                Some(Input::Disconnected) => {
+                Some(Input::Disconnected(epoch)) if owns_epoch(epoch) => {
                     attached = false;
                     touched = Instant::now();
                     Ok(())
                 }
+                Some(Input::Touch(_) | Input::Detached(_) | Input::Disconnected(_)) => Ok(()),
                 None => break,
             },
             output = backend.next() => match output {
                 Some(Ok(value)) => tokio::select! {
+                    biased;
                     _ = stopping.changed() => break,
+                    _ = wait_for_foreground_grace(handle, &mut transport, &mut grace_settings) => {
+                        foreground_expired = true;
+                        break;
+                    }
                     result = collect(id, &store, &mut operations, &mut backend, &input, value) => result,
                 },
                 _ => break,
@@ -123,6 +139,16 @@ pub(super) async fn run(
             handle.changed.notify_waiters();
         }
     }
+    if foreground_expired && !operations.has_jobs().await {
+        // The backend has no running jobs to terminate. Do not keep it alive
+        // while acquiring the database lock to record its retirement.
+        backend.shutdown().await;
+        if let Some(handle) = handle.upgrade() {
+            handle.changed.notify_waiters();
+        }
+        let _ = store.mark_channel_lost(id).await;
+        return;
+    }
     let _ = terminate(&store, &mut backend, id, false).await;
     let deadline = tokio::time::sleep(Duration::from_secs(2));
     tokio::pin!(deadline);
@@ -151,6 +177,36 @@ pub(super) async fn run(
     let _ = store.mark_channel_lost(id).await;
 }
 
+async fn wait_for_foreground_grace(
+    handle: &Weak<Execution>,
+    transport: &mut watch::Receiver<Option<tokio::time::Instant>>,
+    settings: &mut watch::Receiver<crate::profiles::LiveSettings>,
+) {
+    loop {
+        let disconnected = *transport.borrow_and_update();
+        let policy = *settings.borrow_and_update();
+        let deadline = disconnected
+            .filter(|_| !policy.background)
+            .map(|since| since + Duration::from_secs(policy.grace));
+        tokio::select! {
+            biased;
+            update = transport.changed() => if update.is_err() { return; },
+            update = settings.changed() => if update.is_err() { return; },
+            _ = async {
+                match deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if let (Some(handle), Some(disconnected)) = (handle.upgrade(), disconnected)
+                    && handle.expire_foreground(disconnected) {
+                    return;
+                }
+            },
+        }
+    }
+}
+
 async fn collect(
     channel: &str,
     store: &Store,
@@ -177,6 +233,9 @@ async fn collect(
             other => break other,
         }
     };
+    if let Some(Ok(value)) = &following {
+        operations.note_exit(value).await;
+    }
     operations.collect_output(channel, store, &batch).await?;
     if let Some(message) = following {
         operations.collect(channel, store, message?).await?;
@@ -191,12 +250,16 @@ async fn terminate(
     mcp_only: bool,
 ) -> Result<()> {
     for process in store.running_processes(channel, mcp_only).await? {
-        terminate_process(backend, &process, "cleanup").await?;
+        terminate_process(&backend.input(), &process, "cleanup").await?;
     }
     Ok(())
 }
 
-async fn terminate_process(backend: &mut Executor, process: &str, reason: &str) -> Result<()> {
+pub(super) async fn terminate_process(
+    backend: &ExecutorInput,
+    process: &str,
+    reason: &str,
+) -> Result<()> {
     backend
         .send(&json!({
             "id": format!("{reason}-{}", uuid::Uuid::new_v4()),

@@ -18,7 +18,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 pub(crate) enum Input {
     Execute {
@@ -28,15 +28,10 @@ pub(crate) enum Input {
         approval: Option<Box<remote_codex_protocol::CommandApproval>>,
         permissions: Option<Box<remote_codex_protocol::SessionPermissions>>,
     },
-    TerminateProcess {
-        process_id: String,
-        job_id: String,
-        reply: oneshot::Sender<Result<()>>,
-    },
-    Touch,
-    Detached,
+    Touch(u64),
+    Detached(u64),
     RetireIdle,
-    Disconnected,
+    Disconnected(u64),
 }
 
 pub(crate) struct Execution {
@@ -45,6 +40,9 @@ pub(crate) struct Execution {
     pub(crate) unrestricted: bool,
     sender: mpsc::Sender<Input>,
     stop: watch::Sender<()>,
+    input: remote_codex_adapter::executor::ExecutorInput,
+    jobs: operations::ActiveJobs,
+    disconnected_at: watch::Sender<Option<tokio::time::Instant>>,
     pub(crate) changed: Notify,
     pub(crate) alive: AtomicBool,
     pub(crate) epoch: AtomicU64,
@@ -83,6 +81,8 @@ impl Execution {
             .await?;
         let (sender, receiver) = mpsc::channel(64);
         let (stop, stopping) = watch::channel(());
+        let (disconnected_at, transport) = watch::channel(None);
+        let jobs = operations::ActiveJobs::default();
         let execution = Arc::new(Self {
             runtime: selected.clone(),
             workspace: runtime
@@ -92,6 +92,9 @@ impl Execution {
             unrestricted: runtime.unrestricted,
             sender,
             stop,
+            input: backend.input(),
+            jobs: jobs.clone(),
+            disconnected_at,
             changed: Notify::new(),
             alive: AtomicBool::new(true),
             epoch: AtomicU64::new(0),
@@ -106,7 +109,7 @@ impl Execution {
                 updates,
                 store,
                 backend,
-                (receiver, stopping),
+                (receiver, stopping, jobs, transport),
                 &weak,
             )
             .await;
@@ -139,6 +142,60 @@ impl Execution {
     pub(crate) fn stop(&self) {
         self.stop.send_replace(());
     }
+
+    pub(crate) fn note_attachment(&self, epoch: u64, attached: bool) -> bool {
+        self.disconnected_at.send_if_modified(|disconnected| {
+            if self.epoch.load(Ordering::Acquire) != epoch || disconnected.is_none() == attached {
+                return false;
+            }
+            *disconnected = (!attached).then(tokio::time::Instant::now);
+            true
+        })
+    }
+
+    pub(crate) fn detach(&self) -> Result<()> {
+        let epoch = self.epoch.load(Ordering::Acquire);
+        self.note_attachment(epoch, false);
+        self.send(Input::Detached(epoch))
+    }
+
+    fn expire_foreground(&self, disconnected_at: tokio::time::Instant) -> bool {
+        let mut expired = false;
+        self.disconnected_at.send_if_modified(|state| {
+            if *state == Some(disconnected_at) {
+                self.alive.store(false, Ordering::Release);
+                expired = true;
+            }
+            false
+        });
+        expired
+    }
+
+    pub(crate) async fn cancel_job(&self, process: &str, job: &str) -> Result<()> {
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(job_unavailable());
+        }
+        // Keep the job binding stable until this native control frame is sent.
+        // Persisting another operation's response need not hold up cancellation.
+        let jobs = self.jobs.read().await;
+        if jobs.start_pending(process) {
+            return Err(Fault::new(
+                "EXECUTION_BUSY",
+                "the native process is starting; retry cancellation",
+            ));
+        }
+        if !jobs.can_cancel(process, job) {
+            return Err(job_not_running());
+        }
+        if actor::terminate_process(&self.input, process, "cancel")
+            .await
+            .is_err()
+        {
+            self.stop();
+            return Err(job_unavailable());
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn job_unavailable() -> Fault {
@@ -159,8 +216,8 @@ fn stopped() -> Fault {
 pub(crate) struct Attachment(pub(crate) Arc<Execution>, pub(crate) u64);
 impl Drop for Attachment {
     fn drop(&mut self) {
-        if self.0.epoch.load(Ordering::Acquire) == self.1 {
-            let _ = self.0.send(Input::Disconnected);
+        if self.0.note_attachment(self.1, false) {
+            let _ = self.0.send(Input::Disconnected(self.1));
         }
     }
 }

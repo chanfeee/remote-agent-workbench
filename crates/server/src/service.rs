@@ -347,9 +347,7 @@ impl Service {
                 Ok(json!({"channel":channel}))
             }
             Request::DetachExecution { channel } => {
-                self.execution(&call.profile, channel)
-                    .await?
-                    .send(Input::Detached)?;
+                self.execution(&call.profile, channel).await?.detach()?;
                 Ok(json!({}))
             }
             Request::Jobs { thread } => {

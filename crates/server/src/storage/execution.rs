@@ -56,10 +56,8 @@ impl Store {
     }
     pub async fn mark_channel_lost(&self, id: &str) -> Result<()> {
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot begin execution retirement")?;
+            .begin_ledger_write("cannot begin execution retirement")
+            .await?;
         sqlx::query("UPDATE execution_channels SET state='lost',lost_reason=coalesce(lost_reason,'executor_stopped') WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
