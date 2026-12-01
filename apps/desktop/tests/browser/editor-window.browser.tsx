@@ -138,6 +138,9 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
     />,
   );
   await expect.element(page.getByRole('heading', { name: 'Unsaved handoff fixture' })).toBeVisible();
+  const editor = page.getByRole('region', { name: 'File editor' });
+  const handoffPath = editor.getByText('/project/handoff.md', { exact: true });
+  await expect.element(handoffPath).toBeVisible();
   await expect
     .element(page.getByRole('button', { name: 'Preview', exact: true }))
     .toHaveAttribute('aria-pressed', 'true');
@@ -150,6 +153,7 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
     .mockResolvedValueOnce({ path: 'results.csv', text: 'Run,Result\nOne,Passed', revision: 'report' });
   await page.getByRole('link', { name: 'External report' }).click();
   await expect.element(page.getByRole('tab', { name: 'results.csv' })).toHaveAttribute('aria-selected', 'true');
+  await expect.element(editor.getByText('/reports/results.csv', { exact: true })).toBeVisible();
   await expect.element(page.getByRole('cell', { name: 'Passed' })).toBeVisible();
   expect(invoke).toHaveBeenCalledWith('file_context_open', {
     operationId: expect.any(String),
@@ -159,6 +163,7 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
   invoke.mockResolvedValueOnce(undefined);
   await page.getByRole('button', { name: 'Close results.csv' }).click();
   await expect.poll(() => invoke.mock.calls.at(-1)).toEqual(['file_context_close', { id: reports.id }]);
+  await expect.element(handoffPath).toBeVisible();
 
   const renamed = { ...context, id: 'renamed-context', server: 'renamed-fixture' };
   invoke.mockResolvedValueOnce(renamed).mockResolvedValueOnce('saved-revision').mockResolvedValue(undefined);
@@ -169,7 +174,7 @@ it('acknowledges a received handoff and renders the unsaved document in its sele
       next_name: renamed.server,
       endpoint_changed: false,
     });
-  await expect.element(page.getByText(`${renamed.server} · ${document.path}`, { exact: true })).toBeVisible();
+  await expect.element(page.getByText(renamed.server, { exact: true })).toBeVisible();
   await expect.element(page.getByRole('heading', { name: 'Unsaved handoff fixture' })).toBeVisible();
   await page.getByRole('button', { name: /^Save file/ }).click();
   await expect

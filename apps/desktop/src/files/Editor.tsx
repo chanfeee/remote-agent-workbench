@@ -9,7 +9,7 @@ import { Empty } from '../ui/controls';
 import { EditorHeader } from './EditorHeader';
 import { EditorSkeleton } from './FileLoading';
 import { visibleIn } from './context';
-import type { FileTab } from './tabs';
+import { currentFilePath, type FileTab } from './tabs';
 import type { FileChange, useFiles } from './useFiles';
 import { ChangeView } from './ChangeView';
 const FileSurface = lazy(() => import('./FileSurface'));
@@ -74,6 +74,11 @@ export default function EditorPane({
         onCloseDiff={onCloseDiff}
         onWindow={onWindow}
       />
+      {!diff && active && (
+        <div className="editor-file-path" dir="ltr">
+          {currentFilePath(active)}
+        </div>
+      )}
       {diff ? (
         <ChangeView diff={diff.diff} source={diff.source ?? 'agent'} />
       ) : active?.status === 'loading' ? (

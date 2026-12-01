@@ -36,6 +36,9 @@ export interface TailBuffer extends FileIdentity, TailContent {
 export type ReadyFile = (Buffer | PreviewBuffer | TailBuffer) & { status: 'ready' };
 export type FileTab =
   (FileIdentity & { status: 'loading' }) | (FileIdentity & { status: 'failed'; error: string }) | ReadyFile;
+export function currentFilePath(file: Pick<FileIdentity, 'root' | 'path' | 'pendingMove'>) {
+  return file.pendingMove ?? remotePath(file.root, file.path);
+}
 export const isText = (tab: FileTab): tab is Buffer & { status: 'ready' } =>
   tab.status === 'ready' && 'original' in tab;
 const protectedTab = (tab: FileTab) =>
@@ -144,7 +147,7 @@ export class FileTabs {
   assertCanMove = (server: string, source: string, destination: string) => {
     if (
       this.tabs.some((tab) => {
-        const path = tab.pendingMove ?? remotePath(tab.root, tab.path);
+        const path = currentFilePath(tab);
         return tab.server === server && !within(source, path) && within(destination, path) && protectedTab(tab);
       })
     )
@@ -155,7 +158,7 @@ export class FileTabs {
     let tabs = [...this.tabs];
     // Move actual file bindings first, then the drafts waiting for those bindings.
     for (const tab of [...this.tabs].sort((a, b) => Number(!!a.pendingMove) - Number(!!b.pendingMove))) {
-      const absolute = tab.pendingMove ?? remotePath(tab.root, tab.path);
+      const absolute = currentFilePath(tab);
       const next = movedPath(absolute, source, destination);
       if (
         tab.server !== server ||

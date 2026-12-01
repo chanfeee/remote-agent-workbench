@@ -4,7 +4,7 @@ import { ArrowLeft, Save, X, ExternalLink, RefreshCw } from 'lucide-react';
 import { RowMenu } from '../ui/RowMenu';
 import { useEffect, useRef } from 'react';
 import { IconButton } from '../ui/controls';
-import { isText, type FileTab } from './tabs';
+import { currentFilePath, isText, type FileTab } from './tabs';
 import type { FileChange } from './useFiles';
 
 export function EditorHeader({
@@ -76,7 +76,7 @@ export function EditorHeader({
                   role="tab"
                   aria-selected={buffer.key === active.key}
                   aria-busy={buffer.status === 'loading'}
-                  title={`${buffer.server} · ${buffer.root.replace(/\/$/, '')}/${buffer.path}`}
+                  title={`${buffer.server} · ${currentFilePath(buffer)}`}
                   onClick={() => onSelect(buffer.key)}
                 >
                   <span className="tab-name">{buffer.path.split('/').at(-1)}</span>

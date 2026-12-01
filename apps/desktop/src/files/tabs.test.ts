@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TextFile } from '../bridge/types';
-import { FileTabs, fileKey } from './tabs';
+import { FileTabs, currentFilePath, fileKey } from './tabs';
 
 const identity = (context = 'root', root = '/', path = 'workspace/a.txt') => ({
   context,
@@ -40,6 +40,7 @@ describe('editor read lifetimes', () => {
     expect(tabs.get(target.key)).toMatchObject({ text: 'Target edits' });
     tabs.relocate('dev', '/workspace/target.txt', '/archive/target.txt');
     expect(tabs.get(source.key)).toMatchObject({ pendingMove: '/archive/target.txt', path: source.path });
+    expect(currentFilePath(tabs.get(source.key)!)).toBe('/archive/target.txt');
     tabs.close(fileKey('dev', '/', 'archive/target.txt'));
     const resumed = tabs.relocate('dev', '/archive/target.txt', '/archive/target.txt').get(source.key)!;
     expect(tabs.get(resumed)).toMatchObject({
