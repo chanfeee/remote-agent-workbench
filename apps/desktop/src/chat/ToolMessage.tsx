@@ -122,9 +122,21 @@ export const ToolMessage = memo(function ToolMessage({
       )}
       {tool.changes.length > 0 && (
         <div className="tool-changes" role="group" aria-label={t('File changes')}>
+          {tool.kind === 'commandExecution' && <small>{t('Workspace changes during command')}</small>}
           {tool.changes.map((change) => (
-            <RowMenu key={change.path} items={[{ label: t('View changes'), action: () => onDiff(change) }]}>
-              <button className="diff-link" onClick={() => onDiff(change)}>
+            <RowMenu
+              key={change.path}
+              items={[
+                {
+                  label: t('View changes'),
+                  action: () => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change),
+                },
+              ]}
+            >
+              <button
+                className="diff-link"
+                onClick={() => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change)}
+              >
                 <FileDiff size={14} aria-hidden="true" />
                 <span>{change.path}</span>
               </button>

@@ -200,6 +200,52 @@ it('opens an Agent fileChange in the sidebar without Git metadata', async () => 
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it('labels command-created file diffs by their workspace snapshot source', async () => {
+  const tool: ToolItem = {
+    id: 'shell-command-change',
+    kind: 'commandExecution',
+    title: "printf 'created\\n' > created.txt",
+    status: 'completed',
+    output: '',
+    changes: [{ path: '/project/created.txt', diff: '--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1 @@\n+created\n' }],
+  };
+  function Fixture() {
+    const files = useFiles();
+    return (
+      <div style={{ display: 'flex', height: 450 }}>
+        <Tooltip.Provider>
+          <EditorArea
+            app={{
+              preferences: { ...preferences, editor_visible: true, editor_width: 560 },
+              report: noop,
+              changePreferences: noop,
+              dark: false,
+              setError: noop,
+            }}
+            nav={{ fileContext: context, workspace: context, target: context, serverHome: null }}
+            files={files}
+            fileActions={{ save: async () => {}, close: async () => true }}
+          />
+          <ToolMessage
+            tool={tool}
+            report={noop}
+            onDiff={(change) => files.setDiff({ ...change, workspace: context.id })}
+          />
+        </Tooltip.Provider>
+      </div>
+    );
+  }
+  render(<Fixture />);
+  const label = page.getByText('Workspace changes during command', { exact: true });
+  await expect.element(label).toBeVisible();
+  await page.getByRole('button', { name: '/project/created.txt' }).click();
+  const editor = page.getByRole('region', { name: 'File editor' });
+  await expect.element(editor.getByText('Workspace changes during command', { exact: true })).toBeVisible();
+  const diff = editor.getByRole('region', { name: 'File changes' });
+  await expect.element(diff.getByText('+created')).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 function mountFileWorkspace() {
   const report = vi.fn();
   onTestFinished(() => localStorage.removeItem('file-tree:' + context.id));

@@ -4,7 +4,13 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { parseChanges } from './patch';
 import './changes.css';
 
-export const ChangeView = memo(function ChangeView({ diff, source }: { diff: string; source: 'agent' | 'git' }) {
+export const ChangeView = memo(function ChangeView({
+  diff,
+  source,
+}: {
+  diff: string;
+  source: 'agent' | 'command' | 'git';
+}) {
   const { t } = useI18n();
   const [split, setSplit] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -43,7 +49,13 @@ export const ChangeView = memo(function ChangeView({ diff, source }: { diff: str
       <div className="change-toolbar">
         <div className="change-summary">
           <span className={`change-source change-source-${source}`}>
-            {t(source === 'agent' ? 'Agent changes' : 'Git Changes')}
+            {t(
+              source === 'agent'
+                ? 'Agent changes'
+                : source === 'git'
+                  ? 'Git Changes'
+                  : 'Workspace changes during command',
+            )}
           </span>
           <span>
             {parsed.length
