@@ -167,11 +167,11 @@ mod tests {
     fn structured_startup_fault_keeps_status_and_log_location_after_redaction() {
         let failure = remote_codex_protocol::Fault::new(
             "SERVICE_ERROR",
-            "OPENAI_API_KEY=fixture-key\npassword=\"fixture two words\"\n-----BEGIN PRIVATE KEY-----\nfixture-pem\n-----END PRIVATE KEY-----\nserve: exit status: 7. Startup log on the SSH host: /fixture/log.",
+            "OPENAI_API_KEY=fixture-key\npassword=\"fixture two words\"\n-----BEGIN PRIVATE KEY-----\nfixture-pem\n-----END PRIVATE KEY-----\nserve: exit status: 7.\nStartup log on the SSH host: \"/fixture/api-key-research/log\".",
         );
         let response = serde_json::json!(ServiceStart::Failed(failure)).to_string();
         let result = decode(7, response.as_bytes(), b"");
         assert!(matches!(result, Ok(ServiceStart::Failed(fault))
-            if fault.message == "<redacted>\n<redacted>\n<redacted>\nserve: exit status: 7. Startup log on the SSH host: /fixture/log."));
+            if fault.message == "<redacted>\n<redacted>\n<redacted>\nserve: exit status: 7.\nStartup log on the SSH host: \"/fixture/api-key-research/log\"."));
     }
 }

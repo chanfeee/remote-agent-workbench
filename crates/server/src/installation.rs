@@ -48,6 +48,16 @@ enum IdleCheck {
 }
 
 pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparation> {
+    prepare_with_startup_check(root, socket, build, || Ok(())).await
+}
+
+/// Validate startup resources before asking a running supervisor to retire.
+pub async fn prepare_with_startup_check(
+    root: &Path,
+    socket: &Path,
+    build: &str,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<Preparation> {
     let Some(mut stream) = handshake::connect(socket).await? else {
         return Ok(Preparation::Start(None));
     };
@@ -66,6 +76,7 @@ pub async fn prepare(root: &Path, socket: &Path, build: &str) -> Result<Preparat
             "automatic service replacement requires Linux peer process credentials",
         )
     })?;
+    check()?;
     let retirement_deadline = if let Some(hello) = hello.as_ref().filter(|hello| {
         hello
             .capabilities

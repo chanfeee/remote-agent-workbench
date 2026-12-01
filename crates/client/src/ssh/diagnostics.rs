@@ -75,10 +75,12 @@ pub(crate) fn startup_fault_message(message: &str) -> String {
                 private_key = !(lower.contains("-----end ") && lower.contains("private key-----"));
                 return None;
             }
-            if lower.contains("api_key")
-                || lower.contains("api-key")
-                || redact_credentials(line).contains("<redacted>")
-            {
+            let api_key = lower.split([' ', '\t', '=', ':', '"', '\'']).any(|part| {
+                !part.contains('/')
+                    && (matches!(part, "api_key" | "api-key" | "--api-key")
+                        || part.ends_with("_api_key"))
+            });
+            if api_key || redact_credentials(line).contains("<redacted>") {
                 // A quoted secret can span multiple tokens. Keep the other
                 // structured lines, including the attempt log location.
                 return Some("<redacted>");

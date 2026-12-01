@@ -338,6 +338,27 @@ async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
         .await?;
     db.close().await?;
 
+    let log_unavailable = || Err(Fault::new("FIXTURE_NO_LOG", "no private log available"));
+    let rejected = installation::prepare_with_startup_check(
+        root.path(),
+        &socket,
+        "replacement-build",
+        log_unavailable,
+    )
+    .await;
+    assert!(matches!(rejected, Err(error) if error.code == "FIXTURE_NO_LOG"));
+    use sha2::{Digest, Sha256};
+    let old_build = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(env!("CARGO_BIN_EXE_remote-codex-server"))?)
+    );
+    assert!(matches!(
+        installation::prepare_with_startup_check(root.path(), &socket, &old_build, log_unavailable)
+            .await?,
+        installation::Preparation::Ready
+    ));
+    assert!(old.try_wait()?.is_none());
+
     let (preserved, exit) =
         expect_replacement(root.path(), &socket, "replacement-build", &mut old).await?;
     assert_eq!(preserved.as_deref(), Some(identity.as_str()));
