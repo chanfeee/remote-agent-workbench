@@ -33,7 +33,7 @@ impl<'a> ShellChangesSink<'a> {
 
 pub(super) async fn run(
     mut frontend: WebSocketStream<TcpStream>,
-    remote: &Remote,
+    route: &ExecutionRoute,
     id: &str,
     stopped: &mut watch::Receiver<bool>,
     context: &super::BridgeSessionContext,
@@ -48,12 +48,10 @@ pub(super) async fn run(
         context.recovery.wait_until_resumed().await?;
         resume_existing_channel = true;
     }
-    let mut backend = Some(if resume_existing_channel {
-        inspect_channel(remote, id, cursor).await?;
-        attach(remote, id, cursor).await?
-    } else {
-        attach(remote, id, cursor).await?
-    });
+    if resume_existing_channel {
+        route.inspect(id, cursor, &context.recovery).await?;
+    }
+    let mut backend = Some(attach(route, id, cursor, &context.recovery).await?);
     context.recovery.mark_transport_ready();
     let mut outbox = BTreeMap::<String, Frame>::new();
     let mut shell_correlations = ShellCorrelations::default();
@@ -67,10 +65,10 @@ pub(super) async fn run(
             context.recovery.acknowledge_parked(pause.epoch);
             context.recovery.wait_until_resumed().await?;
             backend = Some(if context.recovery.rebuilding() {
-                inspect_channel(remote, id, cursor).await?;
-                attach(remote, id, cursor).await?
+                route.inspect(id, cursor, &context.recovery).await?;
+                attach(route, id, cursor, &context.recovery).await?
             } else {
-                reconnect_channel(remote, id, cursor, &context.recovery, true).await?
+                reconnect_channel(route, id, cursor, &context.recovery, true).await?
             });
             if context.recovery.manually_disconnected() {
                 drop(backend.take());
@@ -89,7 +87,9 @@ pub(super) async fn run(
             context.recovery.mark_transport_ready();
             continue;
         }
+        let remote = route.current()?;
         let backend_ref = backend.as_mut().ok_or(ClientError::RemoteResponse)?;
+        let mut inspect_immediately = false;
         let reconnect = tokio::select! {
             _ = stopped.changed() => break,
             changed = manual.changed() => {
@@ -169,6 +169,12 @@ pub(super) async fn run(
                     codec::write(&mut backend_ref.writer, &Frame::Ack {cursor}).await.is_err()
                 }
                 Ok(Some(Frame::Heartbeat)) => { heard = tokio::time::Instant::now(); false },
+                Ok(Some(Frame::Error(fault))) if matches!(fault.code.as_str(), "EXECUTION_REPLAY_EXPIRED" | "EXECUTION_ON_OTHER_NODE") => {
+                    // The service may acknowledge Attach before it reads replay.
+                    route.hold();
+                    inspect_immediately = true;
+                    true
+                }
                 Ok(Some(Frame::Error(fault))) => return Err(fault.into()),
                 Ok(None) | Err(_) => true,
                 _ => return Err(ClientError::RemoteResponse),
@@ -182,8 +188,14 @@ pub(super) async fn run(
             context.recovery.mark_transport_unavailable();
             drop(backend.take());
             loop {
-                let restored =
-                    reconnect_channel(remote, id, cursor, &context.recovery, false).await?;
+                let restored = reconnect_channel(
+                    route,
+                    id,
+                    cursor,
+                    &context.recovery,
+                    std::mem::take(&mut inspect_immediately),
+                )
+                .await?;
                 if context.recovery.manually_disconnected() {
                     drop(restored);
                     let pause = context.recovery.current_manual_pause();
@@ -229,7 +241,7 @@ fn forwards_account_credentials(message: &Value) -> bool {
         })
 }
 
-async fn attach(remote: &Remote, channel: &str, after: i64) -> Result<Channel> {
+async fn attach_to(remote: &Remote, channel: &str, after: i64) -> Result<Channel> {
     let mut stream = remote.channel().await?;
     tokio::time::timeout(
         Duration::from_secs(15),
@@ -246,32 +258,39 @@ async fn attach(remote: &Remote, channel: &str, after: i64) -> Result<Channel> {
     Ok(stream)
 }
 
-pub(super) async fn inspect_channel(remote: &Remote, id: &str, after: i64) -> Result<()> {
-    remote.recover(false).await?;
-    let status: remote_codex_protocol::ExecutionStatus = serde_json::from_value(
-        remote
-            .call(Request::InspectExecution { channel: id.into() })
-            .await?,
-    )?;
-    if status.state == "other_node" {
-        return Err(remote_codex_protocol::Fault {
-            code: "EXECUTION_ON_OTHER_NODE".into(),
-            message: "execution is still running on another cluster node; inspect remote jobs or wait before resuming".into(),
-            outcome_unknown: true,
+// A master can reconnect between inspect and attach, or before the native
+// websocket first opens. Older services report an unknown outcome on a peer.
+pub(super) async fn attach(
+    route: &ExecutionRoute,
+    id: &str,
+    after: i64,
+    recovery: &super::super::recovery::Recovery,
+) -> Result<Channel> {
+    let mut manual = recovery.subscribe_manual_pause();
+    loop {
+        if manual.borrow_and_update().requested {
+            recovery.wait_until_resumed().await?;
+            route.inspect(id, after, recovery).await?;
+            continue;
         }
-        .into());
-    }
-    if status.state != "running" || after < status.replay_floor {
-        return Err(remote_codex_protocol::Fault {
-            code: "EXECUTION_LOST".into(),
-            message: status
-                .reason
-                .unwrap_or_else(|| "execution replay expired".into()),
-            outcome_unknown: true,
+        let selected = route.current()?;
+        let result = tokio::select! {
+            biased;
+            changed = manual.changed() => {
+                changed.map_err(|_| ClientError::RemoteResponse)?;
+                continue;
+            }
+            result = attach_to(&selected, id, after) => result,
+        };
+        if matches!(&result, Err(error) if matches!(error.code(), "OPERATION_OUTCOME_UNKNOWN" | "EXECUTION_ON_OTHER_NODE"))
+        {
+            route.inspect(id, after, recovery).await?;
+            if !Arc::ptr_eq(&selected, &route.current()?) {
+                continue;
+            }
         }
-        .into());
+        return result;
     }
-    Ok(())
 }
 
 async fn replay_outbox(backend: &mut Channel, outbox: &BTreeMap<String, Frame>) -> Result<()> {
@@ -282,7 +301,7 @@ async fn replay_outbox(backend: &mut Channel, outbox: &BTreeMap<String, Frame>) 
 }
 
 async fn reconnect_channel(
-    remote: &Remote,
+    route: &ExecutionRoute,
     id: &str,
     after: i64,
     recovery: &super::super::recovery::Recovery,
@@ -291,7 +310,7 @@ async fn reconnect_channel(
     let mut error = ClientError::Ssh(255);
     let mut immediate = immediate;
     loop {
-        if recovery.rebuilding() {
+        if recovery.rebuilding() && !immediate {
             return Err(error);
         }
         if immediate {
@@ -300,8 +319,8 @@ async fn reconnect_channel(
             recovery.wait(&error).await?;
         }
         let result = async {
-            inspect_channel(remote, id, after).await?;
-            attach(remote, id, after).await
+            route.inspect(id, after, recovery).await?;
+            attach(route, id, after, recovery).await
         }
         .await;
         match result {

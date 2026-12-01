@@ -88,6 +88,20 @@ impl SshTransport {
         self.health() == SshHealth::Healthy
     }
 
+    /// Open a separate SSH connection using this transport's saved target and
+    /// authentication options. This leaves the shared transport and its master
+    /// untouched, so one session can probe an execution route independently.
+    pub(crate) async fn fresh_connection(
+        &self,
+        endpoint: &SshEndpoint,
+        interactive: bool,
+    ) -> Result<Self> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        Self::connect_with(self.options.for_reconnect(interactive, false), endpoint).await
+    }
+
     pub(crate) fn saved_credentials(&mut self, store: &crate::store::LocalStore, server: &str) {
         self.options.credentials = Some(credentials::Credentials::saved(store, server));
     }
@@ -234,6 +248,73 @@ pub(crate) fn quote(value: &str) -> Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fresh_connection_preserves_target_options_and_uses_a_separate_master() -> Result<()> {
+        let root = tempfile::Builder::new()
+            .prefix("raw-ssh-route-")
+            .tempdir()?;
+        let program = root.path().join("fake-ssh");
+        test_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "${0%/*}/calls"
+socket=
+master=0
+while test "$#" -gt 0; do
+    case "$1" in
+        -S) socket=$2; shift 2 ;;
+        -M) master=1; shift ;;
+        --) shift; break ;;
+        *) shift ;;
+    esac
+done
+if test "$master" = 1; then
+    : > "$socket"
+    exec /bin/sleep 60
+fi
+exit 0
+"#,
+        )?;
+        let config = root.path().join("ssh_config");
+        std::fs::write(
+            &config,
+            "Host fixture\n  HostName fixture.invalid\n  IdentityFile /tmp/fixture-key\n",
+        )?;
+        let endpoint = SshEndpoint::parse("tester@fixture", Some(2222))?;
+        let options = ConnectOptions {
+            config: Some(config.clone()),
+            batch: true,
+            ..Default::default()
+        };
+
+        TEST_SSH
+            .scope(program, async {
+                let original = SshTransport::connect_with(options, &endpoint).await?;
+                let fresh = original.fresh_connection(&endpoint, false).await?;
+
+                assert_ne!(original.socket_dir.path(), fresh.socket_dir.path());
+                assert_eq!(original.health(), SshHealth::Healthy);
+                assert_eq!(fresh.health(), SshHealth::Healthy);
+
+                let calls = std::fs::read_to_string(root.path().join("calls"))?;
+                let calls: Vec<_> = calls.lines().collect();
+                assert_eq!(calls.len(), 2);
+                for call in calls {
+                    assert!(call.contains(&format!("-F {}", config.display())));
+                    assert!(call.contains("-p 2222"));
+                    assert!(call.contains("-l tester"));
+                    assert!(call.contains("-- fixture"));
+                }
+
+                fresh.shutdown().await?;
+                original.shutdown().await?;
+                Ok(())
+            })
+            .await
+    }
 
     #[tokio::test]
     async fn development_ssh_resolves_its_own_alias_host_keys_and_identity() -> Result<()> {

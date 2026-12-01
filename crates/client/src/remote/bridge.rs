@@ -1,4 +1,10 @@
 mod relay;
+mod route;
+
+#[cfg(all(test, unix))]
+mod cluster_tests;
+
+use route::ExecutionRoute;
 
 use super::Remote;
 use crate::{ClientError, Result};
@@ -20,7 +26,7 @@ use tokio_tungstenite::{
 pub(crate) struct Bridge {
     pub(crate) url: String,
     pub(crate) channel: String,
-    remote: Arc<Remote>,
+    route: Arc<ExecutionRoute>,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
     pub(crate) finished: watch::Receiver<Option<remote_codex_protocol::Fault>>,
@@ -95,7 +101,8 @@ impl Bridge {
         remote.call(request).await?;
         context.recovery.mark_transport_ready();
         let (stop, mut stopped) = watch::channel(false);
-        let connection = remote.clone();
+        let route = Arc::new(ExecutionRoute::new(remote.clone()));
+        let connection = route.clone();
         let id = channel.clone();
         let server_id = remote.server.id.clone();
         let (finished, completion) = watch::channel(None);
@@ -119,13 +126,7 @@ impl Bridge {
                     continue;
                 }
                 if resumed_existing_channel && !preflighted_resume {
-                    tokio::select! {
-                        result = relay::inspect_channel(&connection, &id, 0) => result?,
-                        changed = manual.changed() => {
-                            changed.map_err(|_| ClientError::RemoteResponse)?;
-                            continue;
-                        }
-                    }
+                    connection.inspect(&id, 0, &context.recovery).await?;
                     context.recovery.mark_transport_ready();
                     preflighted_resume = true;
                 }
@@ -202,7 +203,7 @@ impl Bridge {
         Ok(Self {
             url,
             channel,
-            remote,
+            route,
             stop,
             task,
             finished: completion,
@@ -210,11 +211,21 @@ impl Bridge {
         })
     }
 
+    pub(crate) fn reattachment_pending(&self) -> bool {
+        self.route.held()
+    }
+
     pub(crate) async fn detach(&self) {
         self.close();
+        if self.reattachment_pending() {
+            return;
+        }
+        let Ok(remote) = self.route.current() else {
+            return;
+        };
         let _ = tokio::time::timeout(
             Duration::from_secs(3),
-            self.remote.call(Request::DetachExecution {
+            remote.call(Request::DetachExecution {
                 channel: self.channel.clone(),
             }),
         )

@@ -141,7 +141,12 @@ impl Recovery {
                     )
                     .into());
                 }
-                EnvironmentState::ActionRequired { code, message } => {
+                EnvironmentState::ActionRequired { code, message }
+                    if !matches!(
+                        code.as_str(),
+                        "EXECUTION_ON_OTHER_NODE" | "EXECUTION_REPLAY_EXPIRED"
+                    ) =>
+                {
                     return Err(remote_codex_protocol::Fault::new(code, message).into());
                 }
                 _ => {}
@@ -181,6 +186,46 @@ impl Recovery {
             EnvironmentState::Ready => Ok(()),
             _ => Err(remote_codex_protocol::Fault::new("ENVIRONMENT_NOT_READY", "execution environment is reconnecting or requires attention; no new turn was submitted").into()),
         }
+    }
+
+    /// Keep the live relay, replay cursor and outstanding operation IDs while
+    /// waiting for a route back to the owner. Retry only authorizes another probe.
+    pub(crate) async fn wait_for_execution_retry(
+        &self,
+        code: &'static str,
+        message: String,
+    ) -> Result<()> {
+        let retried = self.retry.notified();
+        let paused = {
+            let _lifecycle = self
+                .lifecycle
+                .lock()
+                .map_err(|_| ClientError::RemoteResponse)?;
+            if *self.state.borrow() == EnvironmentState::Closed {
+                return Err(remote_codex_protocol::Fault::new(
+                    "SESSION_CLOSED",
+                    "session control is no longer available",
+                )
+                .into());
+            }
+            let paused = self.manual_pause.borrow().requested;
+            if !paused {
+                self.publish_locked(
+                    EnvironmentState::ActionRequired {
+                        code: code.into(),
+                        message,
+                    },
+                    false,
+                );
+            }
+            paused
+        };
+        if paused {
+            self.wait_until_resumed().await?;
+        } else {
+            retried.await;
+        }
+        Ok(())
     }
 
     /// Both transport reattachment and generation replacement consume this budget.

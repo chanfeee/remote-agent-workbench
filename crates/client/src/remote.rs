@@ -104,6 +104,40 @@ impl Remote {
         Ok(Self::new(ssh, server, access, identity, profile))
     }
 
+    /// Probe the saved SSH target over an independent transport for a route to
+    /// an existing execution. This deliberately does not prepare or configure
+    /// the remote service and does not replace the shared connection.
+    pub(crate) async fn fresh_execution_route(&self, interactive: bool) -> Result<Self> {
+        let ssh = Arc::new(
+            self.ssh
+                .fresh_connection(&self.server.endpoint, interactive)
+                .await?,
+        );
+        let mut candidate = Self::new(
+            ssh,
+            self.server.clone(),
+            self.access.clone(),
+            self.identity.clone(),
+            self.profile.clone(),
+        );
+        let identity = async {
+            let response = candidate.call(Request::Hello).await?;
+            let identity: Hello = serde_json::from_value(response)?;
+            candidate.verify_recovery_hello(identity)
+        }
+        .await;
+        match identity {
+            Ok(identity) => {
+                candidate.identity = identity;
+                Ok(candidate)
+            }
+            Err(error) => {
+                let _ = candidate.shutdown().await;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn new(
         ssh: Arc<SshTransport>,
         server: ConnectionRecord,
@@ -211,6 +245,10 @@ impl Remote {
             Err(error) => return Err(error),
         };
         let hello: Hello = serde_json::from_value(response)?;
+        self.verify_recovery_hello(hello)
+    }
+
+    fn verify_recovery_hello(&self, hello: Hello) -> Result<Hello> {
         if hello.identity != self.identity.identity {
             return Err(remote_codex_protocol::Fault::new(
                 "REMOTE_IDENTITY_CHANGED",

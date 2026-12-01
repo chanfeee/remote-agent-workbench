@@ -87,6 +87,11 @@ async fn pump(
             if runtime.closed.borrow().is_some() || *revoked.borrow() { return Ok(()); }
             let needs_rebuild = incoming.is_none() || (incoming.as_ref().is_some_and(|v| v["method"] == "remoteCodex/engineClosed") && runtime.recovery.ready().is_err());
             if needs_rebuild {
+                if generation.bridge.reattachment_pending() {
+                    // A local engine exit cannot establish that the remote work
+                    // has stopped. Leave its fate to an explicit user decision.
+                    return Err(Fault::unknown("The local connection closed before the original execution could be reattached. Check Jobs and its output before reopening this conversation.").into());
+                }
                 let reason = finished.borrow().clone().unwrap_or_else(|| Fault::new("EXECUTION_LOST", "execution environment disconnected"));
                 generation = tokio::select! {
                     restored = runtime.rebuild(&generation, reason) => restored?,
