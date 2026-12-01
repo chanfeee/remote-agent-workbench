@@ -6,21 +6,21 @@ use remote_codex_test_support::{
     model::{ModelFixture, function, message},
 };
 use serde_json::{Value, json};
-use std::{env, time::Duration};
+use std::{env, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::sync::broadcast;
 
 // Diagnostic reproduction against an isolated loopback model and non-Git workspace.
 #[tokio::test]
 #[ignore = "requires REMOTE_CODEX_TEST_BINARY and python3; isolated workspace and loopback model fixture"]
 async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> ProbeResult<()> {
-    let program = Launch::new(env::var("REMOTE_CODEX_TEST_BINARY")?);
     let home = tempfile::tempdir()?;
+    let program = isolated_launch(home.path())?;
     let workspace = tempfile::tempdir()?;
     let workspace_path = workspace.path().canonicalize()?;
     let cwd = workspace_path
         .to_str()
         .ok_or("temporary workspace path is not UTF-8")?;
-    let shell_fixture = workspace_path.join("shell-event-fixture.txt");
+    std::fs::write(workspace_path.join("shell-redirection.txt"), "old line\n")?;
     std::fs::write(workspace_path.join("native-existing.txt"), "before line\n")?;
     let model = ModelFixture::start().await?;
     std::fs::write(
@@ -30,15 +30,6 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             serde_json::to_string(&model.base_url)?
         ),
     )?;
-    model.script([
-        function(
-            "exec_command",
-            json!({"cmd":r#"python3 -c 'from pathlib import Path; Path("shell-event-fixture.txt").write_text("RAW_SHELL_EVENT_FIXTURE_2026")'"#,"workdir":cwd}),
-            None,
-        ),
-        message("Created shell-event-fixture.txt."),
-    ])?;
-
     let (engine, _) = Engine::local(&program, home.path()).await?;
     let result = async {
         let mut events = engine.subscribe();
@@ -50,45 +41,46 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             )
             .await?;
         let thread = started["thread"]["id"].as_str().ok_or("thread missing")?;
-        let shell_events = run_turn(
-            &engine,
-            &mut events,
-            thread,
-            "Create the fixture file using Python from a shell command.",
-        )
-        .await?;
-
-        report_events("Python shell write", &shell_events);
-        let file = std::fs::read_to_string(shell_fixture)?;
-        assert_eq!(file, "RAW_SHELL_EVENT_FIXTURE_2026");
-        let command_started = shell_events
-            .iter()
-            .find(|event| {
-                event["method"] == "item/started"
-                    && event["params"]["item"]["type"] == "commandExecution"
-            })
-            .ok_or("Shell commandExecution started event missing")?;
-        let command_id = command_started["params"]["item"]["id"].clone();
-        let command_completed = shell_events
-            .iter()
-            .find(|event| {
-                event["method"] == "item/completed"
-                    && event["params"]["item"]["type"] == "commandExecution"
-                    && event["params"]["item"]["id"] == command_id
-            })
-            .ok_or("matching Shell commandExecution completed event missing")?;
-        assert_eq!(command_completed["params"]["item"]["exitCode"], 0);
+        for (operation, command, marker, file, contents) in [
+            (
+                "shell redirection",
+                r"printf 'new line\n' > shell-redirection.txt",
+                "shell-redirection.txt",
+                "shell-redirection.txt",
+                "new line\n",
+            ),
+            (
+                "Python shell write",
+                r#"python3 -c 'from pathlib import Path; name = f"computed-{6 * 7}.txt"; Path(name).write_text("computed content\n")'"#,
+                "computed-",
+                "computed-42.txt",
+                "computed content\n",
+            ),
+        ] {
+            model.script([shell_command(command, cwd), message("Fixture write completed.")])?;
+            let shell_events = run_turn(&engine, &mut events, thread, operation).await?;
+            report_events(operation, &shell_events);
+            let done = completed_item(&shell_events, "commandExecution", |item| {
+                item["command"].as_str().is_some_and(|command| command.contains(marker))
+            })?;
+            assert_eq!(done["exitCode"], 0);
+            assert_eq!(std::fs::read_to_string(workspace_path.join(file))?, contents);
+        }
 
         let native_patch = "*** Begin Patch\n*** Add File: native-created.txt\n+plain text created by apply_patch\n*** Update File: native-existing.txt\n@@\n-before line\n+after line\n*** End Patch";
+        let requests = model.requests()?;
+        let tools = requests.first().and_then(|request| request["tools"].as_array())
+            .ok_or("missing advertised fixture tools")?;
+        let direct_patch = tools.iter().any(|tool| tool["type"] == "custom" && tool["name"] == "apply_patch");
+        let patch_call = if direct_patch {
+            let id = format!("call_{}", uuid::Uuid::new_v4().simple());
+            json!({"type":"custom_tool_call","id":id,"call_id":id,"name":"apply_patch","input":native_patch,"status":"completed"})
+        } else {
+            // Supported Codex builds can recognize this heredoc and emit native patch events.
+            shell_command(&format!("apply_patch <<'PATCH'\n{native_patch}\nPATCH"), cwd)
+        };
         model.script([
-            function(
-                "exec_command",
-                json!({
-                    "cmd":format!("apply_patch <<'PATCH'\n{native_patch}\nPATCH"),
-                    "workdir":cwd
-                }),
-                None,
-            ),
+            patch_call,
             message("Created and updated the native patch fixtures."),
         ])?;
         let native_events = run_turn(
@@ -98,13 +90,9 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             "Use the native apply_patch tool to create native-created.txt with one plain text line and change native-existing.txt from before line to after line.",
         )
         .await?;
-        report_events("apply_patch invoked through exec_command", &native_events);
-        let requests = model.requests()?;
-        let request_tools: Vec<_> = requests
-            .first()
-            .and_then(|request| request["tools"].as_array())
-            .into_iter()
-            .flatten()
+        let operation = if direct_patch { "native apply_patch" } else { "apply_patch heredoc" };
+        report_events(operation, &native_events);
+        let request_tools: Vec<_> = tools.iter()
             .map(|tool| {
                 let functions = tool["tools"]
                     .as_array()
@@ -126,6 +114,18 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             })
             .collect();
         eprintln!("Responses tool declaration summary: {request_tools:?}");
+        let patch = completed_item(&native_events, "fileChange", |_| true)?;
+        let changes = patch["changes"].as_array().ok_or("native patch changes missing")?;
+        assert_eq!(changes.len(), 2);
+        for (file, diff) in [
+            ("native-created.txt", "plain text created by apply_patch"),
+            ("native-existing.txt", "-before line\n+after line"),
+        ] {
+            let edit = changes.iter().find(|edit| {
+                edit["path"].as_str().is_some_and(|path| Path::new(path).ends_with(file))
+            }).ok_or_else(|| format!("native fileChange did not contain {file}"))?;
+            assert!(edit["diff"].as_str().is_some_and(|value| value.contains(diff)));
+        }
         let workspace_files = std::fs::read_dir(&workspace_path)?
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<std::io::Result<Vec<_>>>()?;
@@ -139,12 +139,58 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             "after line\n"
         );
         assert!(!workspace_path.join(".git").exists());
-        assert!(requests.len() >= 4);
+        assert!(model.requests()?.len() >= 6);
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     }
     .await;
     engine.shutdown().await;
     result
+}
+
+fn isolated_launch(home: &Path) -> ProbeResult<Launch> {
+    let binary = std::fs::canonicalize(
+        env::var_os("REMOTE_CODEX_TEST_BINARY").ok_or("Codex binary required")?,
+    )?;
+    let binary = shlex::try_quote(binary.to_str().ok_or("Codex binary path is not UTF-8")?)?;
+    let script = home.join("fixture-codex");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nexec /usr/bin/env -i HOME=\"$CODEX_HOME\" CODEX_HOME=\"$CODEX_HOME\" TMPDIR=\"$CODEX_HOME\" PATH=\"$PATH\" NO_PROXY=127.0.0.1 {binary} \"$@\"\n"
+        ),
+    )?;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700))?;
+    Ok(Launch::new(script))
+}
+
+fn shell_command(command: &str, cwd: &str) -> Value {
+    function("exec_command", json!({"cmd":command,"workdir":cwd}), None)
+}
+
+fn completed_item<'a>(
+    events: &'a [Value],
+    kind: &str,
+    matches: impl Fn(&Value) -> bool,
+) -> ProbeResult<&'a Value> {
+    let started = events
+        .iter()
+        .find_map(|event| {
+            let item = &event["params"]["item"];
+            (event["method"] == "item/started" && item["type"] == kind && matches(item))
+                .then_some(item)
+        })
+        .ok_or_else(|| format!("{kind} started event missing"))?;
+    let id = started["id"]
+        .as_str()
+        .ok_or("started item is missing its ID")?;
+    events
+        .iter()
+        .find_map(|event| {
+            let item = &event["params"]["item"];
+            (event["method"] == "item/completed" && item["type"] == kind && item["id"] == id)
+                .then_some(item)
+        })
+        .ok_or_else(|| format!("matching {kind} completed event missing").into())
 }
 
 // Report what the selected Codex publishes without requiring a diff for shell writes.
@@ -197,7 +243,9 @@ async fn run_turn(
                 }
                 return Ok::<_, Box<dyn std::error::Error + Send + Sync>>(());
             }
-            raw.push(event);
+            if event["params"]["threadId"] == thread && event["params"]["turnId"] == turn_id {
+                raw.push(event);
+            }
         }
     })
     .await??;
