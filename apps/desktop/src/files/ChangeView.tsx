@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n';
 import { Columns2, Rows3 } from 'lucide-react';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { parseChanges } from './patch';
+import { mapPatchRows, parseChanges } from './patch';
 import './changes.css';
 
 export const ChangeView = memo(function ChangeView({
@@ -23,17 +23,30 @@ export const ChangeView = memo(function ChangeView({
     }
   }, [diff]);
   const changeLayout = (value: boolean) => {
+    if (value === split) return;
     const area = scroll.current;
     if (area) {
-      const nodes = [...area.querySelectorAll<HTMLElement>('.change-row')];
-      const node = [...nodes].reverse().find((node) => node.offsetTop <= area.scrollTop) ?? nodes[0];
-      if (node)
+      const nodes = area.querySelectorAll<HTMLElement>('.change-row');
+      const top = area.scrollTop;
+      // In both layouts, rows flow vertically and their offsets use the same scroll area.
+      let first = 0;
+      let end = nodes.length;
+      while (first < end) {
+        const middle = Math.floor((first + end) / 2);
+        if (nodes[middle].offsetTop <= top) first = middle + 1;
+        else end = middle;
+      }
+      const node = nodes[Math.max(0, first - 1)];
+      const hunk = node?.parentElement?.dataset.hunk;
+      if (node && hunk !== undefined) {
+        const line = node.dataset.after
+          ? `[data-after="${node.dataset.after}"]`
+          : `[data-before="${node.dataset.before}"]`;
         anchor.current = {
-          selector: node.dataset.after
-            ? `[data-after="${node.dataset.after}"]`
-            : `[data-before="${node.dataset.before}"]`,
-          offset: area.scrollTop - node.offsetTop,
+          selector: `[data-hunk="${hunk}"] ${line}`,
+          offset: top - node.offsetTop,
         };
+      }
     }
     setSplit(value);
   };
@@ -92,25 +105,23 @@ export const ChangeView = memo(function ChangeView({
                 {hunk.label}
                 {hunk.omitted && <span>{t('Unchanged lines omitted')}</span>}
               </div>
-              {(split ? hunk.split : hunk.unified).map((row, i) => (
-                <div key={i} className="change-row" data-before={row.before?.number} data-after={row.after?.number}>
-                  <span className="change-number">{row.before?.number}</span>
+              {mapPatchRows(hunk, split, (before, after, changed, i) => (
+                <div key={i} className="change-row" data-before={before?.number} data-after={after?.number}>
+                  <span className="change-number">{before?.number}</span>
                   {split ? (
                     <>
-                      <code className={row.changed ? (row.before ? 'deletion' : 'change-blank') : ''}>
-                        {row.before?.text || ' '}
+                      <code className={changed ? (before ? 'deletion' : 'change-blank') : ''}>
+                        {before?.text || ' '}
                       </code>
-                      <span className="change-number">{row.after?.number}</span>
-                      <code className={row.changed ? (row.after ? 'addition' : 'change-blank') : ''}>
-                        {row.after?.text || ' '}
-                      </code>
+                      <span className="change-number">{after?.number}</span>
+                      <code className={changed ? (after ? 'addition' : 'change-blank') : ''}>{after?.text || ' '}</code>
                     </>
                   ) : (
                     <>
-                      <span className="change-number">{row.after?.number}</span>
-                      <code className={row.changed ? (row.before ? 'deletion' : 'addition') : ''}>
-                        <span className="change-sign">{row.changed ? (row.before ? '−' : '+') : ' '}</span>
-                        {(row.after ?? row.before)?.text || ' '}
+                      <span className="change-number">{after?.number}</span>
+                      <code className={changed ? (before ? 'deletion' : 'addition') : ''}>
+                        <span className="change-sign">{changed ? (before ? '−' : '+') : ' '}</span>
+                        {(after ?? before)?.text || ' '}
                       </code>
                     </>
                   )}

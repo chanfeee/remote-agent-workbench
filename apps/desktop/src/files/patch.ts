@@ -9,31 +9,59 @@ interface PatchRow {
   after?: PatchLine;
   changed: boolean;
 }
+interface PatchChangeBlock {
+  start: number;
+  beforeCount: number;
+  afterCount: number;
+  interleaved: boolean;
+}
 interface PatchHunk {
   label: string;
   omitted: boolean;
   noNewline: boolean;
   unified: PatchRow[];
-  split: PatchRow[];
+  // Context rows are shared; a contiguous run of changes only needs its bounds in unified.
+  splitBlocks: (PatchRow | PatchChangeBlock)[];
+  splitRowCount: number;
 }
 
-function alignRows(unified: PatchRow[]): PatchRow[] {
-  const split: PatchRow[] = [];
-  let before = 0;
-  let after = 0;
-  for (const row of unified) {
-    if (!row.changed) {
-      split.push(row);
-      before = after = split.length;
+export function mapPatchRows<T>(
+  hunk: PatchHunk,
+  split: boolean,
+  render: (before: PatchLine | undefined, after: PatchLine | undefined, changed: boolean, index: number) => T,
+): T[] {
+  const { unified, splitBlocks } = hunk;
+  if (!split) return unified.map((row, index) => render(row.before, row.after, row.changed, index));
+
+  const result = new Array<T>(hunk.splitRowCount);
+  let rowIndex = 0;
+  for (const block of splitBlocks) {
+    if ('changed' in block) {
+      result[rowIndex] = render(block.before, block.after, false, rowIndex);
+      rowIndex++;
       continue;
     }
-    // Each side fills its own column until the next shared context line.
-    const index = row.before ? before++ : after++;
-    const pair = (split[index] ??= { before: undefined, after: undefined, changed: true });
-    if (row.before) pair.before = row.before;
-    else pair.after = row.after;
+    const { start, beforeCount, afterCount, interleaved } = block;
+    let before = start;
+    // A standard patch lists deletions before additions within a block.
+    let after = interleaved ? start : start + beforeCount;
+    const count = Math.max(beforeCount, afterCount);
+    for (let index = 0; index < count; index++) {
+      if (interleaved) {
+        // Nonstandard patches can mix additions and deletions within the same block.
+        if (index < beforeCount) while (!unified[before].before) before++;
+        if (index < afterCount) while (!unified[after].after) after++;
+      }
+      result[rowIndex] = render(
+        index < beforeCount ? unified[before++].before : undefined,
+        index < afterCount ? unified[after++].after : undefined,
+        true,
+        rowIndex,
+      );
+      rowIndex++;
+    }
   }
-  return split;
+  return result;
 }
 
 export function parseChanges(text: string): PatchHunk[] {
@@ -43,17 +71,37 @@ export function parseChanges(text: string): PatchHunk[] {
       let after = hunk.newStart;
       let noNewline = false;
       const unified: PatchRow[] = [];
+      const splitBlocks: PatchHunk['splitBlocks'] = [];
+      let splitRowCount = 0;
+      let change: PatchChangeBlock | undefined;
       for (const line of hunk.lines) {
         switch (line[0]) {
-          case '-':
+          case '-': {
+            if (!change) {
+              change = { start: unified.length, beforeCount: 0, afterCount: 0, interleaved: false };
+              splitBlocks.push(change);
+            }
+            change.beforeCount++;
+            change.interleaved ||= change.afterCount > 0;
             unified.push({ before: { number: before++, text: line.slice(1) }, changed: true });
             break;
-          case '+':
+          }
+          case '+': {
+            if (!change) {
+              change = { start: unified.length, beforeCount: 0, afterCount: 0, interleaved: false };
+              splitBlocks.push(change);
+            }
+            change.afterCount++;
             unified.push({ after: { number: after++, text: line.slice(1) }, changed: true });
             break;
+          }
           case ' ': {
             const text = line.slice(1);
-            unified.push({ before: { number: before++, text }, after: { number: after++, text }, changed: false });
+            const row = { before: { number: before++, text }, after: { number: after++, text }, changed: false };
+            unified.push(row);
+            splitBlocks.push(row);
+            splitRowCount += 1 + (change ? Math.max(change.beforeCount, change.afterCount) : 0);
+            change = undefined;
             break;
           }
           case '\\':
@@ -63,20 +111,18 @@ export function parseChanges(text: string): PatchHunk[] {
             throw new Error('Unsupported patch line');
         }
       }
+      if (change) splitRowCount += Math.max(change.beforeCount, change.afterCount);
       const previous = file.hunks[index - 1];
       const omitted =
         hunk.oldStart > (previous ? previous.oldStart + previous.oldLines : 1) ||
         hunk.newStart > (previous ? previous.newStart + previous.newLines : 1);
-      let split: PatchRow[] | undefined;
       return {
         label: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
         omitted,
         noNewline,
         unified,
-        // The viewer starts in unified mode and may never need the split rows.
-        get split() {
-          return (split ??= alignRows(unified));
-        },
+        splitBlocks,
+        splitRowCount,
       };
     }),
   );
