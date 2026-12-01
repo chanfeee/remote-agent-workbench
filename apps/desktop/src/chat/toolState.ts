@@ -13,12 +13,14 @@ export function mergeTool(previous: ToolItem | undefined, incoming: ToolItem): T
     : incoming.output.length >= previous.output.length
       ? incoming.output
       : previous.output;
+  const outputSource = current.output_source ?? (!output ? other.output_source : undefined);
   return {
     ...other,
     ...current,
     status: current.status || other.status,
-    output,
-    output_source: current.output_source ?? (!output ? other.output_source : undefined),
+    // The expanded view reads persisted output through the source.
+    output: outputSource ? '' : output,
+    output_source: outputSource,
     input: current.input ?? other.input,
     // A newer command record can supersede a previously reported read.
     read_files: current.read_files,

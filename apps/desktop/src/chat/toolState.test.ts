@@ -78,6 +78,27 @@ it('preserves streamed output across missing aggregates and accepts a final aggr
   expect(state.messages[0].tool?.output).toBe('final');
 });
 
+it('releases duplicate inline output when history provides a source for a finished command', () => {
+  const failure = { ...tool, kind: 'commandExecution', status: 'failed', output: 'fixture failure' };
+  const source = { session: session.id, turn: 'turn', item: tool.id, cursor: 'items-before' };
+  const restored = { ...failure, output: '', output_source: source };
+  let state = reduceEvent(chat(), { type: 'tool_changed', turn_id: 'turn', item: failure });
+  expect(state.messages[0].tool?.output).toBe(failure.output);
+  state = mergeHistory(state, page(restored));
+  expect(state.messages[0].tool).toMatchObject({ status: 'failed', output: '', output_source: source });
+
+  state = reduceEvent(state, { type: 'tool_output', turn_id: 'turn', item_id: tool.id, text: 'fixture failure' });
+  expect(state.messages[0].tool?.output).toBe('');
+  state = mergeHistory(state, page({ ...failure, status: 'inProgress' }));
+  state = reduceEvent(state, { type: 'tool_changed', turn_id: 'turn', item: { ...failure, output: '' } });
+  expect(state.messages[0].tool).toMatchObject({ status: 'failed', output: '', output_source: source });
+
+  const updated = { ...failure, output: 'revised final aggregate' };
+  state = reduceEvent(state, { type: 'tool_changed', turn_id: 'turn', item: updated });
+  expect(state.messages[0].tool?.output).toBe(updated.output);
+  expect(state.messages[0].tool?.output_source).toBeUndefined();
+});
+
 it('keeps read metadata from the authoritative command record during live and history updates', () => {
   const command = { ...tool, kind: 'commandExecution', title: 'cat fixture.txt' };
   const read = { ...command, read_files: [{ name: 'fixture.txt', path: '/project/fixture.txt' }] };

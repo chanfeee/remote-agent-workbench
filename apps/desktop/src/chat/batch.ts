@@ -140,7 +140,7 @@ class BatchMessages {
         message.tool = mergeTool(message.tool, event.item);
         message.turn = event.turn_id || state.turn || undefined;
         break;
-      case 'tool_output':
+      case 'tool_output': {
         message.role = 'assistant';
         message.text = '';
         edit.text = undefined;
@@ -153,8 +153,12 @@ class BatchMessages {
           output: '',
           changes: [],
         };
+        // History can restore a finished tool while its earlier deltas are still arriving.
+        const source = message.tool.output_source;
+        if (source?.turn === event.turn_id && source.item === event.item_id) break;
         (edit.output ??= [message.tool.output]).push(event.text);
         break;
+      }
     }
   }
 
