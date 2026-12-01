@@ -1,5 +1,5 @@
 use super::*;
-use crate::remote::Channel;
+use crate::{remote::Channel, ssh::SshHealth};
 use futures_util::{SinkExt, StreamExt};
 use remote_codex_protocol::{Frame, codec};
 use serde_json::Value;
@@ -125,7 +125,7 @@ pub(super) async fn run(
                 Ok(None) | Err(_) => true,
                 _ => return Err(ClientError::RemoteResponse),
             },
-            _ = heartbeat.tick() => !remote.ssh.healthy() || heard.elapsed() > Duration::from_secs(45) || codec::write(&mut backend.writer, &Frame::Heartbeat).await.is_err(),
+            _ = heartbeat.tick() => remote.ssh.health() == SshHealth::Unhealthy || heard.elapsed() > Duration::from_secs(45) || codec::write(&mut backend.writer, &Frame::Heartbeat).await.is_err(),
         };
         if reconnect {
             loop {

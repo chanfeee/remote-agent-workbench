@@ -61,6 +61,14 @@ pub(crate) struct ConnectOptions {
     pub(crate) credentials: Option<credentials::Credentials>,
 }
 
+/// A nonblocking probe can be inconclusive while an SSH operation owns its handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SshHealth {
+    Healthy,
+    Busy,
+    Unhealthy,
+}
+
 impl ConnectOptions {
     fn for_reconnect(&self, interactive: bool, silent: bool) -> Self {
         let mut options = self.clone();
@@ -75,6 +83,11 @@ impl ConnectOptions {
 }
 
 impl SshTransport {
+    /// Cache reuse requires a positive health result; an inconclusive probe is not enough.
+    pub(crate) fn healthy(&self) -> bool {
+        self.health() == SshHealth::Healthy
+    }
+
     pub(crate) fn saved_credentials(&mut self, store: &crate::store::LocalStore, server: &str) {
         self.options.credentials = Some(credentials::Credentials::saved(store, server));
     }
