@@ -95,9 +95,10 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn update_reports_held_lock_and_persists_after_it_is_released() {
+    async fn update_reports_held_lock_and_persists_after_it_is_released()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
         for cluster in [false, true] {
-            let root = tempfile::tempdir().unwrap();
+            let root = tempfile::tempdir()?;
             let database = root.path().join("execution.sqlite3");
             let options = sqlite_options_for_fs(cluster).busy_timeout(Duration::from_millis(40));
             let store = Store::open_with_options(
@@ -107,13 +108,12 @@ mod tests {
                 "fixture-boot".into(),
                 "fixture-host".into(),
             )
-            .await
-            .unwrap();
+            .await?;
             let previous = RemoteConfig {
                 revision: 1,
                 values: [("background".into(), "true".into())].into(),
             };
-            store.save_config("profile", &previous).await.unwrap();
+            store.save_config("profile", &previous).await?;
             let next = RemoteConfig {
                 revision: 2,
                 values: [
@@ -124,17 +124,20 @@ mod tests {
             };
             let directory = root.path().join("execution.sqlite3.lock");
             if !cluster {
-                std::fs::create_dir(&directory).unwrap();
+                std::fs::create_dir(&directory)?;
             }
             let mut writer = SqliteConnection::connect_with(
                 &options
                     .filename(&database)
                     .locking_mode(SqliteLockingMode::Normal),
             )
-            .await
-            .unwrap();
-            let lock = writer.begin_with("BEGIN IMMEDIATE").await.unwrap();
-            let error = store.save_config("profile", &next).await.unwrap_err();
+            .await?;
+            let lock = writer.begin_with("BEGIN IMMEDIATE").await?;
+            let error = store
+                .save_config("profile", &next)
+                .await
+                .err()
+                .ok_or("configuration unexpectedly saved while a competing lock was held")?;
             assert_eq!(error.code, "STORAGE_ERROR");
             assert!(!error.outcome_unknown);
             assert!(error.message.contains("(code: 5) database is locked"));
@@ -163,10 +166,11 @@ mod tests {
                 assert!(!error.message.contains("Lock directory"));
             }
 
-            lock.rollback().await.unwrap();
-            assert!(store.config("profile").await.unwrap() == previous);
-            store.save_config("profile", &next).await.unwrap();
-            assert!(store.config("profile").await.unwrap() == next);
+            lock.rollback().await?;
+            assert!(store.config("profile").await? == previous);
+            store.save_config("profile", &next).await?;
+            assert!(store.config("profile").await? == next);
         }
+        Ok(())
     }
 }

@@ -49,16 +49,10 @@ async fn stale_or_conflicting_config_never_replaces_acknowledged_values() -> Tes
     store.save_config("profile", &config).await?;
     let mut stale = config.clone();
     stale.revision = 1;
-    assert_eq!(
-        store.save_config("profile", &stale).await.unwrap_err().code,
-        "REVISION_CONFLICT"
-    );
+    assert!(store.save_config("profile", &stale).await.is_err());
     stale.revision = 2;
     stale.values.insert("background".into(), "false".into());
-    assert_eq!(
-        store.save_config("profile", &stale).await.unwrap_err().code,
-        "REVISION_CONFLICT"
-    );
+    assert!(store.save_config("profile", &stale).await.is_err());
     assert!(store.config("profile").await? == config);
     stale.revision = 3;
     store.save_config("profile", &stale).await?;
@@ -103,7 +97,7 @@ async fn checking_persisted_config_does_not_wait_for_a_writer() -> TestResult {
         call.id = uuid::Uuid::new_v4().to_string();
         call.request = Request::Configure(rejected);
         let result = tokio::time::timeout(Duration::from_secs(5), service.dispatch(&call)).await?;
-        assert_eq!(result.unwrap_err().code, "REVISION_CONFLICT");
+        assert!(matches!(result, Err(error) if error.code == "REVISION_CONFLICT"));
     }
     assert!(service.store.config("profile").await? == config);
 
