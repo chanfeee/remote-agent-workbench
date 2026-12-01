@@ -52,6 +52,13 @@ export default defineConfig(({ mode }) => ({
         codeSplitting: {
           groups: [
             {
+              name: 'shared-runtime',
+              // Reserve shared runtime helpers before feature groups collect their dependencies.
+              // Otherwise the entry's imports of these helpers also load Monaco and PDF.js.
+              test: /(?:[\\/]node_modules[\\/]react[\\/]|@oxc-project[+/]runtime(?:@|[\\/])|vite[\\/]preload-helper)/,
+              priority: 1,
+            },
+            {
               name: 'monaco',
               test: /\/node_modules\/(?:monaco-editor|@monaco-editor)\//,
               // Monaco has circular internals that break when Rolldown splits them across chunks.
