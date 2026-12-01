@@ -10,7 +10,9 @@ import { closeContentTestWindow } from './content-windows';
 import { invokeWindow } from './invoke';
 import { loopbackSsh } from './loopback-ssh';
 import { newSession } from './navigation-controls';
+import { composerAcceptance, prepareComposer, verifyComposerRequests } from './composer-acceptance';
 import { shellCommandDiffs } from './shell-command-diffs';
+import { prepareWorktreeFixture, worktreeAcceptance } from './worktree-acceptance';
 
 const server = 'Fixture Shell Diff';
 const run = process.env.REMOTE_CODEX_E2E_RUN!;
@@ -21,6 +23,7 @@ let workspace: FileContext | undefined;
 let windowLabel: string | undefined;
 let session: string | undefined;
 let mainWindow: string | undefined;
+let worktreeParent: string | undefined;
 let modelOutput = '';
 
 async function startModelFixture(workspacePath: string) {
@@ -82,7 +85,8 @@ async function stopModelFixture() {
   }
 }
 
-describe('Shell file diffs in the isolated RAW desktop', () => {
+const composerMode = process.env.REMOTE_CODEX_E2E_COMPOSER === '1';
+describe('Agent in the isolated RAW desktop', () => {
   before(async () => {
     if (process.platform !== 'darwin') throw new Error('The isolated Shell diff fixture currently requires macOS.');
     const codex = process.env.REMOTE_CODEX_E2E_CODEX;
@@ -104,8 +108,13 @@ describe('Shell file diffs in the isolated RAW desktop', () => {
     if (python.error) throw python.error;
     expect(python.status).toBe(0);
 
+    if (composerMode) prepareComposer(path.join(run, 'codex'));
     await startModelFixture(workspacePath);
     ssh = await loopbackSsh(run, workspacePath);
+    if (composerMode) {
+      worktreeParent = path.join(workspaceRoot, 'worktrees');
+      prepareWorktreeFixture(workspacePath, worktreeParent);
+    }
     await invokeWindow('main', 'plugin:desktop-fixtures|register_ssh', { address: ssh.address, name: server });
     await invokeWindow('main', 'native_select', { path: codex });
     const opened = await invokeWindow<{ id: string; server: string; path: string }>('main', 'workspace_open', {
@@ -144,6 +153,17 @@ describe('Shell file diffs in the isolated RAW desktop', () => {
     }
   });
 
+  if (composerMode) {
+    it('runs Codex commands and resolves selected mentions in the isolated desktop', async function () {
+      this.timeout(120000);
+      session = await composerAcceptance();
+      if (!session || !workspace || !worktreeParent) throw new Error('The worktree E2E fixture was not initialized.');
+      await worktreeAcceptance(server, session, workspace.path, worktreeParent);
+      await stopModelFixture();
+      verifyComposerRequests(path.join(run, 'shell-diff-model-requests.json'));
+    });
+    return;
+  }
   it('captures separate Shell diffs, labels their source and restores them from history', async function () {
     this.timeout(120000);
     if (!workspace || !windowLabel) throw new Error('Shell diff fixture was not initialized.');

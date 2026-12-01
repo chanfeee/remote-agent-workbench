@@ -39,7 +39,18 @@ async fn main() -> ProbeResult<()> {
             ),
         )?;
     }
-    let script = if std::env::var_os("REMOTE_CODEX_E2E_SHELL_DIFFS").is_some() {
+    let script = if std::env::var_os("REMOTE_CODEX_E2E_COMPOSER").is_some() {
+        vec![
+            message("Fixture received the custom prompt."),
+            message("Fixture received the selected skill."),
+            message("Fixture received the two host objects."),
+            message("Fixture answered in the temporary side chat."),
+            message(
+                r#"{"findings":[],"overall_correctness":"patch is correct","overall_explanation":"Fixture review completed.","overall_confidence_score":1.0}"#,
+            ),
+            message("Fixture summary of the isolated chat."),
+        ]
+    } else if std::env::var_os("REMOTE_CODEX_E2E_SHELL_DIFFS").is_some() {
         vec![
             function(
                 "exec_command",
