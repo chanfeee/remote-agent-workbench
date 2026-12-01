@@ -11,7 +11,7 @@ use crate::{
 };
 use futures_util::SinkExt;
 use remote_codex_protocol::{ExecutionRuntime, Request, VERSION};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{error::Error, future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -107,16 +107,13 @@ async fn node_retry_keeps_execution_and_shared_transport_on_their_owners() -> Te
             assert_eq!(cursor_event["method"], "fixture/cursor");
             assert_eq!(cursor_event["params"]["cursor"], CURSOR);
 
+            let request = json!({
+                "id": "fixture-turn-request",
+                "method": "turn/start",
+                "params": {"threadId": "fixture-thread"}
+            });
             native
-                .send(Message::Text(
-                    json!({
-                        "id": "fixture-turn-request",
-                        "method": "turn/start",
-                        "params": {"threadId": "fixture-thread"}
-                    })
-                    .to_string()
-                    .into(),
-                ))
+                .send(Message::Text(request.to_string().into()))
                 .await?;
             wait_for_path_while_running(
                 root,
@@ -178,11 +175,27 @@ async fn node_retry_keeps_execution_and_shared_transport_on_their_owners() -> Te
             let response = next_text(&mut native, &mut relay).await?;
             assert_eq!(response["id"], "fixture-turn-request");
             assert_eq!(response["result"]["fixture"], "executed-once");
-            let replayed = execute_frames(root)?;
+            let mut replayed = execute_frames(root)?;
             assert_eq!(replayed.len(), 2);
+            assert_eq!(replayed[0]["data"]["message"], request);
+            uuid::Uuid::parse_str(
+                replayed[0]["data"]["operation"]
+                    .as_str()
+                    .ok_or("fixture operation UUID is missing")?,
+            )?;
+            let original_marker = replayed[0]["data"]
+                .as_object_mut()
+                .ok_or("original execution data is missing")?
+                .remove("replay");
+            assert!(matches!(original_marker, None | Some(Value::Bool(false))));
+            let retry_marker = replayed[1]["data"]
+                .as_object_mut()
+                .ok_or("resubmitted execution data is missing")?
+                .remove("replay");
+            assert_eq!(retry_marker, Some(Value::Bool(true)));
             assert_eq!(
                 replayed[0], replayed[1],
-                "replay must keep the original operation identity and payload",
+                "automatic replay must preserve the rest of the original frame",
             );
             assert_eq!(std::fs::read_to_string(root.join("effect-count"))?, "1\n");
 
