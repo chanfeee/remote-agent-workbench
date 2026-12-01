@@ -1,11 +1,11 @@
 import { Tooltip } from 'radix-ui';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { call } from '../../src/bridge/client';
 import EditorSurface from '../../src/files/EditorSurface';
 import FileSurface from '../../src/files/FileSurface';
-import type { Buffer } from '../../src/files/tabs';
+import { FileTabs, isText, type Buffer } from '../../src/files/tabs';
 import { useFileActions } from '../../src/files/useFileActions';
 import { useDialog } from '../../src/ui/useDialog';
 import { entry } from './fixtures';
@@ -68,8 +68,13 @@ it('switches Markdown display modes and previews an unsaved editor draft', async
 });
 
 it('marks an actual Monaco keyboard edit as unsaved', async () => {
+  const { key, context, server, root, path, text, revision } = file;
+  const tabs = new FileTabs(async () => ({ path, text, revision }));
+  await tabs.open({ key, context, server, root, path });
   function Fixture() {
-    const [buffer, setBuffer] = useState(file);
+    // Use the same synchronous text updates as the workspace and detached editor.
+    const [buffer] = useSyncExternalStore(tabs.subscribe, tabs.snapshot);
+    if (!buffer || !isText(buffer)) return null;
     return (
       <div style={{ width: 550, height: 260, display: 'flex', flexDirection: 'column' }}>
         <EditorSurface
@@ -77,7 +82,7 @@ it('marks an actual Monaco keyboard edit as unsaved', async () => {
           dark={false}
           onSave={vi.fn()}
           onRetry={vi.fn()}
-          onChange={(_, text) => setBuffer((previous) => ({ ...previous, text }))}
+          onChange={(key, text) => tabs.update(key, { text })}
           onDismissConflict={vi.fn()}
           onDiscardConflict={vi.fn()}
         />
@@ -92,7 +97,8 @@ it('marks an actual Monaco keyboard edit as unsaved', async () => {
   editor.element().focus();
   await userEvent.keyboard('{End} updated');
   await expect.element(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
-  await expect.element(page.getByLabelText('Editor value')).toHaveTextContent('# Fixture note updated');
+  await expect.element(page.getByLabelText('Editor value')).toHaveTextContent(/^# Fixture note updated$/);
+  expect(tabs.buffer(key)?.text).toBe('# Fixture note updated');
 });
 
 it('routes conflict resolution choices while preserving the local text in the comparison', async () => {
