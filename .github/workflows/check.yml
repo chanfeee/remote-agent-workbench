@@ -191,4 +191,16 @@ jobs:
         env:
           CARGO_NET_OFFLINE: 'true'
         run: npm --prefix apps/desktop run build:e2e
+      - name: Prepare private Windows E2E run directory
+        shell: pwsh
+        run: |
+          $runs = Join-Path $env:GITHUB_WORKSPACE '.artifacts/test/desktop-e2e/runs'
+          New-Item -ItemType Directory -Path $runs -Force | Out-Null
+          $run = New-Item -ItemType Directory -Path (Join-Path $runs ("run-" + [guid]::NewGuid()))
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls $run.FullName /inheritance:r /grant:r "*${sid}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not secure the new Windows E2E directory.' }
+          icacls $run.FullName /verify
+          if ($LASTEXITCODE -ne 0) { throw 'The new Windows E2E directory ACL could not be verified.' }
+          "REMOTE_CODEX_E2E_RUN=$($run.FullName)" >> $env:GITHUB_ENV
       - run: npm --prefix apps/desktop run test:e2e
