@@ -324,8 +324,14 @@ async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
     .execute(&mut db)
     .await?;
 
-    let installation::Preparation::Waiting(activity) =
-        installation::prepare(root.path(), &socket, "replacement-build").await?
+    let log_unavailable = || Err(Fault::new("FIXTURE_NO_LOG", "no private log available"));
+    let installation::Preparation::Waiting(activity) = installation::prepare_with_startup_check(
+        root.path(),
+        &socket,
+        "replacement-build",
+        log_unavailable,
+    )
+    .await?
     else {
         return Err("a starting job without a live channel must block replacement".into());
     };
@@ -338,7 +344,6 @@ async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
         .await?;
     db.close().await?;
 
-    let log_unavailable = || Err(Fault::new("FIXTURE_NO_LOG", "no private log available"));
     let rejected = installation::prepare_with_startup_check(
         root.path(),
         &socket,

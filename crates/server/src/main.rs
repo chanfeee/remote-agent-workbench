@@ -7,7 +7,7 @@ use remote_codex_protocol::Fault;
 use remote_codex_server::{Result, installation, paths, service::Service};
 use std::{
     fs::{File, OpenOptions},
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -63,11 +63,12 @@ async fn main() -> std::process::ExitCode {
             if json {
                 print_status(&remote_codex_protocol::ServiceStart::Failed(error));
             } else if let Some(startup_id) = startup_id {
-                eprintln!(
-                    "{}{}",
+                let record = format!(
+                    "{}{}\n",
                     startup_log_prefix(startup_id),
                     serde_json::json!(error)
                 );
+                let _ = std::io::stderr().lock().write_all(record.as_bytes());
             } else {
                 eprintln!("remote-codex-server: {} [{}]", error.message, error.code);
             }
