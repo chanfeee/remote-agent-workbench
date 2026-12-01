@@ -11,6 +11,7 @@ use crate::{
 };
 use std::{
     ffi::OsStr,
+    io::ErrorKind,
     os::unix::ffi::OsStrExt,
     process::{Output, Stdio},
     sync::{
@@ -35,14 +36,27 @@ fn target() -> Target {
 }
 
 async fn invoke(askpass: &Askpass, message: impl AsRef<OsStr>, hint: &str) -> Result<Output> {
-    Ok(tokio::time::timeout(
-        Duration::from_secs(10),
-        Command::new(askpass.directory.path().join("askpass"))
-            .arg(message)
-            .env("SSH_ASKPASS_PROMPT", hint)
-            .kill_on_drop(true)
-            .output(),
-    )
+    let mut command = Command::new(askpass.directory.path().join("askpass"));
+    command
+        .arg(message)
+        .env("SSH_ASKPASS_PROMPT", hint)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    Ok(tokio::time::timeout(Duration::from_secs(10), async {
+        // A parallel test's fork may still hold the new script's writer until exec.
+        let mut retries_left = 5;
+        let child = loop {
+            match command.spawn() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && retries_left > 0 => {
+                    retries_left -= 1;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                result => break result?,
+            }
+        };
+        child.wait_with_output().await
+    })
     .await
     .map_err(|_| ClientError::Timeout)??)
 }
