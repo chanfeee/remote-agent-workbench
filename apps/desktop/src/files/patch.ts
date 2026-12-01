@@ -17,49 +17,66 @@ interface PatchHunk {
   split: PatchRow[];
 }
 
+function alignRows(unified: PatchRow[]): PatchRow[] {
+  const split: PatchRow[] = [];
+  let before = 0;
+  let after = 0;
+  for (const row of unified) {
+    if (!row.changed) {
+      split.push(row);
+      before = after = split.length;
+      continue;
+    }
+    // Each side fills its own column until the next shared context line.
+    const index = row.before ? before++ : after++;
+    const pair = (split[index] ??= { before: undefined, after: undefined, changed: true });
+    if (row.before) pair.before = row.before;
+    else pair.after = row.after;
+  }
+  return split;
+}
+
 export function parseChanges(text: string): PatchHunk[] {
   return parsePatch(text).flatMap((file) =>
     file.hunks.map((hunk, index) => {
       let before = hunk.oldStart;
       let after = hunk.newStart;
+      let noNewline = false;
       const unified: PatchRow[] = [];
-      const split: PatchRow[] = [];
-      let removed: PatchLine[] = [];
-      let added: PatchLine[] = [];
-      const flush = () => {
-        for (let i = 0; i < Math.max(removed.length, added.length); i++)
-          split.push({ before: removed[i], after: added[i], changed: true });
-        removed = [];
-        added = [];
-      };
       for (const line of hunk.lines) {
-        const text = line.slice(1);
-        if (line.startsWith('-')) {
-          const entry = { number: before++, text };
-          removed.push(entry);
-          unified.push({ before: entry, changed: true });
-        } else if (line.startsWith('+')) {
-          const entry = { number: after++, text };
-          added.push(entry);
-          unified.push({ after: entry, changed: true });
-        } else if (line.startsWith(' ')) {
-          flush();
-          const row = { before: { number: before++, text }, after: { number: after++, text }, changed: false };
-          unified.push(row);
-          split.push(row);
-        } else if (!line.startsWith('\\')) throw new Error('Unsupported patch line');
+        switch (line[0]) {
+          case '-':
+            unified.push({ before: { number: before++, text: line.slice(1) }, changed: true });
+            break;
+          case '+':
+            unified.push({ after: { number: after++, text: line.slice(1) }, changed: true });
+            break;
+          case ' ': {
+            const text = line.slice(1);
+            unified.push({ before: { number: before++, text }, after: { number: after++, text }, changed: false });
+            break;
+          }
+          case '\\':
+            noNewline ||= line.startsWith('\\ No newline');
+            break;
+          default:
+            throw new Error('Unsupported patch line');
+        }
       }
-      flush();
       const previous = file.hunks[index - 1];
       const omitted =
         hunk.oldStart > (previous ? previous.oldStart + previous.oldLines : 1) ||
         hunk.newStart > (previous ? previous.newStart + previous.newLines : 1);
+      let split: PatchRow[] | undefined;
       return {
         label: `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
         omitted,
-        noNewline: hunk.lines.some((line) => line.startsWith('\\ No newline')),
+        noNewline,
         unified,
-        split,
+        // The viewer starts in unified mode and may never need the split rows.
+        get split() {
+          return (split ??= alignRows(unified));
+        },
       };
     }),
   );

@@ -28,3 +28,28 @@ it('handles headerless additions, deletions and empty lines without counting EOF
   expect(parseChanges('')).toEqual([]);
   expect(parseChanges('unrecognized content')).toEqual([]);
 });
+
+it('aligns each changed block independently and reuses the split rows', () => {
+  const [hunk] = parseChanges(
+    '@@ -1,4 +1,4 @@\r\n-old\r\n+新\r\n+🙂\r\n context\r\n-first\r\n-second\r\n+終\r\n\\ No newline at end of file\r\n',
+  );
+  const split = hunk.split;
+  expect(split.map((row) => [row.before?.number, row.before?.text, row.after?.number, row.after?.text])).toEqual([
+    [1, 'old\r', 1, '新\r'],
+    [undefined, undefined, 2, '🙂\r'],
+    [2, 'context\r', 3, 'context\r'],
+    [3, 'first\r', 4, '終\r'],
+    [4, 'second\r', undefined, undefined],
+  ]);
+  expect(hunk.unified.map((row) => (row.after ?? row.before)?.text)).toEqual([
+    'old\r',
+    '新\r',
+    '🙂\r',
+    'context\r',
+    'first\r',
+    'second\r',
+    '終\r',
+  ]);
+  expect(hunk.noNewline).toBe(true);
+  expect(hunk.split).toBe(split);
+});
