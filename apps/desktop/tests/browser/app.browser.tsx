@@ -449,23 +449,21 @@ it('cancels the pending session open and leaves it available for a new attempt',
 it('keeps streamed replies in their conversation through a simulated reconnect', async () => {
   await openSavedSession();
   const input = page.getByRole('textbox', { name: 'Message Codex' });
-  const environment = (state: typeof opened.snapshot.environment) =>
-    emitSession({ type: 'environment_changed', state });
+  const outage = { status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 } as const;
   const message = (text: string, complete: boolean, id = opened.session.id) =>
     emitSession({ type: 'message', item_id: 'stream', turn_id: 'fixture-turn', phase: null, text, complete }, id);
   await input.fill('Draft during reconnect');
-  environment({ status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 });
+  emitSession({ type: 'environment_changed', state: outage });
   const status = page.getByLabelText('Workspace status').getByRole('status');
-  const reconnecting = 'Reconnecting to remote execution environment · attempt 1/3 · retry in 1s';
-  await expect.element(status).toHaveTextContent(reconnecting);
   message('Fixture partial reply', false);
   message('Reply from another session', true, 'other-session');
   await expect.element(page.getByText('Fixture partial reply', { exact: true })).toBeVisible();
+  const reconnecting = 'Reconnecting to remote execution environment · attempt 1/3 · retry in 1s';
   await expect.element(status).toHaveTextContent(reconnecting);
-  environment({ status: 'ready' });
+  emitSession({ type: 'environment_changed', state: { status: 'ready' } });
   emit({ kind: 'notice', message: 'Fixture action failed' });
   await expect.element(page.getByRole('alert').getByText('Fixture action failed')).toBeVisible();
-  await expect.element(page.getByLabelText('Workspace status').getByText('Ready', { exact: true })).toBeVisible();
+  await expect.element(status).toHaveTextContent('Ready');
   message('Fixture completed reply', true);
   await expect.element(page.getByText('Fixture completed reply', { exact: true })).toBeVisible();
   await expect.element(page.getByText('Reply from another session')).not.toBeInTheDocument();

@@ -1,12 +1,13 @@
 import { $, browser, expect } from '@wdio/globals';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import path from 'node:path';
 import type { FileContext, Transfer } from '../src/bridge/files';
 import type { ConfigReport, HistoryPage, SessionOpened, SessionSnapshot, TextFile } from '../src/bridge/types';
 import { closeContentTestWindow, contentWindows } from './content-windows';
+import { artifactPath } from './e2e-artifacts';
 import { invokeWindow } from './invoke';
 import { loopbackSsh } from './loopback-ssh';
+import { nativeIoText, startNativeIoModel } from './native-io-model';
 
 const server = 'Fixture SSH';
 
@@ -114,48 +115,9 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
   if (codex) {
     it('restores a conversation after an SSH disconnect and a server default permission change', async function () {
       this.timeout(90000);
-      let requests = 0;
-      const reply = 'Fixture conversation is ready.';
-      const model = createServer((request, response) => {
-        if (request.method !== 'POST' || request.url !== '/v1/responses') {
-          response.writeHead(404).end();
-          return;
-        }
-        request.on('end', () => {
-          requests++;
-          const item = {
-            id: `fixture_message_${requests}`,
-            type: 'message',
-            role: 'assistant',
-            status: 'completed',
-            content: [{ type: 'output_text', text: reply, annotations: [] }],
-          };
-          const completed = {
-            id: `response_${requests}`,
-            object: 'response',
-            status: 'completed',
-            output: [item],
-            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2, input_tokens_details: { cached_tokens: 0 } },
-          };
-          const events = [
-            { type: 'response.created', response: { ...completed, status: 'in_progress', output: [] } },
-            { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress' } },
-            { type: 'response.output_item.done', output_index: 0, item },
-            { type: 'response.completed', response: completed },
-          ];
-          response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-          response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
-        });
-        request.resume();
-      });
-      await new Promise<void>((resolve, reject) => {
-        model.once('error', reject);
-        model.listen(0, '127.0.0.1', resolve);
-      });
+      const model = await startNativeIoModel();
       let id: string | undefined;
       try {
-        const address = model.address();
-        if (!address || typeof address === 'string') throw new Error('Loopback model port unavailable');
         const home = process.env.CODEX_HOME!;
         mkdirSync(home, { recursive: true, mode: 0o700 });
         writeFileSync(
@@ -165,7 +127,7 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             'model_provider="fixture"',
             '[model_providers.fixture]',
             'name="Fixture only"',
-            `base_url="http://127.0.0.1:${address.port}/v1"`,
+            `base_url="http://127.0.0.1:${model.port}/v1"`,
             'wire_api="responses"',
             'requires_openai_auth=false',
             '[analytics]',
@@ -178,29 +140,74 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
         const input = $('textarea[aria-label="Message Codex"]');
         await input.setValue('Start the synthetic SSH conversation.');
         await $('button[aria-label="Send message"]').click();
-        await expect($('.messages')).toHaveText(expect.stringContaining(reply), { wait: 35000 });
+        await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.initial), { wait: 35000 });
         const footer = $('footer[data-session-id]');
         id = (await footer.getAttribute('data-session-id')) ?? undefined;
         if (!id) throw new Error('Fixture conversation ID was not visible');
         const snapshot = () => invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', { id });
+        const history = (sessionId: string) =>
+          invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
         await browser.waitUntil(async () => (await snapshot()).turn === null);
-        expect(requests).toBe(1);
-        await input.setValue('Unsent draft across the fixture outage');
+        expect(model.requestCount()).toBe(1);
         const status = $(`footer[data-session-id="${id}"] [role="status"]`);
         await expect(status).toHaveText('Ready');
+
+        await input.setValue('Keep this turn active while SSH reconnects.');
+        await $('button[aria-label="Send message"]').click();
+        await browser.waitUntil(async () => model.activeRequestReceived() && (await snapshot()).turn !== null, {
+          timeout: 15000,
+          timeoutMsg: 'The synthetic model request did not remain an active conversation turn.',
+        });
+        const activeTurnId = (await snapshot()).turn;
+        if (!activeTurnId) throw new Error('Fixture turn was not active before the SSH outage');
         const count = ssh.connections();
         ssh.disconnect();
         try {
-          await expect(status).toHaveText(expect.stringContaining('Reconnecting'), { wait: 15000 });
+          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
+            wait: 15000,
+          });
+          model.sendActiveDelta();
+          await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.partial), { wait: 10000 });
+          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'));
+          await browser.saveScreenshot(artifactPath('active-turn-ssh-reconnecting.png'));
+        } finally {
+          ssh.reconnect();
+        }
+        await expect(status).toHaveText('Ready', { wait: 25000 });
+        expect(await snapshot()).toMatchObject({
+          closed: false,
+          turn: activeTurnId,
+          environment: { status: 'ready' },
+        });
+        expect(ssh.connections()).toBeGreaterThan(count);
+        model.finishActiveResponse();
+        const activeReply = nativeIoText.active;
+        await expect($('.messages')).toHaveText(expect.stringContaining(activeReply), { wait: 35000 });
+        await browser.waitUntil(async () => (await snapshot()).turn === null);
+        expect(model.requestCount()).toBe(2);
+        const retained = await history(id);
+        expect(retained.session.id).toBe(id);
+        const retainedText = retained.turns.flatMap((turn) => turn.items.map((item) => item.text));
+        expect(retainedText).toContain(nativeIoText.initial);
+        expect(retainedText).toContain(activeReply);
+
+        await input.setValue('Unsent draft across the fixture outage');
+        const idleCount = ssh.connections();
+        ssh.disconnect();
+        try {
+          await expect(status).toHaveText(expect.stringContaining('Reconnecting to remote execution environment'), {
+            wait: 15000,
+          });
         } finally {
           ssh.reconnect();
         }
         await expect(status).toHaveText('Ready', { wait: 25000 });
         expect(await snapshot()).toMatchObject({ closed: false, turn: null, environment: { status: 'ready' } });
-        expect(ssh.connections()).toBeGreaterThan(count);
+        expect(ssh.connections()).toBeGreaterThan(idleCount);
         await expect(input).toHaveValue('Unsent draft across the fixture outage');
-        await expect($('.messages')).toHaveText(expect.stringContaining(reply));
-        expect(requests).toBe(1);
+        await expect($('.messages')).toHaveText(expect.stringContaining(nativeIoText.initial));
+        await expect($('.messages')).toHaveText(expect.stringContaining(activeReply));
+        expect(model.requestCount()).toBe(2);
 
         const setMode = async (mode: 'sandboxed' | 'unrestricted') => {
           const report = await invokeWindow<ConfigReport>(windowLabel, 'server_config', { name: server });
@@ -215,8 +222,6 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             operationId: crypto.randomUUID(),
             input: { server, path: ssh.workspace, resume, takeover: false },
           });
-        const history = (sessionId: string) =>
-          invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
         await invokeWindow(windowLabel, 'session_close', { id });
         await setMode('unrestricted');
         try {
@@ -227,8 +232,12 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             session: { id },
             settings: { full_access: false },
           });
-          expect((await history(id)).turns[0]?.items).toContainEqual(expect.objectContaining({ text: reply }));
-          expect(requests).toBe(1);
+          const reopenedHistory = await history(id);
+          expect(reopenedHistory.session.id).toBe(id);
+          const reopenedText = reopenedHistory.turns.flatMap((turn) => turn.items.map((item) => item.text));
+          expect(reopenedText).toContain(nativeIoText.initial);
+          expect(reopenedText).toContain(activeReply);
+          expect(model.requestCount()).toBe(2);
 
           const fresh = await open(null);
           if (fresh.status !== 'open') throw new Error('Unexpected trust prompt in fixture workspace');
@@ -242,17 +251,18 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
             id,
             action: { action: 'submit', text: 'Continue the existing fixture conversation.' },
           });
-          await browser.waitUntil(async () => requests === 2 && (await snapshot()).turn === null);
-          expect((await history(id)).turns).toHaveLength(2);
+          await browser.waitUntil(async () => model.requestCount() === 3 && (await snapshot()).turn === null);
+          expect((await history(id)).turns).toHaveLength(3);
         } finally {
           await setMode('sandboxed');
         }
       } finally {
         try {
+          model.sendActiveDelta();
+          model.finishActiveResponse();
           if (id) await invokeWindow(windowLabel, 'session_close', { id });
         } finally {
-          model.closeAllConnections();
-          await new Promise<void>((resolve) => model.close(() => resolve()));
+          await model.close();
         }
       }
     });
