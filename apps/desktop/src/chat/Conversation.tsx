@@ -18,6 +18,8 @@ type TurnGroup = {
 
 export const Conversation = memo(function Conversation({
   messages,
+  mcpProgress,
+  activeTurn,
   onEdit,
   onAnswer,
   editing,
@@ -31,6 +33,8 @@ export const Conversation = memo(function Conversation({
   report,
 }: {
   messages: Message[];
+  mcpProgress?: ReadonlyMap<string, string>;
+  activeTurn?: string | null;
   onEdit?: (message: Message) => void;
   onAnswer?: (message: Message, text: string) => Promise<void>;
   editing?: string;
@@ -96,6 +100,7 @@ export const Conversation = memo(function Conversation({
               <MessageView
                 key={message.id}
                 message={message}
+                mcpProgress={activeTurn === message.turn ? mcpProgress?.get(message.id) : undefined}
                 editor={editing === message.id ? editor : undefined}
                 onEdit={message.canEdit !== false && message.id === firstUserId ? onEdit : undefined}
                 onAnswer={onAnswer}

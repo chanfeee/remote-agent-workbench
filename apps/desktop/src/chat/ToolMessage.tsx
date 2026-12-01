@@ -5,6 +5,7 @@ import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
 import type { FileChange } from '../files/useFiles';
 import { ToolOutput } from './ToolOutput';
+import { isRunningMcpTool } from './toolState';
 import './ToolMessage.css';
 import { RowMenu } from '../ui/RowMenu';
 
@@ -34,11 +35,13 @@ const statuses: Partial<Record<string, Message>> = {
 
 export const ToolMessage = memo(function ToolMessage({
   tool,
+  mcpProgress,
   onDiff,
   onOpenFile,
   report,
 }: {
   tool: ToolItem;
+  mcpProgress?: string;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
   report: (error: unknown) => void;
@@ -101,6 +104,11 @@ export const ToolMessage = memo(function ToolMessage({
         </button>
       ) : (
         <div className="tool-heading">{heading}</div>
+      )}
+      {isRunningMcpTool(tool) && mcpProgress && (
+        <div className="tool-progress" role="status" title={mcpProgress}>
+          {mcpProgress}
+        </div>
       )}
       {hasDetails && expanded && (
         <div className="tool-details" id={id}>

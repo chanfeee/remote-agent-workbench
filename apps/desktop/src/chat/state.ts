@@ -57,6 +57,7 @@ export interface ChatState {
   settings: Settings;
   models: Model[];
   messages: Message[];
+  mcpProgress: ReadonlyMap<string, string>;
   questions: Question[];
   turn: string | null;
   turns: Record<string, TurnState>;
@@ -84,6 +85,7 @@ export function initialChat(session: Session, server: string, settings: Settings
     settings,
     models,
     messages: [],
+    mcpProgress: new Map(),
     questions: [],
     turn: null,
     turns: {},
@@ -117,6 +119,9 @@ export function applySnapshot(
   const discarded = !!snapshot.current_turn && chat.discardedTurns.includes(snapshot.current_turn.id);
   const current = discarded ? null : snapshot.current_turn;
   const useSnapshotSettings = chat.settings === settings;
+  // A live transition can arrive before an out-of-band snapshot returns.
+  const nextEnvironment = chat.environment === environment ? snapshot.environment : chat.environment;
+  const turn = snapshot.turn && !chat.discardedTurns.includes(snapshot.turn) ? snapshot.turn : null;
   return reduceBatch(
     {
       ...chat,
@@ -126,8 +131,7 @@ export function applySnapshot(
       composerMode: useSnapshotSettings
         ? composerModeAfterSettings(snapshot.settings.mode, chat.composerMode)
         : chat.composerMode,
-      // A live transition can arrive before an out-of-band snapshot returns.
-      environment: chat.environment === environment ? snapshot.environment : chat.environment,
+      environment: nextEnvironment,
       status: {
         ...snapshot.status,
         usage: discarded
@@ -136,7 +140,9 @@ export function applySnapshot(
             ? chat.status.usage
             : (snapshot.status.usage ?? chat.status.usage),
       },
-      turn: snapshot.turn && !chat.discardedTurns.includes(snapshot.turn) ? snapshot.turn : null,
+      turn,
+      mcpProgress:
+        !snapshot.closed && nextEnvironment.status === 'ready' && turn === chat.turn ? chat.mcpProgress : new Map(),
       turns: current ? { ...chat.turns, [current.id]: current } : chat.turns,
       closed: snapshot.closed,
       questions: [],

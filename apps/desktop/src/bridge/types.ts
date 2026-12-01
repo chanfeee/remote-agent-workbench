@@ -219,6 +219,7 @@ export type SessionEvent =
       questions?: AsyncQuestion[];
     }
   | { type: 'tool_output'; item_id: string; turn_id: string; text: string }
+  | { type: 'mcp_tool_progress'; thread_id: string; turn_id: string; item_id: string; message: string }
   | { type: 'tool_changed'; item: ToolItem; turn_id: string }
   | {
       type: 'approval_requested';

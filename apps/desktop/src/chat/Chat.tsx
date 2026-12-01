@@ -154,6 +154,8 @@ export function Chat({
           )}
           <Conversation
             messages={chat.messages}
+            mcpProgress={chat.mcpProgress}
+            activeTurn={chat.turn}
             editing={chat.edit?.id}
             editor={editor}
             onEdit={

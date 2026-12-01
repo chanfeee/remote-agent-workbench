@@ -11,6 +11,7 @@ import { clockTime, fullTime } from './time';
 export type PlanChoice = 'implement' | 'fresh' | 'revise';
 export const MessageView = memo(function MessageView({
   message,
+  mcpProgress,
   onEdit,
   editor,
   onAnswer,
@@ -23,6 +24,7 @@ export const MessageView = memo(function MessageView({
   revisingPlan,
 }: {
   message: Message;
+  mcpProgress?: string;
   onEdit?: (message: Message) => void;
   editor?: ReactNode;
   onAnswer?: (message: Message, text: string) => Promise<void>;
@@ -37,7 +39,16 @@ export const MessageView = memo(function MessageView({
   const { t } = useI18n();
   if (message.role === 'user' && message.clientId?.startsWith('question:'))
     return <QuestionResult text={message.text} />;
-  if (message.tool) return <ToolMessage tool={message.tool} onDiff={onDiff} onOpenFile={onOpenFile} report={report} />;
+  if (message.tool)
+    return (
+      <ToolMessage
+        tool={message.tool}
+        mcpProgress={mcpProgress}
+        onDiff={onDiff}
+        onOpenFile={onOpenFile}
+        report={report}
+      />
+    );
   if (editor) return <article className="message user editing-message">{editor}</article>;
   if (message.delivery === 'async' && message.questions?.length)
     return <AsyncQuestions message={message} reply={questionReply} onAnswer={onAnswer} />;

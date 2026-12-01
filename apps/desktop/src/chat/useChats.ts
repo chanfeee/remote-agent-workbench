@@ -114,7 +114,9 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
                   entry.type === 'session_updated' ||
                   entry.type === 'interaction_required',
               );
-              update(id, (chat) => reduceBatch(applySnapshot(chat, delivery.snapshot), controls));
+              update(id, (chat) =>
+                reduceBatch(applySnapshot({ ...chat, mcpProgress: new Map() }, delivery.snapshot), controls),
+              );
             }
             if (!wasClosed && store.get(id)?.closed) {
               invalidateHistory(id);

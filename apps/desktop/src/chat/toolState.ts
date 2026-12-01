@@ -1,7 +1,27 @@
 import type { ToolItem } from '../bridge/types';
 
+const MAX_MCP_PROGRESS_ITEMS = 64;
+
 const ended = (status: string) =>
   ['completed', 'failed', 'declined', 'cancelled', 'canceled', 'interrupted'].includes(status);
+
+export function isRunningMcpTool(tool: ToolItem | undefined) {
+  return tool?.kind === 'mcpToolCall' && tool.status === 'inProgress';
+}
+
+export function updateMcpProgress(current: ReadonlyMap<string, string>, item: string, text: string) {
+  if ((current.get(item) ?? '') === text) return current;
+  const updated = new Map(current);
+  updated.delete(item);
+  if (text) {
+    updated.set(item, text);
+    if (updated.size > MAX_MCP_PROGRESS_ITEMS) {
+      const oldest = updated.keys().next().value;
+      if (oldest !== undefined) updated.delete(oldest);
+    }
+  }
+  return updated;
+}
 
 // A history response may predate live output; a final aggregate is authoritative.
 export function mergeTool(previous: ToolItem | undefined, incoming: ToolItem): ToolItem {

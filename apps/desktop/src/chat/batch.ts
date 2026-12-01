@@ -2,7 +2,7 @@ import { emptyTiming } from '../bridge/session';
 import type { ComposerMode } from '../bridge/session';
 import type { SessionEvent } from '../bridge/types';
 import type { ChatState, Message, Question } from './state';
-import { mergeTool } from './toolState';
+import { isRunningMcpTool, mergeTool, updateMcpProgress } from './toolState';
 
 export function composerModeAfterSettings(mode: 'agent' | 'plan', current: ComposerMode): ComposerMode {
   if (mode === 'plan') return 'plan';
@@ -34,7 +34,23 @@ export function reduceBatch(state: ChatState, events: readonly SessionEvent[]): 
       case 'tool_output':
         messages ??= new BatchMessages(state.messages);
         messages.receive(next, event);
+        if (event.type === 'tool_changed' && event.turn_id === next.turn && !isRunningMcpTool(event.item)) {
+          const mcpProgress = updateMcpProgress(next.mcpProgress, event.item.id, '');
+          if (mcpProgress !== next.mcpProgress) next = { ...next, mcpProgress };
+        }
         break;
+      case 'mcp_tool_progress': {
+        if (event.thread_id !== next.session.id || event.turn_id !== next.turn || next.environment.status !== 'ready') {
+          break;
+        }
+        const message = messages
+          ? messages.item(event.item_id)
+          : state.messages.find((item) => item.id === event.item_id);
+        if (!message || message.turn !== event.turn_id || !isRunningMcpTool(message.tool)) break;
+        const mcpProgress = updateMcpProgress(next.mcpProgress, event.item_id, event.message);
+        if (mcpProgress !== next.mcpProgress) next = { ...next, mcpProgress };
+        break;
+      }
       default:
         next = reduceControl(next, event);
     }
@@ -66,6 +82,11 @@ class BatchMessages {
       if (message.clientId) this.indexes.set(`client:${message.clientId}`, index);
       if (message.role === 'user' && message.turn) this.userTurns.add(message.turn);
     });
+  }
+
+  item(id: string): Message | undefined {
+    const index = this.indexes.get(`item:${id}`);
+    return index === undefined ? undefined : this.messages[index];
   }
 
   private edit(id: string, clientId?: string): Edit {
@@ -222,6 +243,7 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
       return {
         ...state,
         turn: event.id,
+        mcpProgress: state.turn === event.id ? state.mcpProgress : new Map(),
         warning: null,
         plan: null,
         turns: { ...state.turns, [event.id]: { id: event.id, status: 'inProgress', timing: event.timing } },
@@ -231,6 +253,7 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
       return {
         ...state,
         turn: state.turn === event.id ? null : state.turn,
+        mcpProgress: state.turn === event.id ? new Map() : state.mcpProgress,
         turns: {
           ...state.turns,
           [event.id]: {
@@ -249,7 +272,11 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
         composerMode: composerModeAfterSettings(event.settings.mode, state.composerMode),
       };
     case 'environment_changed':
-      return { ...state, environment: event.state };
+      return {
+        ...state,
+        environment: event.state,
+        mcpProgress: event.state.status === 'ready' ? state.mcpProgress : new Map(),
+      };
     case 'warning':
       return { ...state, warning: event.message };
     case 'closed':
@@ -257,6 +284,7 @@ function reduceControl(state: ChatState, event: SessionEvent): ChatState {
         ...state,
         closed: true,
         turn: null,
+        mcpProgress: new Map(),
         environment: { status: 'closed' },
         questions: [],
         warning: event.reason,

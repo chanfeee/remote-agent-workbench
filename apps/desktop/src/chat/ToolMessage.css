@@ -41,6 +41,12 @@ button.tool-heading:hover {
 .tool[data-status='inProgress'] .tool-status {
   animation: pulse 1.5s ease-in-out infinite;
 }
+.tool-progress {
+  margin: 0 8px 6px 29px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .tool-chevron {
   grid-column: 4;
   transition: transform 120ms ease;

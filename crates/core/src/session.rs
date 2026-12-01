@@ -185,6 +185,12 @@ pub enum SessionEvent {
         turn_id: String,
         text: String,
     },
+    McpToolProgress {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        message: String,
+    },
     ApprovalRequested {
         request_id: String,
         description: String,

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { emptyTiming } from '../bridge/session';
-import type { HistoryPage, ToolItem } from '../bridge/types';
+import type { HistoryPage, SessionEvent, ToolItem } from '../bridge/types';
 import { reduceBatch } from './batch';
 import { mergeHistory } from './history';
 import { initialChat, reduceEvent } from './state';
@@ -47,6 +47,68 @@ const page = (tool: ToolItem): HistoryPage => ({
       items: [{ id: tool.id, kind: tool.kind, text: '', client_id: null, sent_at: null, phase: null, tool }],
     },
   ],
+});
+
+const runningMcp = { ...tool, kind: 'mcpToolCall', title: 'MCP tool' };
+const turnStarted: SessionEvent = { type: 'turn_started', id: 'turn', timing: emptyTiming() };
+const mcpStarted: SessionEvent = { type: 'tool_changed', turn_id: 'turn', item: runningMcp };
+const progress = (message: string) =>
+  ({ type: 'mcp_tool_progress', thread_id: session.id, turn_id: 'turn', item_id: tool.id, message }) as const;
+
+it('updates only the matching in-flight MCP item and keeps the final tool output independent', () => {
+  const initial = reduceBatch(chat(), [turnStarted, progress('before start')]);
+  expect(initial.messages).toEqual([]);
+  expect(initial.mcpProgress.size).toBe(0);
+  const nonMcp = reduceBatch(initial, [{ ...mcpStarted, item: tool }, progress('for a different tool kind')]);
+  expect(nonMcp.mcpProgress.size).toBe(0);
+  const live = reduceBatch(nonMcp, [
+    mcpStarted,
+    progress('First step'),
+    progress('Second step'),
+    { ...progress('wrong thread'), thread_id: 'other-thread' },
+    { ...progress('wrong turn'), turn_id: 'older-turn' },
+    { ...progress('wrong item'), item_id: 'other-item' },
+  ]);
+  expect([...live.mcpProgress]).toEqual([[tool.id, 'Second step']]);
+  expect(live.messages).toHaveLength(1);
+  expect(live.messages[0].tool?.output).toBe('');
+  expect(reduceEvent(live, progress('Second step'))).toBe(live);
+
+  const complete = { ...runningMcp, status: 'completed', output: 'MCP result' };
+  const done = reduceBatch(live, [{ ...mcpStarted, item: complete }, progress('late update')]);
+  expect(done.messages[0].tool?.output).toBe('MCP result');
+  expect(done.mcpProgress.size).toBe(0);
+  expect(mergeHistory(live, page(complete)).mcpProgress.size).toBe(0);
+});
+
+it('clears MCP progress when a turn ends or an environment recovers', () => {
+  const active = reduceBatch(chat(), [turnStarted, mcpStarted, progress('Working')]);
+  const recovering = reduceBatch(active, [
+    { type: 'environment_changed', state: { status: 'recovering', reason: 'lost connection' } },
+    progress('late update'),
+    { type: 'environment_changed', state: { status: 'ready' } },
+  ]);
+  expect(recovering.mcpProgress.size).toBe(0);
+  const complete = reduceBatch(active, [
+    { type: 'turn_completed', id: 'turn', timing: emptyTiming(), outcome: { status: 'interrupted' } },
+    progress('late update'),
+  ]);
+  expect(complete.mcpProgress.size).toBe(0);
+});
+
+it('bounds retained progress for concurrent in-flight MCP items', () => {
+  const items = Array.from({ length: 65 }, (_, index) => {
+    const id = String(index);
+    return [
+      { ...mcpStarted, item: { ...runningMcp, id } },
+      { ...progress(`Step ${index}`), item_id: id },
+    ];
+  });
+  const live = reduceBatch(chat(), [turnStarted, ...items.flat()]);
+  expect(live.messages).toHaveLength(65);
+  expect(live.mcpProgress.size).toBe(64);
+  expect(live.mcpProgress.get('0')).toBeUndefined();
+  expect(live.mcpProgress.get('64')).toBe('Step 64');
 });
 
 it('restores completed tools during an active turn without regressing to stale running history', () => {

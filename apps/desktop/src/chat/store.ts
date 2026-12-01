@@ -100,6 +100,7 @@ export class ChatStore {
     const deferred = events.every(
       (event) =>
         event.type === 'tool_output' ||
+        event.type === 'mcp_tool_progress' ||
         event.type === 'usage_changed' ||
         ((event.type === 'message' || event.type === 'plan_message') && !event.complete),
     );
