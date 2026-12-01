@@ -1,9 +1,11 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import App from '../../src/app/App';
 import type { Commands } from '../../src/bridge/commands';
 import type { FileContext, GitDiffPage, GitStatusReport } from '../../src/bridge/files';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
+import type { AppEvent } from '../../src/bridge/types';
+import { gitRepositoryChoicesKey, legacyGitRepositoryKey } from '../../src/files/gitRepositories';
 import { catalog, emptyHostCatalog, opened, preferences, update, workspace } from './app-fixture';
 import { entry, server } from './fixtures';
 import { render } from './render';
@@ -16,14 +18,31 @@ import '../../src/styles/navigation.css';
 import '../../src/styles/session-status.css';
 import '../../src/styles/theme.css';
 
-const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+const bridge = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listeners: new Set<(event: AppEvent) => void>(),
+}));
 vi.mock(import('../../src/bridge/client'), async (original) => ({
   ...(await original()),
   call: bridge.invoke,
   attach: async () => null,
+  listen: (listener: (event: AppEvent) => void) => {
+    bridge.listeners.add(listener);
+    return () => bridge.listeners.delete(listener);
+  },
   watchFullscreen: () => () => {},
   onFileDrag: async () => () => {},
 }));
+
+const clearStorage = () => {
+  localStorage.removeItem(gitRepositoryChoicesKey);
+  localStorage.removeItem(legacyGitRepositoryKey);
+};
+beforeEach(() => {
+  clearStorage();
+  bridge.invoke.mockReset();
+});
+afterEach(clearStorage);
 
 it('chooses a nested Git repository and compares staged, unstaged, and untracked files without leaving the session', async () => {
   const nested = `${workspace.path}/nested`;
@@ -202,4 +221,185 @@ it('chooses a nested Git repository and compares staged, unstaged, and untracked
     .toBeDefined();
   await expect.element(panel).not.toBeInTheDocument();
   await expect.poll(currentSession).toBe(opened.session.id);
+});
+
+it('confirms a legacy repo, opens files on its host, and isolates the remembered choice by directory origin', async () => {
+  const mirror = { id: 'mirror-id', name: 'mirror', endpoint: { ...server.endpoint, host: 'mirror.invalid' } };
+  const mirrorWorkspace = { ...workspace, server_id: mirror.id, server: mirror.name };
+  const session = (id: string, title: string, location = workspace) => ({
+    server_id: location.server_id,
+    server: location.server,
+    session: { ...opened.session, id, title, cwd: location.path },
+  });
+  let saved = {
+    ...catalog,
+    servers: [server, mirror],
+    workspaces: [workspace, mirrorWorkspace],
+    sessions: [
+      ...catalog.sessions,
+      session('another-session', 'Another fixture session'),
+      session('mirror-session', 'Mirror fixture session', mirrorWorkspace),
+    ],
+  };
+  const sharedPath = workspace.path;
+  localStorage.setItem(legacyGitRepositoryKey, JSON.stringify({ server: mirror.name, path: sharedPath }));
+  const patches = ['@@ -1 +1 @@\n-before first\n+mirror first\n', '@@ -3 +3 @@\n-before second\n+mirror second\n'];
+  const report = (branch: string): GitStatusReport => ({
+    available: true,
+    branch,
+    truncated: false,
+    entries: [
+      { path: 'overlap.txt', status: ' M', staged: false, unstaged: true },
+      { path: 'deleted.txt', status: ' D', staged: false, unstaged: true },
+    ],
+  });
+  bridge.invoke.mockImplementation(async (command: keyof Commands, args) => {
+    switch (command) {
+      case 'app_preferences':
+        return defaultAppPreferences;
+      case 'preferences':
+        return args?.value ?? preferences;
+      case 'catalog':
+        return saved;
+      case 'update_status':
+        return update;
+      case 'session_open': {
+        const result = saved.sessions.find((item) => item.session.id === args.input.resume);
+        return { ...opened, stream_id: args.input.resume, session: result?.session };
+      }
+      case 'session_history':
+        return {
+          session: saved.sessions.find((item) => item.session.id === args.id)?.session,
+          turns: [],
+          next_cursor: null,
+        };
+      case 'session_status':
+        return opened.snapshot;
+      case 'workspace_open':
+        return { id: `workspace-${args.server}`, server: args.server, path: sharedPath };
+      case 'host_catalog':
+        return emptyHostCatalog;
+      case 'file_list':
+        return { entries: [], truncated: false };
+      case 'transfer_list':
+        return [];
+      case 'session_stream_ready':
+      case 'session_ack':
+      case 'file_context_close':
+      case 'cancel_operation':
+      case 'workspace_close':
+        return undefined;
+      case 'file_context_open':
+        return { id: 'repo-mirror', server: args.server, path: args.path, kind: 'server' };
+      case 'file_git_status':
+        return report(args.context);
+      case 'file_git_diff':
+        return args.cursor === undefined
+          ? { diff: patches[0], next_cursor: 51, truncated: true }
+          : { diff: patches[1], next_cursor: null, truncated: false };
+      case 'new_window':
+        return 'new-file-window';
+    }
+    throw new Error('Unexpected bridge command: ' + command);
+  });
+  await page.viewport(1040, 720);
+  render(<App />);
+  const panel = page.getByRole('region', { name: 'Workspace Git Changes' });
+  const selectSession = async (name: string, id: string) => {
+    await page.getByRole('treeitem', { name: new RegExp(`^${name}`) }).click();
+    await expect
+      .poll(() => document.querySelector('footer[aria-label="Workspace status"]')?.getAttribute('data-session-id'))
+      .toBe(id);
+  };
+  const openGit = () => page.getByRole('button', { name: 'Workspace Git Changes' }).click();
+  const closeGit = () => panel.getByRole('button', { name: 'Close Git changes' }).click();
+  const choose = async (name: string) => {
+    await panel.getByRole('button', { name: 'Choose Git repository' }).click();
+    return page.getByRole('dialog', { name: `Choose Git repository · ${name}` });
+  };
+  await selectSession('Saved fixture session', opened.session.id);
+  await openGit();
+  await expect.element(panel.getByText('workspace-fixture', { exact: true })).toBeVisible();
+  expect(bridge.invoke.mock.calls.some(([command]) => command === 'file_context_open')).toBe(false);
+  let picker = await choose(mirror.name);
+  await expect.element(picker.getByPlaceholder('/workspace/project')).toHaveValue(sharedPath);
+  await picker.getByRole('button', { name: 'Cancel' }).click();
+  expect(bridge.invoke.mock.calls.some(([command]) => command === 'file_context_open')).toBe(false);
+
+  picker = await choose(mirror.name);
+  await picker.getByRole('combobox', { name: 'Repository server' }).selectOptions(server.id);
+  picker = page.getByRole('dialog', { name: `Choose Git repository · ${server.name}` });
+  await picker.getByRole('combobox', { name: 'Repository server' }).selectOptions(mirror.id);
+  picker = page.getByRole('dialog', { name: `Choose Git repository · ${mirror.name}` });
+  await picker.getByRole('button', { name: sharedPath, exact: true }).click();
+  await picker.getByRole('button', { name: 'Use this repository' }).click();
+  await expect.element(panel.getByText('repo-mirror', { exact: true })).toBeVisible();
+  expect(bridge.invoke).toHaveBeenCalledWith('file_context_open', {
+    operationId: expect.any(String),
+    server: mirror.name,
+    path: sharedPath,
+  });
+  expect(localStorage.getItem(legacyGitRepositoryKey)).toBeNull();
+
+  const patch = page.getByRole('region', { name: 'Git diff' });
+  const file = panel.getByRole('button', { name: 'M overlap.txt' });
+  await panel.getByRole('button', { name: 'D deleted.txt' }).click();
+  await expect.element(patch.getByText('+mirror first')).toBeVisible();
+  await expect.element(patch.getByRole('button', { name: 'Open file in new window' })).not.toBeInTheDocument();
+  await file.click();
+  await expect.element(patch.getByText('+mirror first')).toBeVisible();
+  await patch.getByRole('button', { name: 'Load more diff' }).click();
+  await expect.element(patch.getByText('+mirror second')).toBeVisible();
+  expect(bridge.invoke).toHaveBeenCalledWith('file_git_diff', {
+    context: 'repo-mirror',
+    path: 'overlap.txt',
+    staged: false,
+    cursor: 51,
+  });
+  await patch.getByRole('button', { name: 'Open file in new window' }).click();
+  expect(bridge.invoke).toHaveBeenCalledWith('new_window', {
+    target: {
+      kind: 'file',
+      context: 'repo-mirror',
+      transfer: expect.any(String),
+      document: { kind: 'preview', server: mirror.name, root: sharedPath, path: 'overlap.txt' },
+    },
+  });
+  expect(bridge.invoke.mock.calls.filter(([command]) => command === 'session_open')).toHaveLength(1);
+
+  await closeGit();
+  await selectSession('Another fixture session', 'another-session');
+  await openGit();
+  await expect.element(panel.getByText('repo-mirror', { exact: true })).toBeVisible();
+  await expect.element(patch).not.toBeInTheDocument();
+  await closeGit();
+  await selectSession('Mirror fixture session', 'mirror-session');
+  await openGit();
+  await expect.element(panel.getByText('workspace-mirror', { exact: true })).toBeVisible();
+  await expect.element(patch).not.toBeInTheDocument();
+
+  await closeGit();
+  await selectSession('Another fixture session', 'another-session');
+  await openGit();
+  await file.click();
+  await expect.element(patch.getByText('+mirror first')).toBeVisible();
+  saved = {
+    ...saved,
+    servers: [server],
+    workspaces: [workspace],
+    sessions: saved.sessions.filter((entry) => entry.server_id === server.id),
+  };
+  for (const listener of bridge.listeners) {
+    listener({
+      kind: 'server_invalidated',
+      server_id: mirror.id,
+      server: mirror.name,
+      next_name: null,
+      endpoint_changed: true,
+    });
+    listener({ kind: 'catalog_changed' });
+  }
+  await expect.element(patch).not.toBeInTheDocument();
+  await expect.element(panel.getByText('workspace-fixture', { exact: true })).toBeVisible();
+  expect(localStorage.getItem(gitRepositoryChoicesKey)).toBe('{}');
 });

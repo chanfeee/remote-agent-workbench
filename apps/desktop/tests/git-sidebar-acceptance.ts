@@ -70,7 +70,7 @@ export async function gitSidebarAcceptance(windowLabel: string, server: string) 
     await useRepository.waitForEnabled();
     await useRepository.click();
     await picker.waitForExist({ reverse: true });
-    await expect(panel.$('.git-location small')).toHaveText(repo);
+    await expect(panel.$('.git-location small')).toHaveText(`${server} · ${repo}`);
     await expect(panel).toHaveText(expect.stringContaining('topic'));
     const staged = panel.$('[aria-label="Staged"]');
     const working = panel.$('[aria-label="Working tree"]');
