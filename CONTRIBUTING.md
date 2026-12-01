@@ -8,7 +8,7 @@ This guide covers building and testing the source checkout.
 Local CLI and desktop builds target macOS on Apple Silicon and Windows 11 x64. Both embed a Linux
 x86_64 execution service, which must be built first.
 
-### Dependencies
+### macOS dependencies
 
 - Git and Xcode Command Line Tools.
 - Rust through rustup; `rust-toolchain.toml` selects the project toolchain.
@@ -57,6 +57,33 @@ npm --prefix apps/desktop run tauri -- build --bundles app,dmg
 The application is written to `target/release/bundle/macos/RAW.app` and the
 DMG to `target/release/bundle/dmg/`. Configure a signing identity in the build
 environment for release distribution; local builds can use ad-hoc signing.
+
+### Windows builds
+
+Install Git, the Rust x64 MSVC toolchain through rustup, and Visual Studio Build Tools with
+the Desktop development with C++ workload. Install Node.js 24 and npm for the desktop application.
+Use a Linux x86_64 execution service built from the same revision. To build it in an x86_64 Ubuntu
+checkout, install `musl-tools` and use the pinned Rust toolchain:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --release --locked -p remote-codex-server --target x86_64-unknown-linux-musl
+```
+
+Run these commands in PowerShell from the Windows checkout. Set the service path to the Linux
+binary, or omit the variable if the binary is already at the default path described above:
+
+```powershell
+$env:REMOTE_CODEX_SERVER_ARTIFACT = 'C:\build\remote-codex-server'
+cargo build --release --locked -p remote-codex
+./target/release/remote-codex.exe --help
+npm ci --prefix apps/desktop
+npm --prefix apps/desktop run tauri -- build --bundles nsis
+```
+
+The CLI is `target/release/remote-codex.exe`. The per-user installer is in `target/release/bundle/nsis`.
+Windows CI checks native compilation and isolated UI fixtures. Windows 11 device acceptance remains
+required for terminal interaction, credential storage, SSH recovery, and installer updates.
 
 ## Development
 
@@ -258,18 +285,3 @@ production workspaces as fixtures.
 
 Use [Issues](https://github.com/chanfeee/remote-agent-workbench/issues) and
 [Pull requests](https://github.com/chanfeee/remote-agent-workbench/pulls) to contribute.
-
-### Windows builds
-
-Install Rust MSVC, Visual Studio Build Tools with Desktop development with C++, and Node.js 24.
-Build the Linux execution service on Linux/WSL using the commands above, or supply an existing build:
-
-```powershell
-$env:REMOTE_CODEX_SERVER_ARTIFACT = 'C:\build\remote-codex-server'
-cargo build --release --locked -p remote-codex
-npm ci --prefix apps/desktop
-npm --prefix apps/desktop run tauri -- build --bundles nsis
-```
-
-The CLI is `target/release/remote-codex.exe`; the per-user installer is in `target/release/bundle/nsis`.
-Windows CI checks native compilation and isolated UI fixtures. Windows 11 device acceptance remains required for terminal interaction, credential storage, SSH recovery, and installer updates.
