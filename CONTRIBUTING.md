@@ -66,24 +66,30 @@ Start RAW Dev after preparing the service:
 npm --prefix apps/desktop run dev:app
 ```
 
-RAW Dev uses application identifier `dev.remotecodex.desktop.dev`. Its database,
-desktop preferences, and Codex home live under `.artifacts/dev/profile/`. The
-launcher also applies this profile when running `npm --prefix apps/desktop run tauri -- dev`.
-Release builds use the application identifier and defaults in `tauri.conf.json`.
+RAW Dev uses application identifier `dev.remotecodex.desktop.dev`. By default,
+its database, desktop preferences, and Codex home live under
+`.artifacts/dev/profile/`. Set `REMOTE_CODEX_DEV_PROFILE_DIR` when a run needs a
+separate profile directory; the launcher also applies the selected profile when
+running `npm --prefix apps/desktop run tauri -- dev`. Release builds use the
+application identifier and defaults in `tauri.conf.json`.
 
 Use these files for development configuration under `.artifacts/dev/profile/`:
 
 | File | Purpose |
 | --- | --- |
 | `codex/config.toml` | Codex models, providers and MCP settings for RAW Dev |
-| `.ssh/config` | Development SSH aliases and explicit `IdentityFile` paths |
-| `.ssh/known_hosts` | Host keys accepted by RAW Dev |
+| `.ssh/config` | SSH aliases when `REMOTE_CODEX_SSH_HOME` explicitly points to this profile |
+| `.ssh/known_hosts` | Host keys for that optional SSH profile |
 | `frontend/.env.local` | Local Vite settings for RAW Dev |
 
-Use absolute paths to development keys in `.ssh/config`. The launcher starts
-without the shell's SSH agent and Vite environment overrides, and clears
-inherited OpenAI and Codex API key and endpoint variables. Configure development
-credentials in the development profile.
+RAW Dev keeps its application data separate while using the current user's
+OpenSSH configuration, known-hosts file, and authentication environment. SSH
+aliases and `IdentityFile` settings therefore work the same way as they do in
+the terminal. When RAW Dev starts from a terminal, it inherits that process's
+`SSH_AUTH_SOCK` and Kerberos cache variables. The launcher still clears Vite
+overrides and inherited OpenAI and Codex API key and endpoint variables.
+Set `REMOTE_CODEX_SSH_HOME` explicitly to use the optional development SSH
+profile instead of the terminal's default OpenSSH profile.
 
 Keep shared connection, configuration and session behavior in the Rust client.
 Presentation belongs in the CLI or desktop frontend.
