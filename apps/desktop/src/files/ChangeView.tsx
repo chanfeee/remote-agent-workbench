@@ -23,17 +23,30 @@ export const ChangeView = memo(function ChangeView({
     }
   }, [diff]);
   const changeLayout = (value: boolean) => {
+    if (value === split) return;
     const area = scroll.current;
     if (area) {
-      const nodes = [...area.querySelectorAll<HTMLElement>('.change-row')];
-      const node = [...nodes].reverse().find((node) => node.offsetTop <= area.scrollTop) ?? nodes[0];
-      if (node)
+      const nodes = area.querySelectorAll<HTMLElement>('.change-row');
+      const top = area.scrollTop;
+      // In both layouts, rows flow vertically and their offsets use the same scroll area.
+      let first = 0;
+      let end = nodes.length;
+      while (first < end) {
+        const middle = Math.floor((first + end) / 2);
+        if (nodes[middle].offsetTop <= top) first = middle + 1;
+        else end = middle;
+      }
+      const node = nodes[Math.max(0, first - 1)];
+      const hunk = node?.parentElement?.dataset.hunk;
+      if (node && hunk !== undefined) {
+        const line = node.dataset.after
+          ? `[data-after="${node.dataset.after}"]`
+          : `[data-before="${node.dataset.before}"]`;
         anchor.current = {
-          selector: node.dataset.after
-            ? `[data-after="${node.dataset.after}"]`
-            : `[data-before="${node.dataset.before}"]`,
-          offset: area.scrollTop - node.offsetTop,
+          selector: `[data-hunk="${hunk}"] ${line}`,
+          offset: top - node.offsetTop,
         };
+      }
     }
     setSplit(value);
   };
