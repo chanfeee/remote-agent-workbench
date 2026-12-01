@@ -20,7 +20,7 @@ const defaults: Preferences = {
   collapsed_nodes: [],
   pinned_sessions: [],
 };
-type ConfigurationNotice = Extract<AppEvent, { kind: 'configuration_sync' }> & { dismissed?: boolean };
+export type ConfigurationNotice = Extract<AppEvent, { kind: 'configuration_sync' }> & { dismissed?: boolean };
 
 export function useApplication() {
   const appearance = useAppPreferences();
@@ -154,12 +154,14 @@ export function useApplication() {
     startupTarget,
     error,
     setError,
-    configurationSync,
-    dismissConfigurationSync: (serverId: string) =>
-      setConfigurationSync((previous) => {
-        const current = previous[serverId];
-        return current ? { ...previous, [serverId]: { ...current, dismissed: true } } : previous;
-      }),
+    configurationSync: {
+      notices: configurationSync,
+      dismiss: (serverId: string) =>
+        setConfigurationSync((previous) => {
+          const current = previous[serverId];
+          return current ? { ...previous, [serverId]: { ...current, dismissed: true } } : previous;
+        }),
+    },
     report,
     catalog,
     refresh,

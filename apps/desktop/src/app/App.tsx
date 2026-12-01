@@ -5,7 +5,7 @@ import { IdeContextProvider } from '../chat/composer/ideContext';
 import { useLocalizedDialog } from '../i18n/controls';
 import { translate, useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
-import { Cable, ChevronDown, Info, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
+import { Cable, ChevronDown, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
 import { useState } from 'react';
 import type { Server } from '../bridge/types';
@@ -30,6 +30,7 @@ import { TransferButton } from '../transfers/TransferButton';
 import { useTransfers } from '../transfers/useTransfers';
 import { IconButton } from '../ui/controls';
 import styles from './App.module.css';
+import { ConfigurationSyncNotices } from './ConfigurationSyncNotices';
 import { EditorArea, EditorToggle, TerminalArea } from './ResourcePanels';
 import { SessionHome } from './SessionHome';
 import { Sidebar } from './Sidebar';
@@ -71,7 +72,6 @@ function WorkspaceApp({
     | 'error'
     | 'setError'
     | 'configurationSync'
-    | 'dismissConfigurationSync'
     | 'report'
     | 'catalog'
     | 'refresh'
@@ -291,34 +291,7 @@ function WorkspaceApp({
                 </IconButton>
               </div>
             )}
-            {Object.values(app.configurationSync)
-              .filter((notice) => !notice.dismissed)
-              .map((notice) => {
-                const failed =
-                  notice.status === 'conflict' || notice.status === 'failed' || notice.status === 'unconfirmed';
-                const server =
-                  app.catalog.servers.find((server) => server.id === notice.server_id)?.name ?? notice.server;
-                return (
-                  <div
-                    key={notice.server_id}
-                    className={styles.banner}
-                    role={failed ? 'alert' : 'status'}
-                    aria-label={server}
-                  >
-                    {failed ? <Cable size={16} /> : <Info size={16} />}
-                    <span>
-                      <strong>{server}</strong> {translate(locale, notice.message)}
-                      {notice.status === 'conflict' && <> {t('Revision {revision}', { revision: notice.revision })}</>}
-                    </span>
-                    <IconButton
-                      label={t('Dismiss notice')}
-                      onClick={() => app.dismissConfigurationSync(notice.server_id)}
-                    >
-                      <X size={14} />
-                    </IconButton>
-                  </div>
-                );
-              })}
+            <ConfigurationSyncNotices servers={app.catalog.servers} config={app.configurationSync} />
             <div className={styles.content}>
               <div className={styles.chatColumn}>
                 {(nav.opening || nav.selected || nav.draftKey) && (
