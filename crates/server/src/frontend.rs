@@ -69,9 +69,8 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
         ));
     }
     let handle = service.execution(&call.profile, channel).await?;
-    let epoch = handle.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+    let epoch = handle.begin_attachment();
     let _attachment = Attachment(handle.clone(), epoch);
-    handle.note_attachment(epoch, true);
     handle.send_with_backpressure(Input::Touch(epoch)).await?;
     codec::write(
         &mut write,
@@ -123,7 +122,7 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
                     }
                 }
                 Some(Frame::Heartbeat)=>{handle.send_with_backpressure(Input::Touch(epoch)).await?;codec::write(&mut write, &Frame::Heartbeat).await.checked("CONNECTION_CLOSED", "cannot acknowledge heartbeat")?;},
-                Some(Frame::Detach)=>{handle.note_attachment(epoch, false);handle.send_with_backpressure(Input::Detached(epoch)).await?;return Ok(())},
+                Some(Frame::Detach)=>{handle.note_disconnection(epoch);handle.send_with_backpressure(Input::Detached(epoch)).await?;return Ok(())},
                 None=>return Ok(()),
                 _=>return Err(Fault::new("INVALID_REQUEST","unexpected execution frame")),
             },

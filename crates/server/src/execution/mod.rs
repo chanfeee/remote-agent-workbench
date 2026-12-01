@@ -143,19 +143,30 @@ impl Execution {
         self.stop.send_replace(());
     }
 
-    pub(crate) fn note_attachment(&self, epoch: u64, attached: bool) -> bool {
+    pub(crate) fn begin_attachment(&self) -> u64 {
+        let mut epoch = 0;
         self.disconnected_at.send_if_modified(|disconnected| {
-            if self.epoch.load(Ordering::Acquire) != epoch || disconnected.is_none() == attached {
+            // Use the same lock as expiry so a replacement attachment and its
+            // predecessor's deadline cannot both win the transition.
+            epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+            disconnected.take().is_some()
+        });
+        epoch
+    }
+
+    pub(crate) fn note_disconnection(&self, epoch: u64) -> bool {
+        self.disconnected_at.send_if_modified(|disconnected| {
+            if self.epoch.load(Ordering::Acquire) != epoch || disconnected.is_some() {
                 return false;
             }
-            *disconnected = (!attached).then(tokio::time::Instant::now);
+            *disconnected = Some(tokio::time::Instant::now());
             true
         })
     }
 
     pub(crate) fn detach(&self) -> Result<()> {
         let epoch = self.epoch.load(Ordering::Acquire);
-        self.note_attachment(epoch, false);
+        self.note_disconnection(epoch);
         self.send(Input::Detached(epoch))
     }
 
@@ -216,7 +227,7 @@ fn stopped() -> Fault {
 pub(crate) struct Attachment(pub(crate) Arc<Execution>, pub(crate) u64);
 impl Drop for Attachment {
     fn drop(&mut self) {
-        if self.0.note_attachment(self.1, false) {
+        if self.0.note_disconnection(self.1) {
             let _ = self.0.send(Input::Disconnected(self.1));
         }
     }
