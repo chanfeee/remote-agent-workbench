@@ -455,10 +455,13 @@ it('keeps streamed replies in their conversation through a simulated reconnect',
     emitSession({ type: 'message', item_id: 'stream', turn_id: 'fixture-turn', phase: null, text, complete }, id);
   await input.fill('Draft during reconnect');
   environment({ status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 });
-  await expect.element(page.getByLabelText('Workspace status').getByText(/^Reconnecting · attempt 1/)).toBeVisible();
+  const status = page.getByLabelText('Workspace status').getByRole('status');
+  const reconnecting = 'Reconnecting to remote execution environment · attempt 1/3 · retry in 1s';
+  await expect.element(status).toHaveTextContent(reconnecting);
   message('Fixture partial reply', false);
   message('Reply from another session', true, 'other-session');
   await expect.element(page.getByText('Fixture partial reply', { exact: true })).toBeVisible();
+  await expect.element(status).toHaveTextContent(reconnecting);
   environment({ status: 'ready' });
   emit({ kind: 'notice', message: 'Fixture action failed' });
   await expect.element(page.getByRole('alert').getByText('Fixture action failed')).toBeVisible();

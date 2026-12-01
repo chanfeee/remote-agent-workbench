@@ -75,9 +75,13 @@ export function contextStatus(input: {
       return {
         label: t(
           environment.retry_in_ms > 0
-            ? 'Reconnecting · attempt {attempt}/{max} · retry in 5s'
-            : 'Reconnecting · attempt {attempt}/{max}',
-          { attempt: environment.attempt, max: environment.max_attempts },
+            ? 'Reconnecting to remote execution environment · attempt {attempt}/{max} · retry in {seconds}s'
+            : 'Reconnecting to remote execution environment · attempt {attempt}/{max}',
+          {
+            attempt: environment.attempt,
+            max: environment.max_attempts,
+            seconds: Math.ceil(environment.retry_in_ms / 1000),
+          },
         ),
         tone: 'busy',
       };

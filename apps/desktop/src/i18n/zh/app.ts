@@ -92,8 +92,10 @@ export const app = {
   'Starting…': '正在启动…',
   'Session closed': '会话已关闭',
   Ready: '就绪',
-  'Reconnecting · attempt {attempt}/{max}': '正在重新连接 · 第 {attempt}/{max} 次尝试',
-  'Reconnecting · attempt {attempt}/{max} · retry in 5s': '正在重新连接 · 第 {attempt}/{max} 次尝试 · 5 秒后重试',
+  'Reconnecting to remote execution environment · attempt {attempt}/{max}':
+    '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试',
+  'Reconnecting to remote execution environment · attempt {attempt}/{max} · retry in {seconds}s':
+    '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试 · {seconds} 秒后重试',
   'Restoring execution environment…': '正在恢复执行环境…',
   'Connection requires attention': '连接需要处理',
   Disconnected: '连接已断开',
