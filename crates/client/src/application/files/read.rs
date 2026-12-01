@@ -72,15 +72,23 @@ impl FileHandle {
     async fn read_legacy(&self, path: &str) -> Result<TextFile> {
         let mut bytes = Vec::new();
         let mut revision = None;
+        let mut recovered = false;
         loop {
-            let chunk: FileChunk = serde_json::from_value(
-                self.call_file(FileRequest::Read {
-                    path: path.into(),
-                    offset: bytes.len() as u64,
-                    revision: revision.clone(),
-                })
-                .await?,
-            )?;
+            let request = FileRequest::Read {
+                path: path.into(),
+                offset: bytes.len() as u64,
+                revision: revision.clone(),
+            };
+            let response = match self.call_file(request.clone()).await {
+                Err(error) if !recovered && crate::remote::recovery::transient(&error) => {
+                    recovered = true;
+                    self.recover().await?;
+                    // Resume with the same offset and expected revision.
+                    self.call_file(request).await?
+                }
+                result => result?,
+            };
+            let chunk: FileChunk = serde_json::from_value(response)?;
             if chunk.length > MAX_TEXT_FILE as u64
                 || chunk.bytes.len() > FILE_CHUNK
                 || (chunk.bytes.is_empty() && bytes.len() as u64 != chunk.length)
