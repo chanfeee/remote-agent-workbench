@@ -28,7 +28,7 @@ pub(super) fn stage(stage: PrepareStage) -> &'static str {
 
 pub(super) fn transfer(progress: TransferProgress, elapsed: Duration) -> String {
     let label = match progress.kind {
-        TransferKind::Download => "Download",
+        TransferKind::Download | TransferKind::Preview => "Download",
         TransferKind::Upload => "Upload",
     };
     let done = progress.transferred_bytes;

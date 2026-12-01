@@ -97,6 +97,7 @@ export const app = {
   'Opening local session and MCP servers': '正在打开本地会话并启动 MCP 服务器',
   Uploading: '正在上传',
   Downloading: '正在下载',
+  'Loading preview': '正在加载预览',
   'Connecting…': '正在连接…',
   'Attention required': '需要处理',
   'Starting…': '正在启动…',
