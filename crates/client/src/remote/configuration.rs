@@ -68,23 +68,9 @@ async fn sync_once(
         .service_root
         .as_deref()
         .ok_or(ClientError::RemoteResponse)?;
-    let access = store.server_access(&server.id).await?;
-    if access.service_root.as_deref() != Some(root)
-        || store.connection_by_id(&server.id).await?.endpoint != server.endpoint
-    {
-        return Err(ClientError::RevisionConflict.into());
-    }
-    if access
-        .remote_identity
-        .is_some_and(|id| id != remote.identity.identity)
-    {
-        return Err(ClientError::from(remote_codex_protocol::Fault::new(
-            "REMOTE_IDENTITY_CHANGED",
-            "remote installation identity changed before synchronization",
-        ))
-        .into());
-    }
-    let snapshot = store.config_snapshot(&server.id).await?;
+    let snapshot = store
+        .config_for_remote(server, &remote.identity.identity, root)
+        .await?;
     let revision = snapshot.revision.saved;
     let attempt = async {
         check(&snapshot)?;

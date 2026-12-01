@@ -1,6 +1,9 @@
 use sqlx::SqliteConnection;
 
-use super::{ConfigItem, ConfigReport, ConfigSnapshot, LocalStore, Revision, codec};
+use super::{
+    ConfigItem, ConfigReport, ConfigSnapshot, ConnectionRecord, LocalStore, Revision,
+    access::verify_identity, codec,
+};
 use crate::{
     ClientError, Result,
     config::{ConfigInput, ConfigLayer, Source, resolve},
@@ -25,6 +28,20 @@ impl LocalStore {
     pub(crate) async fn config_snapshot(&self, server: &str) -> Result<ConfigSnapshot> {
         let mut tx = self.pool.begin().await?;
         let state = snapshot(&mut tx, server).await?;
+        tx.commit().await?;
+        Ok(state)
+    }
+
+    pub(crate) async fn config_for_remote(
+        &self,
+        server: &ConnectionRecord,
+        identity: &str,
+        root: &str,
+    ) -> Result<ConfigSnapshot> {
+        let mut tx = self.pool.begin().await?;
+        // Send the desired data that was current for the verified route.
+        verify_identity(&mut tx, server, identity, root).await?;
+        let state = snapshot(&mut tx, &server.id).await?;
         tx.commit().await?;
         Ok(state)
     }
@@ -201,4 +218,79 @@ async fn replace(
         return Err(ClientError::RevisionConflict);
     }
     revision(connection, server).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::{ConfigKey, ConfigValue},
+        connection::SshEndpoint,
+    };
+
+    #[tokio::test]
+    async fn a_repointed_server_keeps_new_values_out_of_the_old_routes_snapshot() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let left = LocalStore::open(&root.path().join("state")).await?;
+        let right = LocalStore::open(&root.path().join("state")).await?;
+        let first = left
+            .save_connection(&SshEndpoint::parse("a.fixture.invalid", None)?, Some("dev"))
+            .await?;
+        let key = "env.ROUTE_MARKER";
+        let before = left
+            .set_config(
+                &first.id,
+                key,
+                ConfigInput::Plain("fixture-a"),
+                Revision { saved: 0 },
+            )
+            .await?;
+        left.set_service_installation(&first, "/a/service", "/a/root", before)
+            .await?;
+        left.trust_remote_identity(&first.id, "installation-a", "/a/root")
+            .await?;
+
+        // Hold the same read snapshot used by config_for_remote across a second window's edit.
+        let mut pinned = left.pool.begin().await?;
+        verify_identity(&mut pinned, &first, "installation-a", "/a/root").await?;
+        let (second, repointed) = right
+            .update_connection(
+                &first.id,
+                "dev",
+                &SshEndpoint::parse("b.fixture.invalid", None)?,
+            )
+            .await?;
+        assert!(repointed);
+        let after = right
+            .set_config(&second.id, key, ConfigInput::Plain("fixture-b"), before)
+            .await?;
+        right
+            .set_service_installation(&second, "/b/service", "/b/root", after)
+            .await?;
+        right
+            .trust_remote_identity(&second.id, "installation-b", "/b/root")
+            .await?;
+
+        let old = snapshot(&mut pinned, &first.id).await?;
+        pinned.commit().await?;
+        let key = ConfigKey::parse(key)?;
+        assert_eq!(old.revision, before);
+        assert_eq!(
+            old.effective.get(&key),
+            Some(&ConfigValue::Text("fixture-a".into()))
+        );
+        let old_route = left
+            .config_for_remote(&first, "installation-a", "/a/root")
+            .await;
+        assert!(matches!(old_route, Err(ClientError::RevisionConflict)));
+        let current = left
+            .config_for_remote(&second, "installation-b", "/b/root")
+            .await?;
+        assert_eq!(current.revision, after);
+        assert_eq!(
+            current.effective.get(&key),
+            Some(&ConfigValue::Text("fixture-b".into()))
+        );
+        Ok(())
+    }
 }

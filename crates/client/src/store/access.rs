@@ -148,7 +148,7 @@ impl LocalStore {
     }
 }
 
-async fn verify_identity(
+pub(super) async fn verify_identity(
     connection: &mut sqlx::SqliteConnection,
     server: &ConnectionRecord,
     identity: &str,
