@@ -51,6 +51,8 @@ export async function gitSidebarAcceptance(windowLabel: string, server: string) 
       await invokeWindow(windowLabel, 'workspace_close', { id: workspace.id });
     }
     await browser.switchToWindow(gitWindow);
+    await invokeWindow(gitWindow, 'plugin:window|set_focus', { label: gitWindow });
+    await browser.waitUntil(() => browser.execute(() => !document.hidden));
     await $('.file-row[data-path="nested"]').waitForDisplayed();
     await $('section[aria-label="Start working"] button[aria-label="New session"]').click();
     const input = $('textarea[aria-label="Message Codex"]');
@@ -61,10 +63,16 @@ export async function gitSidebarAcceptance(windowLabel: string, server: string) 
     await expect(panel).toHaveText(expect.stringContaining('Git is unavailable for this directory.'));
     await panel.$('button[aria-label="Choose Git repository"]').click();
     const picker = $('[role="dialog"]');
-    await expect(picker.$('input[placeholder="/workspace/project"]')).toHaveValue(parent);
+    const directory = picker.$('input[placeholder="/workspace/project"]');
+    await expect(directory).toHaveValue(parent);
     await picker.$('button=Browse').click();
     await picker.$('button=nested').click();
-    await picker.$('button=Use this repository').click();
+    await expect(directory).toHaveValue(repo);
+    const useRepository = picker.$('button=Use this repository');
+    await useRepository.waitForEnabled();
+    await useRepository.click();
+    await picker.waitForExist({ reverse: true });
+    await expect(panel.$('.git-location small')).toHaveText(repo);
     await expect(panel).toHaveText(expect.stringContaining('topic'));
     const staged = panel.$('[aria-label="Staged"]');
     const working = panel.$('[aria-label="Working tree"]');
