@@ -97,7 +97,8 @@ impl Service {
                         | FileRequest::CreateDirectory { .. }
                         | FileRequest::Rename { .. }
                         | FileRequest::Remove { .. }
-                        | FileRequest::RemoveTree { .. } => std::fs::canonicalize(&workspace)
+                        | FileRequest::RemoveTree { .. }
+                        | FileRequest::GitWorktreeAdd { .. } => std::fs::canonicalize(&workspace)
                             .ok()
                             .and_then(|path| service.command_windows.enter(&path)),
                         _ => None,
@@ -123,6 +124,7 @@ impl Service {
                     remote_codex_protocol::WORKSPACE_TAIL_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_SEARCH_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_GIT_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_GIT_WORKTREE_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_REMOVE_RECURSIVE_CAPABILITY.into(),
                     remote_codex_protocol::transfer::CAPABILITY.into(),
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),

@@ -225,3 +225,7 @@ fn check_exit(output: &process::Output) -> Result<()> {
     }
     Ok(())
 }
+
+#[path = "git/worktree.rs"]
+mod worktree;
+pub(super) use worktree::add_worktree;

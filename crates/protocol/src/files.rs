@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const WORKSPACE_FILES_CAPABILITY: &str = "workspace-files-v1";
 pub const WORKSPACE_SEARCH_CAPABILITY: &str = "workspace-search-v1";
 pub const WORKSPACE_GIT_CAPABILITY: &str = "workspace-git-v1";
+pub const WORKSPACE_GIT_WORKTREE_CAPABILITY: &str = "workspace-git-worktree-v1";
 pub const WORKSPACE_REMOVE_RECURSIVE_CAPABILITY: &str = "workspace-remove-recursive-v1";
 pub const WORKSPACE_TAIL_CAPABILITY: &str = "workspace-tail-v1";
 pub const FILE_CHUNK: usize = 128 * 1024;
@@ -70,6 +71,10 @@ pub enum FileRequest {
         staged: bool,
         context_lines: Option<u32>,
         cursor: Option<u64>,
+    },
+    GitWorktreeAdd {
+        parent: String,
+        name: String,
     },
     RemoveTree {
         path: String,
@@ -160,6 +165,11 @@ pub struct GitDiffPage {
     pub diff: String,
     pub next_cursor: Option<u64>,
     pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GitWorktreeResult {
+    pub path: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

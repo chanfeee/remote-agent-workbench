@@ -100,6 +100,9 @@ impl Files {
                 *context_lines,
                 *cursor,
             )?),
+            FileRequest::GitWorktreeAdd { parent, name } => {
+                encode(git::add_worktree(workspace, parent, name)?)
+            }
             FileRequest::RemoveTree {
                 path,
                 expected_revision,
