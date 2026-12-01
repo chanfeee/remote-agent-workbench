@@ -26,6 +26,7 @@ pub(super) struct Recipe {
     pub extension_rules: ExtensionRules,
     pub mcp_source: Option<String>,
     pub config: crate::config::EffectiveConfig,
+    pub restore_workspace_read: bool,
 }
 
 pub(super) struct Generation {
@@ -33,6 +34,7 @@ pub(super) struct Generation {
     pub native: Thread,
     pub bridge: Bridge,
     pub skills: SkillMap,
+    pub workspace_read_configured: bool,
     pub approvals: Arc<approvals::Approvals>,
     pub permissions: Arc<permissions::Permissions>,
     pub denials: Mutex<super::denials::DeniedReviews>,
@@ -68,6 +70,13 @@ impl Recipe {
             .map_err(|_| ClientError::RemoteResponse)?;
         let environment = super::environment_id(&remote.server.id);
         let program = remote_codex_adapter::program::inspect(&self.program).await?;
+        let workspace_read = workspace_read::requested(source, self.restore_workspace_read)
+            && workspace_read::native_supports(&program.version)
+            && !mcp.config.contains_key(workspace_read::CONFIG_KEY)
+            && !self
+                .program
+                .disabled_mcp
+                .contains(workspace_read::SERVER_NAME);
         let runtime = if let Some(path) = self.config.remote_codex_path() {
             crate::runtime::verify_installed(
                 &remote.ssh,
@@ -101,7 +110,7 @@ impl Recipe {
             self.mode == "sandboxed" && execution_mode(&self.config)? == "unrestricted";
         let bridge = Bridge::start(
             remote.clone(),
-            (self.revision, require_sandbox, &self.cwd),
+            (self.revision, require_sandbox, &self.cwd, workspace_read),
             runtime,
             mcp.commands,
             BridgeSessionContext {
@@ -139,6 +148,14 @@ impl Recipe {
                 },
             ).await?;
             let mut overrides = mcp.config;
+            let workspace_read = bridge
+                .workspace_read
+                .as_ref()
+                .and_then(|command| workspace_read::settings(command, &environment, &self.cwd));
+            let registered_workspace_read = workspace_read.is_some();
+            if let Some(settings) = workspace_read {
+                overrides.insert(workspace_read::CONFIG_KEY.into(), settings);
+            }
             if let Some(settings) = skills.local_override(&self.home, &self.program.disabled_skills)? {
                 overrides.insert("skills.config".into(), settings);
             }
@@ -183,15 +200,16 @@ impl Recipe {
             }
             permissions.restore(&bridge.channel, &native.binding().session.id, full)?;
             permissions.attach(codex.clone())?;
-            Ok::<_, ClientError>((native, skills))
+            Ok::<_, ClientError>((native, skills, registered_workspace_read))
         }
         .await;
         match prepared {
-            Ok((native, skills)) => Ok(Generation {
+            Ok((native, skills, workspace_read_configured)) => Ok(Generation {
                 generation_id,
                 native,
                 bridge,
                 skills,
+                workspace_read_configured,
                 approvals,
                 permissions,
                 denials: Mutex::default(),

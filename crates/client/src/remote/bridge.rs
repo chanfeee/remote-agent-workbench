@@ -8,7 +8,10 @@ use route::ExecutionRoute;
 
 use super::Remote;
 use crate::{ClientError, Result};
-use remote_codex_protocol::{Fault, MAX_FRAME, Request, SANDBOXED_CHANNEL_CAPABILITY};
+use remote_codex_protocol::{
+    AGENT_WORKSPACE_READ_CAPABILITY, ExecutionCommand, Fault, MAX_FRAME, Request,
+    SANDBOXED_CHANNEL_CAPABILITY,
+};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
@@ -26,6 +29,7 @@ use tokio_tungstenite::{
 pub(crate) struct Bridge {
     pub(crate) url: String,
     pub(crate) channel: String,
+    pub(crate) workspace_read: Option<ExecutionCommand>,
     route: Arc<ExecutionRoute>,
     stop: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
@@ -43,7 +47,7 @@ pub(crate) struct BridgeSessionContext {
 impl Bridge {
     pub(crate) async fn start(
         remote: Arc<Remote>,
-        (revision, require_sandbox, workspace): (i64, bool, &str),
+        (revision, require_sandbox, workspace, workspace_read): (i64, bool, &str, bool),
         runtime: remote_codex_protocol::ExecutionRuntime,
         mcp: Vec<remote_codex_protocol::ExecutionCommand>,
         context: BridgeSessionContext,
@@ -69,7 +73,22 @@ impl Bridge {
         );
         let url = format!("ws://{}{}", listener.local_addr()?, capability);
         let channel = uuid::Uuid::new_v4().to_string();
-        let request = if remote
+        let workspace_read = workspace_read
+            && remote
+                .identity
+                .capabilities
+                .iter()
+                .any(|capability| capability == AGENT_WORKSPACE_READ_CAPABILITY);
+        let request = if workspace_read {
+            Request::OpenAgentWorkspaceExecution {
+                channel: channel.clone(),
+                revision,
+                runtime,
+                mcp,
+                workspace: workspace.to_owned(),
+                require_sandbox,
+            }
+        } else if remote
             .identity
             .capabilities
             .iter()
@@ -98,7 +117,14 @@ impl Bridge {
                 mcp,
             }
         };
-        remote.call(request).await?;
+        let mut response = remote.call(request).await?;
+        let workspace_read = if workspace_read && response["channel"] == channel {
+            response
+                .get_mut("workspaceReadCommand")
+                .and_then(|command| serde_json::from_value(command.take()).ok())
+        } else {
+            None
+        };
         context.recovery.mark_transport_ready();
         let (stop, mut stopped) = watch::channel(false);
         let route = Arc::new(ExecutionRoute::new(remote.clone()));
@@ -203,6 +229,7 @@ impl Bridge {
         Ok(Self {
             url,
             channel,
+            workspace_read,
             route,
             stop,
             task,

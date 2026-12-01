@@ -194,6 +194,7 @@ impl LocalRuntime {
         let mut recipe = self.recipe.clone();
         recipe.revision = snapshot.revision.saved;
         recipe.config = snapshot.effective;
+        recipe.restore_workspace_read = old.workspace_read_configured;
         let mut generation = recipe
             .open(
                 self.remote.clone(),

@@ -25,6 +25,7 @@ mod status;
 mod supervisor;
 mod telemetry;
 mod usage;
+mod workspace_read;
 
 use crate::{
     ClientError, Result,
@@ -126,6 +127,7 @@ impl LocalRuntime {
             extension_rules: options.extension_rules,
             mcp_source: options.mcp_source,
             config: snapshot.effective,
+            restore_workspace_read: false,
         };
         let recovery = Arc::new(Recovery::new(store.clone(), remote.server.id.clone()));
         let generation = recipe
