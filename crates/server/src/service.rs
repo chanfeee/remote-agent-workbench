@@ -456,3 +456,35 @@ impl Service {
 fn encode(value: impl serde::Serialize) -> Result<Value> {
     serde_json::to_value(value).checked("PROTOCOL_ERROR", "cannot encode execution result")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_new_snapshot_reads_the_revision_committed_by_another_service()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let state = root.path().join("state");
+        let first = Service::open(&state).await?;
+        let second = Service::open(&state).await?;
+        let before = RemoteConfig {
+            revision: 1,
+            values: [("background".into(), "true".into())].into(),
+        };
+        let after = RemoteConfig {
+            revision: 2,
+            values: [("background".into(), "false".into())].into(),
+        };
+        first.profiles.configure("profile", before).await?;
+        let (_, earlier_updates) = first.profiles.snapshot("profile").await?;
+        assert!(earlier_updates.borrow().background);
+        second.profiles.configure("profile", after).await?;
+        let (runtime, updates) = first.profiles.snapshot("profile").await?;
+        assert_eq!(runtime.config.revision, 2);
+        assert!(!runtime.background);
+        assert!(!updates.borrow().background);
+        assert!(!earlier_updates.borrow().background);
+        Ok(())
+    }
+}
