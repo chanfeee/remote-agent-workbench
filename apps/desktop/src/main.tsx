@@ -22,9 +22,9 @@ import.meta.hot?.dispose(disposeScrollbars);
 const root = document.getElementById('root');
 if (root) {
   const renderer = createRoot(root);
-  renderer.render(<App />);
   if (import.meta.env.MODE === 'e2e') {
     (await import('../tests/performance.fixture')).installPerformanceFixture(renderer);
     (await import('../tests/controls.fixture')).installControlsFixture(renderer);
   }
+  renderer.render(<App />);
 }

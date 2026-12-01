@@ -57,7 +57,8 @@ export function useConversationScroll(
     let clamped = false;
     if (following.current) {
       if (view.scrollHeight - view.clientHeight - view.scrollTop > BOTTOM_THRESHOLD) {
-        view.scrollTop = view.scrollHeight - view.clientHeight;
+        // Let the browser clamp to the exact bottom, including fractional pixels.
+        view.scrollTop = view.scrollHeight;
         previousTop.current = view.scrollTop;
       }
     } else if (saved && !latest.current.chat?.edit) {

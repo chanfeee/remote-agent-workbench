@@ -58,30 +58,31 @@ export const Conversation = memo(function Conversation({
     <>
       {[...groups].map(([id, messages]) => {
         const turn = turns[id];
+        const firstUserMessage = messages.find((message) => message.role === 'user');
         return (
           <section className="conversation-turn" key={id} data-turn-id={turn ? id : undefined}>
             {messages
               .filter((m) => !(m.role === 'user' && m.clientId && questions.has(m.clientId)))
-              .map((message) => (
-                <MessageView
-                  key={message.id}
-                  message={message}
-                  editor={editing === message.id ? editor : undefined}
-                  onEdit={
-                    message.canEdit !== false && message === messages.find((m) => m.role === 'user')
-                      ? onEdit
-                      : undefined
-                  }
-                  onAnswer={onAnswer}
-                  questionReply={replies.get(questionReplyId(message.id))}
-                  onDiff={onDiff}
-                  onOpenFile={onOpenFile}
-                  report={report}
-                  activePlan={message.plan && message.id === activePlan}
-                  revisingPlan={revisingPlan && message.id === activePlan}
-                  onPlan={onPlan}
-                />
-              ))}
+              .map((message) => {
+                const hasQuestions = message.delivery === 'async' && !!message.questions?.length;
+                const isActivePlan = !!message.plan && message.id === activePlan;
+                return (
+                  <MessageView
+                    key={message.id}
+                    message={message}
+                    editor={editing === message.id ? editor : undefined}
+                    onEdit={message === firstUserMessage && message.canEdit !== false ? onEdit : undefined}
+                    onAnswer={hasQuestions ? onAnswer : undefined}
+                    questionReply={hasQuestions ? replies.get(questionReplyId(message.id)) : undefined}
+                    onDiff={onDiff}
+                    onOpenFile={onOpenFile}
+                    report={report}
+                    activePlan={isActivePlan}
+                    revisingPlan={isActivePlan && revisingPlan}
+                    onPlan={isActivePlan ? onPlan : undefined}
+                  />
+                );
+              })}
             {turn && turn.status !== 'inProgress' && (
               <TurnFooter turn={turn} answer={answerText(messages)} report={report} />
             )}
