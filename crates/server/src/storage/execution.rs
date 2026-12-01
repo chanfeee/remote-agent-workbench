@@ -336,6 +336,12 @@ mod tests {
     use crate::storage::sqlite_options_for_fs;
     use sqlx::{Connection, sqlite::SqliteLockingMode};
 
+    fn required_fault<T>(result: Result<T>, operation: &str) -> std::result::Result<Fault, String> {
+        result
+            .err()
+            .ok_or_else(|| format!("{operation} unexpectedly succeeded"))
+    }
+
     #[tokio::test]
     async fn held_ledger_lock_is_retryable_without_acknowledging_results()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -368,10 +374,16 @@ mod tests {
         write_operation_result(&mut holder, operation, &result, Some(cursor)).await?;
         let mut lock = holder.begin_with("BEGIN IMMEDIATE").await?;
         for error in [
-            store.execution_events(channel, 0).await.unwrap_err(),
-            store.channel_owner(channel).await.unwrap_err(),
-            store.inspect_execution(owner, channel).await.unwrap_err(),
-            store.acknowledge_events(channel, cursor).await.unwrap_err(),
+            required_fault(store.execution_events(channel, 0).await, "read held events")?,
+            required_fault(store.channel_owner(channel).await, "read held owner")?,
+            required_fault(
+                store.inspect_execution(owner, channel).await,
+                "inspect held execution",
+            )?,
+            required_fault(
+                store.acknowledge_events(channel, cursor).await,
+                "acknowledge held events",
+            )?,
         ] {
             assert_eq!(error.code, "EXECUTION_LEDGER_BUSY");
             assert!(!error.outcome_unknown);
@@ -394,15 +406,19 @@ mod tests {
             assert_eq!(stored.as_deref(), Some("null"));
         }
         assert_eq!(
-            store.execution_events("missing", 0).await.unwrap_err().code,
+            required_fault(
+                store.execution_events("missing", 0).await,
+                "read missing channel"
+            )?
+            .code,
             "STORAGE_ERROR"
         );
         assert_eq!(
-            store
-                .inspect_execution("other", channel)
-                .await
-                .unwrap_err()
-                .code,
+            required_fault(
+                store.inspect_execution("other", channel).await,
+                "inspect another profile's execution",
+            )?
+            .code,
             "EXECUTION_NOT_FOUND"
         );
         Ok(())
