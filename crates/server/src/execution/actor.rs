@@ -6,7 +6,7 @@ use std::{
     sync::Weak,
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub(super) async fn run(
     identity: (&str, &str),
@@ -14,7 +14,7 @@ pub(super) async fn run(
     mut updates: tokio::sync::watch::Receiver<crate::profiles::LiveSettings>,
     store: Store,
     mut backend: Executor,
-    mut input: mpsc::Receiver<Input>,
+    (mut input, mut stopping): (mpsc::Receiver<Input>, watch::Receiver<()>),
     handle: &Weak<Execution>,
 ) {
     let (id, profile) = identity;
@@ -25,17 +25,21 @@ pub(super) async fn run(
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     loop {
         let result: Result<()> = tokio::select! {
+            _ = stopping.changed() => break,
             command = input.recv() => match command {
                 Some(Input::Execute { operation, message, approval, permissions }) => {
                     touched = Instant::now();
-                    operations.dispatch(
-                        (id, profile),
-                        &runtime,
-                        &store,
-                        &mut backend,
-                        (&operation, approval.as_deref(), permissions.as_deref()),
-                        message,
-                    ).await
+                    tokio::select! {
+                        _ = stopping.changed() => break,
+                        result = operations.dispatch(
+                            (id, profile),
+                            &runtime,
+                            &store,
+                            &mut backend,
+                            (&operation, approval.as_deref(), permissions.as_deref()),
+                            message,
+                        ) => result,
+                    }
                 }
                 Some(Input::TerminateProcess { process_id, job_id, reply }) => {
                     if operations.has_process(&process_id, &job_id) {
@@ -72,10 +76,13 @@ pub(super) async fn run(
                     touched = Instant::now();
                     Ok(())
                 }
-                Some(Input::Stop) | None => break,
+                None => break,
             },
             output = backend.next() => match output {
-                Some(Ok(value)) => collect(id, &store, &mut operations, &mut backend, &input, value).await,
+                Some(Ok(value)) => tokio::select! {
+                    _ = stopping.changed() => break,
+                    result = collect(id, &store, &mut operations, &mut backend, &input, value) => result,
+                },
                 _ => break,
             },
             update = updates.changed() => {
@@ -130,7 +137,12 @@ pub(super) async fn run(
         tokio::select! {
             _ = &mut deadline => break,
             message = backend.next() => match message {
-                Some(Ok(value)) => { let _ = collect(id, &store, &mut operations, &mut backend, &input, value).await; }
+                Some(Ok(value)) => {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        _ = collect(id, &store, &mut operations, &mut backend, &input, value) => {},
+                    }
+                }
                 _ => break,
             }
         }

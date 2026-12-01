@@ -9,7 +9,8 @@ use super::{
 use crate::{Checked, Result};
 use remote_codex_protocol::{CommandApproval, Fault, SessionPermissions};
 use serde_json::{Value, json};
-use sqlx::{SqliteConnection, SqliteExecutor};
+use sqlx::{Sqlite, SqliteConnection, SqliteExecutor, Transaction};
+use std::time::Duration;
 
 pub(crate) struct Operation<'a> {
     pub channel: &'a str,
@@ -74,10 +75,8 @@ impl Store {
     }
     pub async fn append_event(&self, channel: &str, value: &Value) -> Result<i64> {
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot append execution event")?;
+            .begin_ledger_write("cannot append execution event")
+            .await?;
         let cursor = append_events(&mut tx, channel, std::slice::from_ref(value)).await?;
         tx.commit()
             .await
@@ -142,10 +141,8 @@ impl Store {
         let key = format!("{channel}/{id}");
         let receipt = json!({"method":"remoteCodex/operationAccepted","params":{"operation":id}});
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot record execution dispatch")?;
+            .begin_ledger_write("cannot record execution dispatch")
+            .await?;
         let (response, disposition) = if let Some(response) =
             operation_state(&mut *tx, &key, digest).await?
         {
@@ -213,20 +210,41 @@ impl Store {
             .await
             .map_err(|error| ledger_error("cannot commit replay cleanup", error))
     }
+
+    pub(super) async fn begin_ledger_write(
+        &self,
+        message: &str,
+    ) -> Result<Transaction<'static, Sqlite>> {
+        // No transaction, event or dispatch intent exists after a failed BEGIN.
+        // The caller retains the same pending item and can cancel the wait.
+        loop {
+            match self.pool.begin_with("BEGIN IMMEDIATE").await {
+                Ok(transaction) => return Ok(transaction),
+                Err(error) if ledger_busy(&error) => {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                Err(_) => return Err(Fault::new("STORAGE_ERROR", message)),
+            }
+        }
+    }
 }
 
 pub(super) fn ledger_error(message: &str, error: sqlx::Error) -> Fault {
+    let code = if ledger_busy(&error) {
+        "EXECUTION_LEDGER_BUSY"
+    } else {
+        "STORAGE_ERROR"
+    };
+    Fault::new(code, message)
+}
+
+fn ledger_busy(error: &sqlx::Error) -> bool {
     const SQLITE_BUSY: i32 = 5;
     const SQLITE_LOCKED: i32 = 6;
-    if error
+    error
         .as_database_error()
         .and_then(|error| error.code()?.parse::<i32>().ok())
         .is_some_and(|code| matches!(code & 0xff, SQLITE_BUSY | SQLITE_LOCKED))
-    {
-        Fault::new("EXECUTION_LEDGER_BUSY", message)
-    } else {
-        Fault::new("STORAGE_ERROR", message)
-    }
 }
 
 async fn operation_state<'e>(
@@ -312,7 +330,6 @@ mod tests {
     use super::*;
     use crate::storage::sqlite_options_for_fs;
     use sqlx::{Connection, sqlite::SqliteLockingMode};
-    use std::time::Duration;
 
     #[tokio::test]
     async fn held_ledger_lock_is_retryable_without_acknowledging_results()
@@ -382,6 +399,51 @@ mod tests {
                 .unwrap_err()
                 .code,
             "EXECUTION_NOT_FOUND"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn pending_ledger_write_can_be_cancelled_or_committed_once_after_release()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let fixture = tempfile::tempdir()?;
+        let root = fixture.path().join("state");
+        crate::paths::private(&root)?;
+        let options = sqlite_options_for_fs(true).busy_timeout(Duration::from_millis(40));
+        let store = Store::open_with_options(
+            &root,
+            options.clone(),
+            true,
+            "fixture-boot".into(),
+            "fixture-host".into(),
+        )
+        .await?;
+        let channel = "fixture-channel";
+        store.create_channel(channel, "fixture-profile", 1).await?;
+        let mut holder = SqliteConnection::connect_with(
+            &options
+                .filename(root.join("execution.sqlite3"))
+                .locking_mode(SqliteLockingMode::Normal),
+        )
+        .await?;
+        let lock = holder.begin_with("BEGIN IMMEDIATE").await?;
+        let delay = Duration::from_millis(150);
+        let cancelled = json!({"fixture":"cancelled"});
+        let mut write = Box::pin(store.append_event(channel, &cancelled));
+        assert!(tokio::time::timeout(delay, &mut write).await.is_err());
+        drop(write);
+        lock.rollback().await?;
+        assert!(store.execution_events(channel, 0).await?.is_empty());
+
+        let lock = holder.begin_with("BEGIN IMMEDIATE").await?;
+        let retained = json!({"fixture":"retained"});
+        let mut write = Box::pin(store.append_event(channel, &retained));
+        assert!(tokio::time::timeout(delay, &mut write).await.is_err());
+        lock.rollback().await?;
+        let cursor = tokio::time::timeout(Duration::from_secs(3), write).await??;
+        assert_eq!(
+            store.execution_events(channel, 0).await?,
+            vec![(cursor, retained)]
         );
         Ok(())
     }

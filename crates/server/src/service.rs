@@ -418,7 +418,7 @@ impl Service {
     }
     pub async fn shutdown(&self) {
         for execution in self.executions.lock().await.values() {
-            let _ = execution.send(Input::Stop);
+            execution.stop();
         }
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
         while tokio::time::Instant::now() < deadline {

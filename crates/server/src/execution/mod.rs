@@ -18,7 +18,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 
 pub(crate) enum Input {
     Execute {
@@ -36,7 +36,6 @@ pub(crate) enum Input {
     Detached,
     RetireIdle,
     Disconnected,
-    Stop,
 }
 
 pub(crate) struct Execution {
@@ -44,6 +43,7 @@ pub(crate) struct Execution {
     pub(crate) workspace: Option<std::path::PathBuf>,
     pub(crate) unrestricted: bool,
     sender: mpsc::Sender<Input>,
+    stop: watch::Sender<()>,
     pub(crate) changed: Notify,
     pub(crate) alive: AtomicBool,
     pub(crate) epoch: AtomicU64,
@@ -81,6 +81,7 @@ impl Execution {
             .create_channel(id, profile, runtime.config.revision)
             .await?;
         let (sender, receiver) = mpsc::channel(64);
+        let (stop, stopping) = watch::channel(());
         let execution = Arc::new(Self {
             runtime: selected.clone(),
             workspace: runtime
@@ -89,6 +90,7 @@ impl Execution {
                 .map(|workspace| workspace.root.clone()),
             unrestricted: runtime.unrestricted,
             sender,
+            stop,
             changed: Notify::new(),
             alive: AtomicBool::new(true),
             epoch: AtomicU64::new(0),
@@ -103,7 +105,7 @@ impl Execution {
                 updates,
                 store,
                 backend,
-                receiver,
+                (receiver, stopping),
                 &weak,
             )
             .await;
@@ -131,6 +133,10 @@ impl Execution {
             return Err(stopped());
         }
         self.sender.send(input).await.map_err(|_| stopped())
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stop.send_replace(());
     }
 }
 
