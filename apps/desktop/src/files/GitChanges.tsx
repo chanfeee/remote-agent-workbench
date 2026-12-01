@@ -20,10 +20,12 @@ export interface GitSelection {
 export function GitPatch({
   selection,
   onOpen,
+  openInWindow,
   onClose,
 }: {
   selection: GitSelection;
-  onOpen?: (context: FileContext, path: string) => void;
+  onOpen: (context: FileContext, path: string) => void;
+  openInWindow: boolean;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -38,6 +40,7 @@ export function GitPatch({
     [context.id, path, staged],
   );
   const page = useWorkspacePages(load);
+  const diff = page.items.join('');
   return (
     <section className="git-patch" aria-label={t('Git diff')}>
       <div className="git-patch-heading">
@@ -45,17 +48,24 @@ export function GitPatch({
           <strong title={path}>{path}</strong>
           <small>{t(group)}</small>
         </div>
-        {onOpen && !status.includes('D') && <button onClick={() => onOpen(context, path)}>{t('Open file')}</button>}
+        {!status.includes('D') && (
+          <button onClick={() => onOpen(context, path)}>
+            {t(openInWindow ? 'Open file in new window' : 'Open file')}
+          </button>
+        )}
         <IconButton label={t('Close Git diff')} onClick={onClose}>
           <X size={16} />
         </IconButton>
       </div>
       <ErrorText message={page.error} />
-      {page.items.length > 0 && <ChangeView diff={page.items.join('')} source="git" />}
+      {diff && <ChangeView diff={diff} source="git" />}
+      {!diff && !page.loading && !page.error && page.next === null && !page.truncated && (
+        <p>{t('No text diff is available.')}</p>
+      )}
       {page.loading && <p role="status">{t('Loading Git diff…')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>
-          {t('Load more diff')}
+          {t(page.error ? 'Retry' : 'Load more diff')}
         </button>
       )}
       {page.truncated && page.next === null && <p>{t('Git diff limit reached.')}</p>}
@@ -66,6 +76,7 @@ export function GitPatch({
 
 export function GitChanges({
   context,
+  server,
   path,
   busy,
   connectionError,
@@ -76,12 +87,13 @@ export function GitChanges({
   onClose,
 }: {
   context: FileContext | null;
+  server?: string;
   path?: string;
   busy: boolean;
   connectionError: string;
   selected: GitSelection | null;
   onSelect: (selection: GitSelection | null) => void;
-  onChoose: () => void;
+  onChoose?: () => void;
   onReconnect: () => void;
   onClose: () => void;
 }) {
@@ -90,6 +102,7 @@ export function GitChanges({
   const [report, setReport] = useState<GitStatusReport>();
   const [error, setError] = useState('');
   const contextId = context?.id;
+  const location = server && path ? `${server} · ${path}` : path;
   useEffect(() => {
     if (!contextId) return;
     let active = true;
@@ -120,7 +133,7 @@ export function GitChanges({
     <section className="git-sidebar" aria-label={t('Workspace Git Changes')}>
       <header className="git-sidebar-heading">
         <h2>{t('Git Changes')}</h2>
-        <IconButton label={t('Choose Git repository')} onClick={onChoose}>
+        <IconButton label={t('Choose Git repository')} disabled={!onChoose} onClick={onChoose}>
           <FolderOpen size={16} />
         </IconButton>
         <IconButton label={t('Refresh Git status')} disabled={!context || (!report && !error)} onClick={refresh}>
@@ -130,7 +143,7 @@ export function GitChanges({
           <X size={16} />
         </IconButton>
       </header>
-      {path && (
+      {location && (
         <div className="git-location">
           {report?.branch && (
             <strong title={report.branch}>
@@ -138,17 +151,17 @@ export function GitChanges({
               {report.branch}
             </strong>
           )}
-          <small title={path}>{path}</small>
+          <small title={location}>{location}</small>
         </div>
       )}
       <ErrorText message={connectionError || error} />
-      {connectionError && (
+      {(connectionError || (path && !context && !busy)) && (
         <button className="git-retry" onClick={onReconnect}>
-          {t('Retry')}
+          {t(connectionError ? 'Retry' : 'Connect')}
         </button>
       )}
       {(busy || (context && !report && !error)) && <p role="status">{t('Loading Git status…')}</p>}
-      {!path && <p>{t('Choose a Git repository on this server.')}</p>}
+      {!location && !busy && <p>{t('Choose Git repository')}</p>}
       {report && !report.available && <p>{t('Git is unavailable for this directory.')}</p>}
       {report?.available && report.entries.length === 0 && <p>{t('No workspace changes.')}</p>}
       {report?.truncated && <p>{t('Git status limit reached.')}</p>}
