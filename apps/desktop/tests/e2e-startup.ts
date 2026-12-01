@@ -1,6 +1,8 @@
 import { $, browser } from '@wdio/globals';
 
-export async function waitForMainWindow() {
+export const waitForMainWindow = () => waitForRawWindow('main');
+
+export async function waitForRawWindow(label: string) {
   try {
     await $('button=Settings').waitForDisplayed();
   } catch (error) {
@@ -23,6 +25,6 @@ export async function waitForMainWindow() {
         };
       })
       .catch((probeError: unknown) => ({ probeError: String(probeError) }));
-    throw new Error(`RAW main window did not become ready: ${JSON.stringify(state)}`, { cause: error });
+    throw new Error(`RAW window ${label} did not become ready: ${JSON.stringify(state)}`, { cause: error });
   }
 }
