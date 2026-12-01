@@ -56,6 +56,7 @@ async fn pump(
         let mut finished = generation.bridge.finished.clone();
         let mut shell_updates = generation.bridge.shell_updates.subscribe();
         let mut commands = super::shell_changes::RecentCommands::default();
+        let mut review_turn = super::review::ReviewTurn::default();
         let mut ingress = super::telemetry::EventIngress::default();
         loop {
             let started = super::telemetry::start();
@@ -96,6 +97,7 @@ async fn pump(
                 finished = generation.bridge.finished.clone();
                 shell_updates = generation.bridge.shell_updates.subscribe();
                 commands = Default::default();
+                review_turn = Default::default();
                 ingress = super::telemetry::EventIngress::default();
                 runtime.continue_interrupted(true).await?;
                 if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) {
@@ -106,7 +108,7 @@ async fn pump(
             }
             let Some(event) = incoming else { continue; };
             ingress.observe(generation.generation_id, &runtime.binding.session.id, &event, started);
-            if !process(&runtime, &generation, event, &mut commands).await? { return Ok(()); }
+            if !process(&runtime, &generation, event, &mut commands, &mut review_turn).await? { return Ok(()); }
         }
     }.await;
     if let Some(runtime) = owner.upgrade() {
@@ -144,6 +146,7 @@ async fn process(
     generation: &Generation,
     mut event: Value,
     commands: &mut super::shell_changes::RecentCommands,
+    review_turn: &mut super::review::ReviewTurn,
 ) -> Result<bool> {
     if let Some(reply) = generation.native.goal_attachment_response(&event).await {
         generation.native.send(reply)?;
@@ -222,8 +225,36 @@ async fn process(
             .resolve(generation.generation_id, &mut event);
     }
     let owns_thread = events::thread_id(&event) == Some(&runtime.binding.session.id);
+    let mut projected_event = event.clone();
+    review_turn.project(&mut projected_event, &runtime.binding.session.id);
+    let method = event["method"].as_str().unwrap_or_default();
+    if owns_thread
+        && method == "thread/settings/updated"
+        && !super::denials::reviewer_enabled(runtime)?
+    {
+        generation
+            .denials
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?
+            .clear();
+    }
+    if owns_thread
+        && method == "item/autoApprovalReview/completed"
+        && super::denials::reviewer_enabled(runtime)?
+        && let Some(denial) = super::denials::completed_denial(
+            &event,
+            &runtime.binding.session.id,
+            super::denials::received_at_ms(),
+        )
+    {
+        generation
+            .denials
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?
+            .observe(denial);
+    }
     let completed = owns_thread && event["method"] == "turn/completed";
-    if let Some(mut public) = events::session_event(&event, &runtime.binding.session.id) {
+    if let Some(mut public) = events::session_event(&projected_event, &runtime.binding.session.id) {
         if owns_thread && let SessionEvent::ToolChanged { item, turn_id } = &mut public {
             commands.observe(runtime, turn_id, item).await;
         }

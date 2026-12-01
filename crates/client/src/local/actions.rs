@@ -2,9 +2,9 @@ use super::{LocalRuntime, route};
 use crate::Result;
 use remote_codex_adapter::{
     events,
-    thread::action::{Action, turn_id},
+    thread::action::{Action, turn_id, validate_response},
 };
-use remote_codex_core::session::{ApprovalDecision, SessionEvent, SessionSettings};
+use remote_codex_core::session::{ApprovalDecision, ReviewTarget, SessionEvent, SessionSettings};
 use std::{ffi::OsString, sync::atomic::Ordering};
 
 impl LocalRuntime {
@@ -62,10 +62,29 @@ impl LocalRuntime {
     pub(crate) async fn models(&self) -> Result<Vec<remote_codex_core::desktop::ModelOption>> {
         Ok(self.current()?.native.models().await?)
     }
+    pub(crate) async fn memory(&self, enabled: Option<bool>) -> Result<bool> {
+        let generation = self.current()?;
+        if !generation.native.memory_available().await? {
+            return Ok(false);
+        }
+        if let Some(enabled) = enabled {
+            self.recovery.ready()?;
+            if self.closed.borrow().is_some()
+                || *self.lease.revoked.borrow()
+                || self.current()?.generation_id != generation.generation_id
+            {
+                return Err(crate::ClientError::Argument(
+                    "Session control changed before updating memories.",
+                ));
+            }
+            generation.native.set_memory(enabled).await?;
+        }
+        Ok(true)
+    }
     pub(crate) async fn mcp_status(&self) -> Result<Vec<remote_codex_core::desktop::McpStatus>> {
         Ok(self.current()?.native.mcp_status().await?)
     }
-    pub(super) async fn action(&self, action: Action) -> Result<serde_json::Value> {
+    pub(super) async fn action(&self, mut action: Action) -> Result<serde_json::Value> {
         let started = super::telemetry::start();
         let _pending = if matches!(
             &action,
@@ -79,12 +98,34 @@ impl LocalRuntime {
             None
         };
         let generation = self.current()?;
+        if let Action::Message {
+            references,
+            reference_context,
+            ..
+        } = &mut action
+        {
+            self.validate_references(&generation, references).await?;
+            *reference_context = self.reference_context(&generation, references).await?;
+        }
+        let response_kind = action.response_kind();
         let prepared = generation.native.prepare_action(
             action,
             self.has_history.load(Ordering::Acquire),
             generation.skills.mappings(),
         )?;
-        Ok(route::execute(self, &generation, prepared, started).await?)
+        let response = route::execute(self, &generation, prepared, started).await?;
+        validate_response(response_kind, &response, &self.binding.session.id)?;
+        Ok(response)
+    }
+
+    pub(crate) async fn compact(&self) -> Result<()> {
+        self.action(Action::Compact).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn review(&self, target: ReviewTarget) -> Result<()> {
+        self.action(Action::Review(target)).await?;
+        Ok(())
     }
 
     pub(crate) fn events(&self) -> tokio::sync::broadcast::Receiver<SessionEvent> {
@@ -114,11 +155,14 @@ impl LocalRuntime {
         text: String,
         client_id: String,
         expected_turn: Option<String>,
+        references: Vec<remote_codex_core::composer::ComposerReference>,
     ) -> Result<remote_codex_core::status::Submission> {
         let response = self
             .action(Action::Message {
                 text,
                 client_id: client_id.clone(),
+                references,
+                reference_context: Vec::new(),
                 expected_turn,
             })
             .await?;

@@ -4,6 +4,7 @@ pub(crate) mod binding;
 mod creation;
 mod execution_policy;
 mod goal_attachments;
+mod guardian;
 pub mod history;
 mod request;
 mod restoration;

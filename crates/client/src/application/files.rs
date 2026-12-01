@@ -2,11 +2,12 @@ use super::ServerService;
 use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
 use remote_codex_protocol::{
     DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
-    WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY,
-    transfer::RootIdentity,
+    WORKSPACE_GIT_WORKTREE_CAPABILITY, WORKSPACE_REMOVE_RECURSIVE_CAPABILITY,
+    WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY, transfer::RootIdentity,
 };
 pub use remote_codex_protocol::{
-    FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+    FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, GitWorktreeResult,
+    RemoveTreeResult, TextSearchPage,
 };
 use std::sync::{
     Arc,
@@ -125,6 +126,9 @@ impl FileHandle {
     }
     pub fn hostname(&self) -> Option<&str> {
         self.0.remote.identity.hostname.as_deref()
+    }
+    pub(super) fn remote_identity(&self) -> &str {
+        &self.0.remote.identity.identity
     }
     pub fn server_id(&self) -> &str {
         &self.0.remote.server.id
@@ -356,6 +360,17 @@ impl FileHandle {
                 context_lines,
                 cursor,
             },
+        )
+        .await
+    }
+    pub async fn git_worktree_add(
+        &self,
+        parent: String,
+        name: String,
+    ) -> Result<GitWorktreeResult> {
+        self.capability_call(
+            WORKSPACE_GIT_WORKTREE_CAPABILITY,
+            FileRequest::GitWorktreeAdd { parent, name },
         )
         .await
     }

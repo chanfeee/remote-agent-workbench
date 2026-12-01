@@ -122,6 +122,43 @@ impl Creation {
         })
     }
 
+    /// Only a desktop side chat can request an ephemeral fork, using the parent's bound settings.
+    pub fn side(
+        bound: &SessionBinding,
+        full_access: bool,
+        settings: &Value,
+    ) -> Result<Self, Fault> {
+        let sandbox = match settings
+            .pointer("/sandboxPolicy/type")
+            .and_then(Value::as_str)
+        {
+            Some("readOnly") => "read-only",
+            Some("workspaceWrite") => "workspace-write",
+            Some("dangerFullAccess") if full_access => "danger-full-access",
+            _ => {
+                return Err(Fault::new(
+                    "SIDE_CHAT_SETTINGS",
+                    "Cannot inherit the current chat's sandbox policy.",
+                ));
+            }
+        };
+        let mut request = json!({"threadId":bound.session.id,"sandbox":sandbox});
+        for key in [
+            "approvalPolicy",
+            "approvalsReviewer",
+            "model",
+            "serviceTier",
+        ] {
+            if let Some(value) = settings.get(key) {
+                request[key] = value.clone();
+            }
+        }
+        let mut creation = Self::prepare("thread/fork", &request, bound, full_access)?;
+        creation.allow_full_access = full_access;
+        creation.params["ephemeral"] = json!(true);
+        Ok(creation)
+    }
+
     pub fn is_fork(&self) -> bool {
         self.method == "thread/fork"
     }

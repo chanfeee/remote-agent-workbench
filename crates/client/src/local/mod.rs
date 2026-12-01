@@ -1,7 +1,9 @@
 mod actions;
 pub(crate) mod approvals;
 mod binding;
+mod composer;
 mod creation;
+mod denials;
 mod editing;
 mod events;
 pub(crate) mod gateway;
@@ -15,6 +17,8 @@ mod message_recovery;
 mod metadata;
 pub(crate) mod permissions;
 mod recovery;
+mod reference_context;
+mod review;
 mod route;
 mod shell_changes;
 mod status;
@@ -48,6 +52,7 @@ pub(crate) struct LocalRuntime {
     lease: lease::Lease,
     workspace_lock: crate::workspace_lock::WorkspaceLock,
     has_history: AtomicBool,
+    temporary: bool,
     history_revision: watch::Sender<history::HistoryRevision>,
     history_gate: tokio::sync::Mutex<()>,
     summary: Arc<metadata::SummaryWork>,
@@ -180,6 +185,7 @@ impl LocalRuntime {
             }
         };
         let status = generation.native.initial_status();
+        let temporary = generation.native.bootstrap()["thread"]["ephemeral"] == true;
         let runtime = Arc::new(Self {
             generation: RwLock::new(Arc::new(generation)),
             binding,
@@ -190,6 +196,7 @@ impl LocalRuntime {
             workspace_lock,
             recovery,
             has_history: AtomicBool::new(persisted),
+            temporary,
             history_revision: watch::channel(history::HistoryRevision::default()).0,
             history_gate: tokio::sync::Mutex::new(()),
             summary: Arc::default(),
@@ -202,7 +209,7 @@ impl LocalRuntime {
             event_task: Mutex::new(Vec::new()),
             shutdown_once: tokio::sync::OnceCell::new(),
         });
-        if let Err(error) = runtime.load_goal().await {
+        if !temporary && let Err(error) = runtime.load_goal().await {
             runtime.shutdown().await;
             return Err(error);
         }

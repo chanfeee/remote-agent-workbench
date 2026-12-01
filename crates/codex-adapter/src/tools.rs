@@ -43,6 +43,15 @@ pub fn project(value: &Value) -> Option<ToolItem> {
             };
             String::new()
         }
+        "enteredReviewMode" => {
+            item.title = "Code review".into();
+            item.output = text(value, "review").into();
+            String::new()
+        }
+        "contextCompaction" => {
+            item.title = "Context compaction".into();
+            String::new()
+        }
         "reasoning" => {
             item.title = "Reasoning summary".into();
             item.output = content(&value["summary"]);

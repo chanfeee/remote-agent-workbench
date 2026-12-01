@@ -35,6 +35,7 @@ pub(super) struct Generation {
     pub skills: SkillMap,
     pub approvals: Arc<approvals::Approvals>,
     pub permissions: Arc<permissions::Permissions>,
+    pub denials: Mutex<super::denials::DeniedReviews>,
     pub pending_requests: Mutex<interactions::PendingRequests>,
     detached: tokio::sync::OnceCell<()>,
     closed: tokio::sync::OnceCell<()>,
@@ -193,6 +194,7 @@ impl Recipe {
                 skills,
                 approvals,
                 permissions,
+                denials: Mutex::default(),
                 pending_requests: Mutex::default(),
                 detached: tokio::sync::OnceCell::new(),
                 closed: tokio::sync::OnceCell::new(),
@@ -216,6 +218,9 @@ impl Generation {
             .get_or_init(|| async {
                 self.approvals.clear();
                 self.permissions.clear();
+                if let Ok(mut denials) = self.denials.lock() {
+                    denials.clear();
+                }
                 self.detach().await;
                 self.native.shutdown().await;
             })

@@ -28,6 +28,13 @@ impl LocalRuntime {
     }
 
     pub(super) async fn rebuild(&self, old: &Generation, reason: Fault) -> Result<Arc<Generation>> {
+        if self.temporary {
+            return Err(Fault::new(
+                "SIDE_CHAT_ENDED",
+                "The temporary side chat lost its connection. Reopen it from the parent chat.",
+            )
+            .into());
+        }
         if self.closed.borrow().is_some() || *self.lease.revoked.borrow() {
             return Err(
                 Fault::new("SESSION_CLOSED", "session control is no longer available").into(),

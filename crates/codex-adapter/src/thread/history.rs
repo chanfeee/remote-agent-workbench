@@ -138,7 +138,21 @@ pub(crate) fn item_text(item: &Value) -> String {
         if let Some(parts) = item[field].as_array() {
             return parts
                 .iter()
-                .filter_map(|part| part.as_str().or_else(|| part["text"].as_str()))
+                .enumerate()
+                .filter_map(|(index, part)| {
+                    let text = part.as_str().or_else(|| part["text"].as_str())?;
+                    // The second text item carries resolved reference contents to Codex.
+                    // The first text item is the message the user actually composed.
+                    if item["type"] == "userMessage"
+                        && index > 0
+                        && text
+                            .strip_prefix(super::action::REFERENCE_CONTEXT_LABEL)
+                            .is_some_and(|body| serde_json::from_str::<Vec<Value>>(body).is_ok())
+                    {
+                        return None;
+                    }
+                    Some(text)
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
         }
@@ -264,5 +278,23 @@ mod tests {
         assert_eq!(free.len(), 1);
         assert!(free[0].options.is_empty());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod composer_message_tests {
+    use super::*;
+    #[test]
+    fn only_the_resolved_context_part_is_omitted_from_user_message_display() {
+        let context = format!("{}[]", super::super::action::REFERENCE_CONTEXT_LABEL);
+        let input = serde_json::json!({"type":"userMessage","content":[
+            {"type":"text","text":"Read @selected"},
+            {"type":"text","text":context},
+            {"type":"text","text":"Additional user text."}]});
+        assert_eq!(item_text(&input), "Read @selected\nAdditional user text.");
+        assert_eq!(
+            item_text(&serde_json::json!({"type":"userMessage","content":[{"text":context}]})),
+            context
+        );
     }
 }

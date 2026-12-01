@@ -79,3 +79,26 @@ fn creation_cannot_change_source_workspace_or_raise_unconfirmed_permissions()
     assert_eq!(params["environments"][0]["environmentId"], "rc_dev");
     Ok(())
 }
+
+#[test]
+fn temporary_fork_preserves_live_permissions() -> Result<(), Box<dyn std::error::Error>> {
+    let mut bound = bound()?;
+    bound.execution_mode = "unrestricted".into();
+    let policy = json!({"sandboxPolicy":{"type":"readOnly"},"approvalPolicy":"on-request","approvalsReviewer":"user"});
+    let side = Creation::side(&bound, false, &policy)?;
+    let mut params = json!({});
+    assert_eq!(side.apply(&mut params), "thread/fork");
+    assert_eq!(params["sandbox"], "read-only");
+    assert_eq!(params["ephemeral"], true);
+    assert!(params.get("deferGoalContinuation").is_none());
+    assert!(!side.allow_full_access);
+    assert!(
+        Creation::side(
+            &bound,
+            false,
+            &json!({"sandboxPolicy":{"type":"dangerFullAccess"}})
+        )
+        .is_err()
+    );
+    Ok(())
+}
