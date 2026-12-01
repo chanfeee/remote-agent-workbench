@@ -241,6 +241,9 @@ pub(super) async fn output<F: Future<Output = Result<Value, Fault>>>(
             if tool.kind == "subAgentActivity" {
                 return subagent::output(source, item, &mut call).await;
             }
+            if tool.kind == "functionCallOutput" && tool.output.is_empty() {
+                return Ok(crate::tools::function_output(&item["output"]));
+            }
             return Ok(tool.output);
         }
         // New items can push a result further back after its heading was displayed.

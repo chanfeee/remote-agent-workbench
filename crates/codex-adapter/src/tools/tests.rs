@@ -129,15 +129,11 @@ fn execution_records_have_readable_input_results_and_errors()
 #[test]
 fn native_result_projection_bounds_text_and_omits_image_payloads()
 -> Result<(), Box<dyn std::error::Error>> {
-    let text = format!("{}文", "a".repeat(FUNCTION_OUTPUT_LIMIT - 1));
-    let item = project(&json!({"id":"output","type":"functionCallOutput",
-        "name":"report","output":text}))
-    .ok_or("function output missing")?;
+    let text = format!("{}文", "a".repeat(INLINE_FUNCTION_OUTPUT_BYTES - 3));
+    let output = json!({"id":"output","type":"functionCallOutput","name":"report","output":text});
+    let item = project(&output).ok_or("function output missing")?;
     assert_eq!(item.title, "report");
-    assert_eq!(
-        item.output,
-        format!("{}\n\nOutput truncated.", &text[..text.len() - 3])
-    );
+    assert_eq!(item.output, text);
 
     for image in [
         json!({"id":"file-call","type":"imageGeneration","status":"completed",

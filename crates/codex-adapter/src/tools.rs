@@ -97,7 +97,16 @@ pub fn project(value: &Value) -> Option<ToolItem> {
             }
             // Standalone output is already materialized when its lifecycle begins.
             item.title = joined([text(value, "namespace").into(), name.into()], " · ");
-            item.output = function_output(&value["output"]);
+            let output = &value["output"];
+            if function_output_parts(output)
+                .try_fold(0_usize, |length, part| {
+                    let length = length + part.len() + if length == 0 { 0 } else { 2 };
+                    (length <= INLINE_FUNCTION_OUTPUT_BYTES).then_some(length)
+                })
+                .is_some()
+            {
+                item.output = function_output(output);
+            }
             item.status = "completed".into();
             String::new()
         }
@@ -127,10 +136,10 @@ pub fn project(value: &Value) -> Option<ToolItem> {
     Some(item)
 }
 
-const FUNCTION_OUTPUT_LIMIT: usize = 64 * 1024;
+const INLINE_FUNCTION_OUTPUT_BYTES: usize = 64 * 1024;
 
-fn function_output(value: &Value) -> String {
-    let parts = value
+fn function_output_parts(value: &Value) -> impl Iterator<Item = &str> {
+    value
         .as_str()
         .into_iter()
         .chain(array(value).filter_map(|part| match text(part, "type") {
@@ -139,23 +148,14 @@ fn function_output(value: &Value) -> String {
             "input_audio" => Some("Audio result (preview unavailable)."),
             "encrypted_content" => Some("Encrypted result."),
             _ => None,
-        }));
-    let mut output = String::new();
-    for part in parts.filter(|part| !part.trim().is_empty()) {
-        let separator = if output.is_empty() { "" } else { "\n\n" };
-        let remaining = FUNCTION_OUTPUT_LIMIT - output.len();
-        if remaining < separator.len() + part.len() {
-            if let Some(available) = remaining.checked_sub(separator.len()) {
-                output.push_str(separator);
-                output.push_str(&part[..part.floor_char_boundary(available)]);
-            }
-            output.push_str("\n\nOutput truncated.");
-            break;
-        }
-        output.push_str(separator);
-        output.push_str(part);
-    }
-    output
+        }))
+        .filter(|part| !part.trim().is_empty())
+}
+
+pub(crate) fn function_output(value: &Value) -> String {
+    function_output_parts(value)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn image_generation(value: &Value, item: &mut ToolItem) {
@@ -195,13 +195,32 @@ fn read_files(actions: &Value) -> Vec<ToolReadFile> {
     files
 }
 
-pub(crate) fn scope_subagent(
+pub(crate) fn scoped_tool(
     value: &Value,
-    item: &mut ToolItem,
     thread: &str,
     turn: &str,
     complete: bool,
-) {
+) -> Option<ToolItem> {
+    let mut item = project(value)?;
+    if item.kind == "functionCallOutput"
+        && item.output.is_empty()
+        && function_output_parts(&value["output"]).next().is_some()
+    {
+        if thread.is_empty() || turn.is_empty() {
+            return None;
+        }
+        item.output_source = Some(ToolOutputSource {
+            session: thread.into(),
+            turn: turn.into(),
+            item: item.id.clone(),
+            cursor: None,
+        });
+    }
+    scope_subagent(value, &mut item, thread, turn, complete);
+    Some(item)
+}
+
+fn scope_subagent(value: &Value, item: &mut ToolItem, thread: &str, turn: &str, complete: bool) {
     if !matches!(item.kind.as_str(), "subAgentActivity" | "subagentWait")
         || thread.is_empty()
         || turn.is_empty()

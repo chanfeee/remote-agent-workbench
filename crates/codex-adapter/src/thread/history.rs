@@ -105,16 +105,16 @@ fn turn(value: &Value, thread: &str) -> HistoryTurn {
             .into_iter()
             .flatten()
             .map(|item| {
-                let tool = crate::desktop::tool(item).map(|mut tool| {
-                    if tool.status.is_empty()
-                        && tool.kind != "subagentWait"
-                        && value["status"] == "completed"
-                    {
-                        tool.status = "completed".into();
-                    }
-                    crate::tools::scope_subagent(item, &mut tool, thread, &turn_id, true);
-                    tool
-                });
+                let tool =
+                    crate::tools::scoped_tool(item, thread, &turn_id, true).map(|mut tool| {
+                        if tool.status.is_empty()
+                            && tool.kind != "subagentWait"
+                            && value["status"] == "completed"
+                        {
+                            tool.status = "completed".into();
+                        }
+                        tool
+                    });
                 HistoryItem {
                     id: tool
                         .as_ref()

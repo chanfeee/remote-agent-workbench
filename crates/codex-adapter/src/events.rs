@@ -152,26 +152,24 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
     if let Some(event) = crate::status::event(event).or_else(|| crate::goals::event(event)) {
         return Some(event);
     }
-    if let Some(method @ ("item/started" | "item/completed")) = event["method"].as_str()
-        && let Some(mut item) = crate::desktop::tool(&event["params"]["item"])
-    {
+    if let Some(method @ ("item/started" | "item/completed")) = event["method"].as_str() {
         let turn_id = text("/params/turnId");
-        crate::tools::scope_subagent(
+        if let Some(mut item) = crate::tools::scoped_tool(
             &event["params"]["item"],
-            &mut item,
             thread_id(event).unwrap_or_default(),
             &turn_id,
             method == "item/completed",
-        );
-        if item.status.is_empty() && item.kind != "subagentWait" {
-            item.status = if method == "item/started" {
-                "inProgress"
-            } else {
-                "completed"
+        ) {
+            if item.status.is_empty() && item.kind != "subagentWait" {
+                item.status = if method == "item/started" {
+                    "inProgress"
+                } else {
+                    "completed"
+                }
+                .into();
             }
-            .into();
+            return Some(SessionEvent::ToolChanged { item, turn_id });
         }
-        return Some(SessionEvent::ToolChanged { item, turn_id });
     }
     match event["method"].as_str()? {
         "error" if event.pointer("/params/willRetry").and_then(Value::as_bool) == Some(true) => {

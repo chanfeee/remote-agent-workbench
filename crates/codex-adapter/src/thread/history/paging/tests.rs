@@ -19,6 +19,65 @@ fn item(turn: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn large_function_result_keeps_the_complete_safe_output_behind_live_and_history_sources()
+-> Result<(), Box<dyn std::error::Error>> {
+    use remote_codex_core::session::SessionEvent;
+
+    let bound = bound()?;
+    let text = format!("{}文\nEND_OF_RESULT", "a".repeat(64 * 1024 - 1));
+    let native = json!({"id":"result","type":"functionCallOutput","name":"report","output":[
+        {"type":"input_text","text":text},
+        {"type":"input_image","image_url":"data:image/png;base64,hidden-image"},
+        {"type":"encrypted_content","encrypted_content":"hidden-encrypted"}
+    ]});
+    let entry = json!({"turnId":"turn","item":native});
+    let event = json!({"method":"item/completed","params":{"threadId":"thread","turnId":"turn","item":native}});
+    let Some(SessionEvent::ToolChanged { item: live, .. }) =
+        crate::events::session_event(&event, "thread")
+    else {
+        return Err("missing live function result".into());
+    };
+    assert!(live.output.is_empty());
+    let live_source = live.output_source.ok_or("missing live output source")?;
+    assert_eq!(live_source.item, "result");
+
+    let history = page(&bound, None, |method, _| {
+        ready(Ok(match method {
+            "thread/read" => json!({"thread":{"id":"thread"}}),
+            "thread/turns/list" => json!({"data":[{"id":"turn","status":"completed"}]}),
+            "thread/items/list" => json!({"data":[entry]}),
+            _ => unreachable!(),
+        }))
+    })
+    .await?;
+    let tool = history.turns[0].items[0]
+        .tool
+        .as_ref()
+        .ok_or("missing historical tool")?;
+    let history_source = tool
+        .output_source
+        .as_ref()
+        .ok_or("missing historical output source")?;
+    assert!(tool.output.is_empty());
+    assert_eq!(history_source, &live_source);
+
+    for source in [&live_source, history_source] {
+        let full = output(&bound, source, |method, params| {
+            assert_eq!(method, "thread/items/list");
+            assert_eq!(params["threadId"], "thread");
+            assert_eq!(params["turnId"], "turn");
+            ready(Ok(json!({"data":[entry]})))
+        })
+        .await?;
+        assert_eq!(
+            full,
+            format!("{text}\n\nImage result (preview unavailable).\n\nEncrypted result.")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn sixteen_short_turns_take_two_turn_list_calls() -> Result<(), Box<dyn std::error::Error>> {
     let mut blocks = 0;
     let page = page(&bound()?, None, |method, params| {
