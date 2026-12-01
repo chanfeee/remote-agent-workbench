@@ -69,9 +69,10 @@ npm --prefix apps/desktop run dev:app
 RAW Dev uses application identifier `dev.remotecodex.desktop.dev`. By default,
 its database, desktop preferences, and Codex home live under
 `.artifacts/dev/profile/`. Set `REMOTE_CODEX_DEV_PROFILE_DIR` when a run needs a
-separate profile directory; the launcher also applies the selected profile when
-running `npm --prefix apps/desktop run tauri -- dev`. Release builds use the
-application identifier and defaults in `tauri.conf.json`.
+separate profile directory. RAW Dev also scopes remembered Git repositories to
+that custom profile. The launcher applies the selected profile when running
+`npm --prefix apps/desktop run tauri -- dev`. Release builds use the application
+identifier and defaults in `tauri.conf.json`.
 
 Use these files for development configuration under `.artifacts/dev/profile/`:
 

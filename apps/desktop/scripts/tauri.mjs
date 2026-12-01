@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { developmentEnvironment, developmentProfileDirectory } from './development-environment.mjs';
@@ -11,7 +12,8 @@ let env = { ...process.env };
 
 if (args[0] === 'dev') {
   const dev = new URL('../../.artifacts/dev/', desktop);
-  const profile = developmentProfileDirectory(env, fileURLToPath(new URL('profile/', dev)));
+  const defaultProfile = fileURLToPath(new URL('profile', dev));
+  const profile = developmentProfileDirectory(env, defaultProfile);
   const frontend = join(profile, 'frontend');
   mkdirSync(frontend, { recursive: true, mode: 0o700 });
 
@@ -23,6 +25,10 @@ if (args[0] === 'dev') {
   env.CODEX_HOME = join(profile, 'codex');
   env.REMOTE_CODEX_DEV_ENV_DIR = frontend;
   env.VITE_REMOTE_CODEX_DEV = '1';
+  if (profile !== defaultProfile) {
+    // Separate remembered Git repositories without exposing the profile path to the WebView.
+    env.VITE_REMOTE_CODEX_DEV_PROFILE_SCOPE = createHash('sha256').update(realpathSync(profile)).digest('hex');
+  }
 
   const config = fileURLToPath(new URL('src-tauri/tauri.dev.conf.json', desktop));
   const separator = args.indexOf('--');
