@@ -2,7 +2,7 @@ use remote_codex_protocol::{Call, RemoteConfig, Request, VERSION};
 use remote_codex_server::{paths, service::Service, storage::Store};
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]
 async fn invalid_configuration_never_replaces_acknowledged_values() -> TestResult {
@@ -49,14 +49,80 @@ async fn stale_or_conflicting_config_never_replaces_acknowledged_values() -> Tes
     store.save_config("profile", &config).await?;
     let mut stale = config.clone();
     stale.revision = 1;
-    assert!(store.save_config("profile", &stale).await.is_err());
+    assert_eq!(
+        store.save_config("profile", &stale).await.unwrap_err().code,
+        "REVISION_CONFLICT"
+    );
     stale.revision = 2;
     stale.values.insert("background".into(), "false".into());
-    assert!(store.save_config("profile", &stale).await.is_err());
+    assert_eq!(
+        store.save_config("profile", &stale).await.unwrap_err().code,
+        "REVISION_CONFLICT"
+    );
     assert!(store.config("profile").await? == config);
     stale.revision = 3;
     store.save_config("profile", &stale).await?;
     assert!(store.config("profile").await? == stale);
+    Ok(())
+}
+
+#[tokio::test]
+async fn checking_persisted_config_does_not_wait_for_a_writer() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let state = root.path().join("state");
+    let service = Service::open(&state).await?;
+    let config = RemoteConfig {
+        revision: 2,
+        values: BTreeMap::from([("background".into(), "true".into())]),
+    };
+    let mut call = Call {
+        protocol: VERSION,
+        id: uuid::Uuid::new_v4().to_string(),
+        profile: "profile".into(),
+        expected_identity: Some(service.store.identity.clone()),
+        request: Request::Configure(config.clone()),
+    };
+    assert_eq!(service.dispatch(&call).await?["revision"], 2);
+
+    let mut writer = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(state.join("execution.sqlite3")),
+    )
+    .await?;
+    let locked = writer.begin_with("BEGIN IMMEDIATE").await?;
+    let resynchronized =
+        tokio::time::timeout(Duration::from_secs(5), service.dispatch(&call)).await??;
+    assert_eq!(resynchronized["revision"], 2);
+
+    let mut stale = config.clone();
+    stale.revision -= 1;
+    let mut conflicting = config.clone();
+    conflicting
+        .values
+        .insert("background".into(), "false".into());
+    for rejected in [stale, conflicting] {
+        call.id = uuid::Uuid::new_v4().to_string();
+        call.request = Request::Configure(rejected);
+        let result = tokio::time::timeout(Duration::from_secs(5), service.dispatch(&call)).await?;
+        assert_eq!(result.unwrap_err().code, "REVISION_CONFLICT");
+    }
+    assert!(service.store.config("profile").await? == config);
+
+    let mut next = config;
+    next.revision += 1;
+    next.values.insert("background".into(), "false".into());
+    call.id = uuid::Uuid::new_v4().to_string();
+    call.request = Request::Configure(next.clone());
+    let update = service.dispatch(&call);
+    let mut update = std::pin::pin!(update);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut update)
+            .await
+            .is_err()
+    );
+    locked.rollback().await?;
+    assert_eq!(update.await?["revision"], 3);
+    assert!(service.store.config("profile").await? == next);
+    service.shutdown().await;
     Ok(())
 }
 
