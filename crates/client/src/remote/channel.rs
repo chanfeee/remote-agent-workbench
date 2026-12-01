@@ -7,6 +7,7 @@ use remote_codex_protocol::{
     Call, Frame, MAX_TEXT_FILE, Request, TEXT_STREAM_CHUNK, TextReadHeader, VERSION, codec,
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, BufReader};
@@ -58,6 +59,11 @@ impl Channel {
         profile: &str,
         request: Request,
     ) -> Result<serde_json::Value> {
+        self.send(profile, request).await?;
+        read_result(&mut self.reader).await
+    }
+
+    async fn send(&mut self, profile: &str, request: Request) -> Result<()> {
         let call = Call {
             protocol: VERSION,
             id: uuid::Uuid::new_v4().to_string(),
@@ -66,7 +72,7 @@ impl Channel {
             request,
         };
         codec::write(&mut self.writer, &call).await?;
-        read_result(&mut self.reader).await
+        Ok(())
     }
 
     pub(crate) async fn read_workspace_text(
@@ -74,12 +80,18 @@ impl Channel {
         profile: &str,
         request: Request,
     ) -> Result<(String, String)> {
-        let header: TextReadHeader = serde_json::from_value(
-            tokio::time::timeout(Duration::from_secs(40), self.call(profile, request))
-                .await
-                .map_err(|_| ClientError::Timeout)??,
-        )?;
-        let text = read_text_chunks(&mut self.reader, header.length).await?;
+        self.send(profile, request).await?;
+        let header: TextReadHeader = match next_text_frame(&mut self.reader).await? {
+            Some(Frame::Result(value)) => {
+                serde_json::from_value(value).map_err(|_| invalid_text_stream())?
+            }
+            Some(Frame::Error(error)) => return Err(error.into()),
+            // Older services close the relay on an unknown request. The
+            // caller rechecks the identity and capability before using it.
+            None => return Err(ClientError::RemoteResponse),
+            _ => return Err(invalid_text_stream()),
+        };
+        let text = read_text_chunks(&mut self.reader, &header).await?;
         Ok((text, header.revision))
     }
 }
@@ -94,18 +106,16 @@ async fn read_result(reader: &mut codec::Reader<impl AsyncBufRead + Unpin>) -> R
 
 async fn read_text_chunks(
     reader: &mut codec::Reader<impl AsyncBufRead + Unpin>,
-    length: usize,
+    header: &TextReadHeader,
 ) -> Result<String> {
+    let length = header.length;
     if length > MAX_TEXT_FILE {
-        return Err(ClientError::RemoteResponse);
+        return Err(invalid_text_stream());
     }
     let mut text = String::with_capacity(length);
     while text.len() < length {
-        let value = tokio::time::timeout(Duration::from_secs(40), read_result(reader))
-            .await
-            .map_err(|_| ClientError::Timeout)??;
-        let Value::String(chunk) = value else {
-            return Err(ClientError::RemoteResponse);
+        let Some(Frame::Result(Value::String(chunk))) = next_text_frame(reader).await? else {
+            return Err(invalid_text_stream());
         };
         let remaining = length - text.len();
         let maximum = remaining.min(TEXT_STREAM_CHUNK);
@@ -116,11 +126,36 @@ async fn read_text_chunks(
             maximum
         };
         if !(minimum..=maximum).contains(&chunk.len()) {
-            return Err(ClientError::RemoteResponse);
+            return Err(invalid_text_stream());
         }
         text.push_str(&chunk);
     }
+    // The terminator ends this one-shot response without waiting for SSH exit.
+    if !matches!(
+        next_text_frame(reader).await?,
+        Some(Frame::Result(Value::Null))
+    ) || text.contains('\0')
+        || format!("{:x}", Sha256::digest(text.as_bytes())) != header.revision
+    {
+        return Err(invalid_text_stream());
+    }
     Ok(text)
+}
+
+fn invalid_text_stream() -> ClientError {
+    ClientError::RemoteFault(
+        "FILE_READ_INTEGRITY".into(),
+        "Cannot verify the remote file contents. Retry opening the file.".into(),
+        false,
+    )
+}
+
+async fn next_text_frame(
+    reader: &mut codec::Reader<impl AsyncBufRead + Unpin>,
+) -> Result<Option<Frame>> {
+    Ok(tokio::time::timeout(Duration::from_secs(40), reader.next())
+        .await
+        .map_err(|_| ClientError::Timeout)??)
 }
 
 pub(crate) fn drain_diagnostics(stderr: Option<crate::ssh::Reader>) {
@@ -134,33 +169,66 @@ pub(crate) fn drain_diagnostics(stderr: Option<crate::ssh::Reader>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
     async fn workspace_text_chunks_require_exact_bounded_utf8_length() -> Result<()> {
         let first = "x".repeat(TEXT_STREAM_CHUNK - 1);
         let last = "🙂\r\n";
         let frame = |text: &str| format!("{}\n", serde_json::json!({"type":"result","data":text}));
-        let input = frame(&first) + &frame(last);
-        let length = first.len() + last.len();
+        let end = "{\"type\":\"result\",\"data\":null}\n";
+        let header = |text: &str| TextReadHeader {
+            revision: format!("{:x}", Sha256::digest(text.as_bytes())),
+            length: text.len(),
+        };
+        let input = frame(&first) + &frame(last) + end;
+        let expected = first + last;
         let mut reader = codec::Reader::new(input.as_bytes());
-        assert_eq!(read_text_chunks(&mut reader, length).await?, first + last);
+        assert_eq!(
+            read_text_chunks(&mut reader, &header(&expected)).await?,
+            expected
+        );
 
-        for (input, length) in [
-            (String::new(), 1),
-            (frame(""), 1),
-            (frame("🙂"), 3),
-            (frame("a"), 2),
-            (frame("a"), TEXT_STREAM_CHUNK + 1),
-            (String::new(), MAX_TEXT_FILE + 1),
+        for (input, header) in [
+            (String::new(), header("a")),
+            (frame(""), header("a")),
+            (frame("🙂"), header("abc")),
+            (frame("a") + end, header("ab")),
+            (frame("a") + end, header("b")),
+            (frame("a"), header("a")),
+            (frame("a") + end, header("")),
+            (frame("\0") + end, header("\0")),
+            (frame("a"), header(&"x".repeat(TEXT_STREAM_CHUNK + 1))),
+            (
+                String::new(),
+                TextReadHeader {
+                    revision: String::new(),
+                    length: MAX_TEXT_FILE + 1,
+                },
+            ),
         ] {
             let mut reader = codec::Reader::new(input.as_bytes());
-            assert!(matches!(
-                read_text_chunks(&mut reader, length).await,
-                Err(ClientError::RemoteResponse)
-            ));
+            assert!(
+                read_text_chunks(&mut reader, &header)
+                    .await
+                    .is_err_and(|error| error.code() == "FILE_READ_INTEGRITY")
+            );
         }
-        let mut reader = codec::Reader::new("".as_bytes());
-        assert_eq!(read_text_chunks(&mut reader, 0).await?, "");
+        let mut reader = codec::Reader::new(end.as_bytes());
+        assert_eq!(read_text_chunks(&mut reader, &header("")).await?, "");
+
+        let (mut sender, receiver) = tokio::io::duplex(128);
+        sender.write_all(end.as_bytes()).await?;
+        let mut reader = codec::Reader::new(BufReader::new(receiver));
+        let empty = header("");
+        let received = tokio::time::timeout(
+            Duration::from_secs(1),
+            read_text_chunks(&mut reader, &empty),
+        )
+        .await
+        .map_err(|_| ClientError::Timeout)??;
+        assert_eq!(received, "");
+        drop(sender);
         Ok(())
     }
 }

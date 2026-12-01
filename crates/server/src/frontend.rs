@@ -89,7 +89,7 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
             write_text_frame(&mut write, Frame::Result(Value::String(chunk.into()))).await?;
             remaining = rest;
         }
-        return Ok(());
+        return write_text_frame(&mut write, Frame::Result(Value::Null)).await;
     }
     let validation = service.validate(&call);
     let streaming = matches!(&call.request, Request::AttachExecution { .. });
@@ -319,6 +319,10 @@ mod tests {
             return Err("expected final text frame".into());
         };
         assert_eq!(first + &last, text);
+        assert!(matches!(
+            reader.next().await?,
+            Some(Frame::Result(Value::Null))
+        ));
         assert!(reader.next::<Frame>().await?.is_none());
         worker.await??;
 

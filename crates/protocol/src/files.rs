@@ -126,7 +126,8 @@ pub struct TextFile {
     pub revision: String,
 }
 
-/// First result frame of WorkspaceText; subsequent results carry UTF-8 strings.
+/// First result frame of WorkspaceText, followed by UTF-8 strings and a null
+/// terminator before the relay closes. The revision is the SHA-256 of the text.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextReadHeader {
     pub revision: String,
