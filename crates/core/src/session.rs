@@ -61,6 +61,51 @@ fn nullable_service_tier<'de, D: serde::Deserializer<'de>>(
     Option::deserialize(deserializer).map(Some)
 }
 
+/// Review scope exposed by the desktop session action.
+///
+/// Base branches are resolved by the reviewer inside the session's bound
+/// workspace; they must not be passed to app-server's `baseBranch` target,
+/// which resolves Git state on the app-server host.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ReviewTarget {
+    UncommittedChanges,
+    BaseBranch { branch: String },
+}
+
+impl ReviewTarget {
+    /// Validate a short branch name using Git's `check-ref-format --branch`
+    /// rules. This checks syntax only; the reviewer resolves it in the remote
+    /// workspace and reports a missing branch rather than falling back.
+    pub fn has_valid_branch_name(&self) -> bool {
+        let Self::BaseBranch { branch } = self else {
+            return true;
+        };
+        valid_branch_name(branch)
+    }
+}
+
+fn valid_branch_name(branch: &str) -> bool {
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || branch.contains("..")
+        || branch.contains("@{")
+        || branch.ends_with('.')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.contains("//")
+        || branch
+            .chars()
+            .any(|ch| matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        || branch.chars().any(|ch| ch == ' ' || ch.is_control())
+    {
+        return false;
+    }
+    branch
+        .split('/')
+        .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
@@ -140,6 +185,12 @@ pub enum SessionEvent {
         turn_id: String,
         text: String,
     },
+    McpToolProgress {
+        thread_id: String,
+        turn_id: String,
+        item_id: String,
+        message: String,
+    },
     ApprovalRequested {
         request_id: String,
         description: String,
@@ -170,6 +221,8 @@ pub enum SessionEvent {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum EnvironmentState {
     Ready,
+    /// The owner disconnected this session's remote execution channel.
+    Disconnected,
     Reconnecting {
         attempt: u32,
         max_attempts: u16,
@@ -245,4 +298,71 @@ pub struct CachedSession {
     pub remote_identity: String,
     pub checked_at: i64,
     pub session: Session,
+}
+
+#[cfg(test)]
+mod review_target_tests {
+    use super::ReviewTarget;
+
+    #[test]
+    fn review_target_serde_matches_session_action_contract()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (target, expected) in [
+            (
+                ReviewTarget::UncommittedChanges,
+                serde_json::json!({"type":"uncommitted_changes"}),
+            ),
+            (
+                ReviewTarget::BaseBranch {
+                    branch: "release/1.2".into(),
+                },
+                serde_json::json!({"type":"base_branch","branch":"release/1.2"}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&target)?, expected);
+            assert_eq!(serde_json::from_value::<ReviewTarget>(expected)?, target);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn base_branch_uses_git_ref_syntax_rules() {
+        for branch in ["main", "release/1.2", "feature/a;b", "quoted'name", "@"] {
+            assert!(
+                ReviewTarget::BaseBranch {
+                    branch: branch.into()
+                }
+                .has_valid_branch_name(),
+                "{branch}"
+            );
+        }
+        for branch in [
+            "",
+            "-option",
+            "feature//name",
+            "../main",
+            "feature..name",
+            "feature~name",
+            "feature^name",
+            "feature:name",
+            "feature?name",
+            "feature*name",
+            "feature[name",
+            "feature\\name",
+            "feature/@{1}",
+            "feature/name.lock",
+            "feature/.hidden",
+            "feature/name.",
+            "feature name",
+            "feature\nname",
+        ] {
+            assert!(
+                !ReviewTarget::BaseBranch {
+                    branch: branch.into()
+                }
+                .has_valid_branch_name(),
+                "{branch:?}"
+            );
+        }
+    }
 }

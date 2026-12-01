@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { call, operationId } from '../bridge/client';
-import type { TerminalTab } from './TerminalPanel';
+import type { TerminalPanel, TerminalTab } from './TerminalPanel';
 
 type TerminalContext = { server: string; id?: string };
 
@@ -12,6 +12,7 @@ export function useTerminals({
   onVisibility: (visible: boolean) => void;
 }) {
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
+  const [Panel, setPanel] = useState<typeof TerminalPanel | null>(null);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const current = useRef(tabs);
   current.current = tabs;
@@ -32,6 +33,8 @@ export function useTerminals({
     const task = (async () => {
       const operation = operationId();
       try {
+        // Register the output listener before the native terminal can send its first bytes.
+        const { TerminalPanel } = await import('./TerminalPanel');
         if (replace) await call('terminal_close', { id: replace.id });
         const result = await call('terminal_open', {
           operationId: operation,
@@ -56,6 +59,7 @@ export function useTerminals({
           ? current.current.map((entry) => (entry.id === previous.id ? tab : entry))
           : [...current.current, tab];
         setTabs(current.current);
+        setPanel(() => TerminalPanel);
         setSelected((previous) => ({ ...previous, [workspace.server]: result.id }));
       } finally {
         pending.current.delete(key);
@@ -75,6 +79,7 @@ export function useTerminals({
   }, []);
   return {
     tabs,
+    TerminalPanel: Panel,
     selected,
     open,
     reconnect: (tab: TerminalTab) => open({ server: tab.server, id: tab.workspace ?? undefined }, true, tab),

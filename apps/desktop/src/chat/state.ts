@@ -1,6 +1,6 @@
 import type { LocalizableText } from '../i18n';
 import { emptyStatus, type ComposerMode, type SessionStatus, type TurnState } from '../bridge/session';
-import { reduceBatch } from './batch';
+import { composerModeAfterSettings, reduceBatch } from './batch';
 export { reduceBatch, reduceEvent } from './batch';
 import type {
   AsyncQuestion,
@@ -49,6 +49,7 @@ export interface MessageEdit {
   error?: string;
 }
 export interface ChatState {
+  draftReferences?: import('../bridge/session').ComposerReference[];
   goal: Goal | null;
   plan: Plan | null;
   session: Session;
@@ -56,6 +57,7 @@ export interface ChatState {
   settings: Settings;
   models: Model[];
   messages: Message[];
+  mcpProgress: ReadonlyMap<string, string>;
   questions: Question[];
   turn: string | null;
   turns: Record<string, TurnState>;
@@ -83,6 +85,7 @@ export function initialChat(session: Session, server: string, settings: Settings
     settings,
     models,
     messages: [],
+    mcpProgress: new Map(),
     questions: [],
     turn: null,
     turns: {},
@@ -103,26 +106,43 @@ export function initialChat(session: Session, server: string, settings: Settings
 export function applySnapshot(
   chat: ChatState,
   snapshot: SessionSnapshot,
-  usageAtRequest = chat.status.usage,
+  {
+    usage = chat.status.usage,
+    environment = chat.environment,
+    settings = chat.settings,
+  }: {
+    usage?: SessionStatus['usage'];
+    environment?: Environment;
+    settings?: Settings;
+  } = {},
 ): ChatState {
   const discarded = !!snapshot.current_turn && chat.discardedTurns.includes(snapshot.current_turn.id);
   const current = discarded ? null : snapshot.current_turn;
+  const useSnapshotSettings = chat.settings === settings;
+  // A live transition can arrive before an out-of-band snapshot returns.
+  const nextEnvironment = chat.environment === environment ? snapshot.environment : chat.environment;
+  const turn = snapshot.turn && !chat.discardedTurns.includes(snapshot.turn) ? snapshot.turn : null;
   return reduceBatch(
     {
       ...chat,
       goal: snapshot.goal,
       plan: snapshot.plan && !chat.discardedTurns.includes(snapshot.plan.turn) ? snapshot.plan : null,
-      settings: snapshot.settings,
-      environment: snapshot.environment,
+      settings: useSnapshotSettings ? snapshot.settings : chat.settings,
+      composerMode: useSnapshotSettings
+        ? composerModeAfterSettings(snapshot.settings.mode, chat.composerMode)
+        : chat.composerMode,
+      environment: nextEnvironment,
       status: {
         ...snapshot.status,
         usage: discarded
           ? null
-          : chat.status.usage !== usageAtRequest
+          : chat.status.usage !== usage
             ? chat.status.usage
             : (snapshot.status.usage ?? chat.status.usage),
       },
-      turn: snapshot.turn && !chat.discardedTurns.includes(snapshot.turn) ? snapshot.turn : null,
+      turn,
+      mcpProgress:
+        !snapshot.closed && nextEnvironment.status === 'ready' && turn === chat.turn ? chat.mcpProgress : new Map(),
       turns: current ? { ...chat.turns, [current.id]: current } : chat.turns,
       closed: snapshot.closed,
       questions: [],

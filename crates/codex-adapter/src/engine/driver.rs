@@ -39,7 +39,7 @@ pub(super) async fn run(
                 }
             }
             message = stdout.next::<Value>() => {
-                let value = match message {
+                let mut value = match message {
                     Ok(Some(value)) => value,
                     Ok(None) => break,
                     Err(error) => { failure = Some(protocol_failure("read", &error)); break; },
@@ -51,7 +51,7 @@ pub(super) async fn run(
                     trace.response(id, value.get("result"));
                     if let Some(answer) = pending.remove(&id) {
                         let result = match (value.get("result"), value.get("error")) {
-                            (Some(result), None) => Ok(result.clone()),
+                            (Some(_), None) => Ok(value["result"].take()),
                             (None, Some(error)) => {
                                 let message = error["message"].as_str().unwrap_or("Codex rejected the operation").to_owned();
                                 let message:String=message.chars().filter(|c|!c.is_control()).take(1000).collect();

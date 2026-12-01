@@ -1,12 +1,18 @@
+mod binding;
+mod read;
+
+pub use binding::FileServerBinding;
+
 use super::ServerService;
 use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
 use remote_codex_protocol::{
-    DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
-    WORKSPACE_REMOVE_RECURSIVE_CAPABILITY, WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY,
-    transfer::RootIdentity,
+    DirectoryPage, FileRequest, Request, WORKSPACE_GIT_CAPABILITY,
+    WORKSPACE_GIT_WORKTREE_CAPABILITY, WORKSPACE_REMOVE_RECURSIVE_CAPABILITY,
+    WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY, transfer::RootIdentity,
 };
 pub use remote_codex_protocol::{
-    FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, RemoveTreeResult, TextSearchPage,
+    FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, GitWorktreeResult,
+    RemoveTreeResult, TextSearchPage,
 };
 use std::sync::{
     Arc,
@@ -73,21 +79,46 @@ struct FileOwner {
     root: Option<RootIdentity>,
     lock: WorkspaceLock,
     closed: AtomicBool,
+    stream_workspace_text: AtomicBool,
     operations: tokio::sync::RwLock<()>,
 }
 impl ServerService {
     pub async fn files(&self, server: &str, path: &str) -> Result<FileHandle> {
         FileHandle::open(&self.client, server, path).await
     }
+
+    pub async fn bound_files(
+        &self,
+        server: &str,
+        path: &str,
+        binding: &FileServerBinding,
+    ) -> Result<FileHandle> {
+        FileHandle::open_with_binding(&self.client, server, path, Some(binding)).await
+    }
 }
 impl FileHandle {
     pub(super) async fn open(client: &super::Client, server: &str, path: &str) -> Result<Self> {
+        Self::open_with_binding(client, server, path, None).await
+    }
+
+    async fn open_with_binding(
+        client: &super::Client,
+        server: &str,
+        path: &str,
+        binding: Option<&FileServerBinding>,
+    ) -> Result<Self> {
         let state = &client.0;
         state.ensure_open()?;
-        let record = state.store.find_connection(server).await?;
-        let remote = state.connect(record).await?;
-        if !remote
-            .identity
+        let record = match binding {
+            Some(binding) => binding.record(state, server).await?,
+            None => state.store.find_connection(server).await?,
+        };
+        let (remote, hello) = state.connect_with_file_binding(record, binding).await?;
+        if let Some(binding) = binding {
+            // The saved endpoint may have changed while establishing the connection.
+            binding.record(state, server).await?;
+        }
+        if !hello
             .capabilities
             .iter()
             .any(|v| v == remote_codex_protocol::WORKSPACE_FILES_CAPABILITY)
@@ -107,6 +138,7 @@ impl FileHandle {
             .to_owned();
         let root = serde_json::from_value(result["root"].clone())?;
         let lock = WorkspaceLock::acquire(&state.directory, &remote.server.id, Some(&path), false)?;
+        let stream_workspace_text = AtomicBool::new(read::supports_stream(&hello));
         Ok(Self(Arc::new(FileOwner {
             directory: state.directory.clone(),
             remote,
@@ -114,6 +146,7 @@ impl FileHandle {
             root,
             lock,
             closed: AtomicBool::new(false),
+            stream_workspace_text,
             operations: tokio::sync::RwLock::new(()),
         })))
     }
@@ -125,6 +158,9 @@ impl FileHandle {
     }
     pub fn hostname(&self) -> Option<&str> {
         self.0.remote.identity.hostname.as_deref()
+    }
+    pub(super) fn remote_identity(&self) -> &str {
+        &self.0.remote.identity.identity
     }
     pub fn server_id(&self) -> &str {
         &self.0.remote.server.id
@@ -142,47 +178,6 @@ impl FileHandle {
         Ok(serde_json::from_value(
             self.call(FileRequest::List { path: path.into() }).await?,
         )?)
-    }
-    pub async fn read(&self, path: &str) -> Result<TextFile> {
-        let _guard = self.operation_lock().await?;
-        let mut bytes = Vec::new();
-        let mut revision = None;
-        loop {
-            let chunk: FileChunk = serde_json::from_value(
-                self.call(FileRequest::Read {
-                    path: path.into(),
-                    offset: bytes.len() as u64,
-                    revision: revision.clone(),
-                })
-                .await?,
-            )?;
-            if chunk.length > remote_codex_protocol::MAX_TEXT_FILE as u64
-                || chunk.bytes.len() > remote_codex_protocol::FILE_CHUNK
-                || (chunk.bytes.is_empty() && bytes.len() as u64 != chunk.length)
-            {
-                return Err(ClientError::RemoteResponse);
-            }
-            revision = Some(chunk.revision);
-            bytes.extend(chunk.bytes);
-            if bytes.len() as u64 == chunk.length {
-                break;
-            }
-            if bytes.len() as u64 > chunk.length {
-                return Err(ClientError::RemoteResponse);
-            }
-        }
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ClientError::Argument("The editor supports UTF-8 text files."))?;
-        if text.contains('\0') {
-            return Err(ClientError::Argument(
-                "Binary files cannot be opened in the text editor.",
-            ));
-        }
-        Ok(TextFile {
-            path: path.into(),
-            text,
-            revision: revision.ok_or(ClientError::RemoteResponse)?,
-        })
     }
     pub async fn read_tail(
         &self,
@@ -359,6 +354,17 @@ impl FileHandle {
         )
         .await
     }
+    pub async fn git_worktree_add(
+        &self,
+        parent: String,
+        name: String,
+    ) -> Result<GitWorktreeResult> {
+        self.capability_call(
+            WORKSPACE_GIT_WORKTREE_CAPABILITY,
+            FileRequest::GitWorktreeAdd { parent, name },
+        )
+        .await
+    }
     pub async fn remove_tree(
         &self,
         path: String,
@@ -421,13 +427,23 @@ impl FileHandle {
         self.ensure_open()?;
         Ok((activity, guard))
     }
-    async fn call(&self, operation: FileRequest) -> Result<serde_json::Value> {
-        if self.0.closed.load(Ordering::Acquire) {
+    async fn recover(&self) -> Result<remote_codex_protocol::Hello> {
+        let hello = if self.0.closed.load(Ordering::Acquire) {
             // Draining accepted work must not open a fresh authentication prompt.
-            self.0.remote.recover_silent().await?;
+            self.0.remote.recover_silent().await
         } else {
-            self.0.remote.recover(false).await?;
-        }
+            self.0.remote.recover(false).await
+        }?;
+        self.0
+            .stream_workspace_text
+            .store(read::supports_stream(&hello), Ordering::Relaxed);
+        Ok(hello)
+    }
+    async fn call(&self, operation: FileRequest) -> Result<serde_json::Value> {
+        self.recover().await?;
+        self.call_file(operation).await
+    }
+    async fn call_file(&self, operation: FileRequest) -> Result<serde_json::Value> {
         self.0
             .remote
             .call(Request::WorkspaceFiles {

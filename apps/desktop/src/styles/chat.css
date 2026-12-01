@@ -134,6 +134,26 @@
 .question .actions {
   margin-top: 12px;
 }
+.permission-request-details {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 12px 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.permission-request-details dt {
+  color: var(--muted);
+}
+.permission-request-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.permission-request-details ul {
+  padding-inline-start: 16px;
+  margin: 0;
+}
 .environment-alert {
   display: flex;
   gap: 8px;

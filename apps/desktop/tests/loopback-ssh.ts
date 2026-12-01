@@ -35,9 +35,9 @@ async function stop(child?: ChildProcess) {
   }
 }
 
-export async function loopbackSsh(run: string) {
+export async function loopbackSsh(run: string, workspacePath?: string) {
   const root = path.join(run, 'fixture-ssh');
-  const workspace = path.join(root, 'workspace');
+  const workspace = workspacePath ?? path.join(root, 'workspace');
   const serviceState = path.join(root, 'service');
   const remoteHome = path.join(root, 'home');
   const codexHome = path.join(root, 'codex');

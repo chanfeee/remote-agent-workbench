@@ -15,10 +15,8 @@ impl Store {
         response: &Value,
     ) -> Result<bool> {
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot collect execution response")?;
+            .begin_ledger_write("cannot collect execution response")
+            .await?;
         let mut changed = false;
         if let Some(job) = job {
             let state = if response.get("error").is_some() {
@@ -47,12 +45,11 @@ impl Store {
         channel: &str,
         known: Option<&str>,
         value: &Value,
+        changes: Option<Value>,
     ) -> Result<()> {
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot collect process exit")?;
+            .begin_ledger_write("cannot collect process exit")
+            .await?;
         if let Some(process) = value.pointer("/params/processId").and_then(Value::as_str) {
             let found;
             let job = match known {
@@ -72,7 +69,11 @@ impl Store {
                 update_job(&mut *tx, job, state, code).await?;
             }
         }
-        append_events(&mut tx, channel, std::slice::from_ref(value)).await?;
+        if let Some(changes) = changes {
+            append_events(&mut tx, channel, &[changes, value.clone()]).await?;
+        } else {
+            append_events(&mut tx, channel, std::slice::from_ref(value)).await?;
+        }
         tx.commit()
             .await
             .checked("STORAGE_ERROR", "cannot commit process exit")
@@ -85,10 +86,8 @@ impl Store {
         jobs: &HashMap<String, String>,
     ) -> Result<()> {
         let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .checked("STORAGE_ERROR", "cannot collect process output")?;
+            .begin_ledger_write("cannot collect process output")
+            .await?;
         for value in values {
             let params = &value["params"];
             if let Some(process) = params["processId"].as_str() {

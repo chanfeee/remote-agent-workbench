@@ -41,6 +41,12 @@ button.tool-heading:hover {
 .tool[data-status='inProgress'] .tool-status {
   animation: pulse 1.5s ease-in-out infinite;
 }
+.tool-progress {
+  margin: 0 8px 6px 29px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .tool-chevron {
   grid-column: 4;
   transition: transform 120ms ease;
@@ -74,6 +80,12 @@ button.tool-heading:hover {
   font-size: 11px;
   line-height: 1.6;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tool-read-files {
+  margin: 0;
+  padding-inline-start: 20px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
 .tool-links {
@@ -116,4 +128,14 @@ button.tool-heading:hover {
   justify-content: flex-start;
   overflow-wrap: anywhere;
   text-align: left;
+}
+.tool-changes {
+  display: grid;
+  gap: 3px;
+  margin: 4px 8px 8px;
+}
+.tool-changes .diff-link {
+  min-height: 30px;
+  padding: 5px 8px;
+  color: var(--text);
 }

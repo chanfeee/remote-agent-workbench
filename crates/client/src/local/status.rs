@@ -72,6 +72,9 @@ pub(super) async fn monitor(
             state: state.clone(),
         });
         match &state {
+            EnvironmentState::Disconnected => {
+                runtime.announce("Remote execution manually disconnected.");
+            }
             EnvironmentState::Reconnecting {
                 attempt,
                 max_attempts,
@@ -92,8 +95,13 @@ pub(super) async fn monitor(
                     } else {
                         String::new()
                     };
+                    let prefix = if previous == EnvironmentState::Disconnected {
+                        ""
+                    } else {
+                        "Connection lost. "
+                    };
                     runtime.announce(&format!(
-                        "Connection lost. Reconnecting · attempt {attempt}/{max_attempts}{delay}"
+                        "{prefix}Reconnecting · attempt {attempt}/{max_attempts}{delay}"
                     ));
                 }
             }

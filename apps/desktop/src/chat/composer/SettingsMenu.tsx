@@ -6,6 +6,7 @@ import type { ComposerMode, SessionAction } from '../../bridge/session';
 import { Modal } from '../../ui/controls';
 import { permissionLabel } from '../permissions';
 import type { ComposerState } from './model';
+import { fastServiceTier, nonFastServiceTier } from '../commands';
 export type SettingsMenuName = 'mode' | 'model' | 'permissions';
 const modeLabels = { code: 'Code', plan: 'Plan', goal: 'Goal' } as const;
 export function SettingsMenu({
@@ -29,7 +30,9 @@ export function SettingsMenu({
   const [customVisible, setCustomVisible] = useState(false);
   const permission = permissionLabel(chat.settings);
   const model = chat.models.find((m) => m.id === chat.settings.model);
-  const fast = chat.settings.service_tier === 'priority';
+  const fastTier = fastServiceTier(model);
+  const fast = Boolean(fastTier && (chat.settings.service_tier ?? model?.default_service_tier) === fastTier.id);
+  const nonFastTier = nonFastServiceTier(model, fastTier);
   const modelLabel = [
     model?.name ?? chat.settings.model ?? t('Model unavailable'),
     chat.settings.effort && translate(locale, chat.settings.effort),
@@ -208,16 +211,19 @@ export function SettingsMenu({
               </button>
             ))}
           </div>
-          <button
-            className="composer-choice"
-            aria-pressed={fast}
-            disabled={disabled}
-            onClick={() => closeAfter(settings({ service_tier: fast ? null : 'priority' }))}
-          >
-            <Zap size={14} />
-            <span>{t('Fast')}</span>
-            {fast && <Check size={14} />}
-          </button>
+          {fastTier && (
+            <button
+              className="composer-choice"
+              aria-pressed={fast}
+              disabled={disabled || (fast && nonFastTier === undefined)}
+              title={fast && nonFastTier === undefined ? t('This model only offers the Fast service tier.') : undefined}
+              onClick={() => closeAfter(settings({ service_tier: fast ? nonFastTier! : fastTier.id }))}
+            >
+              <Zap size={14} />
+              <span>{t('Fast')}</span>
+              {fast && <Check size={14} />}
+            </button>
+          )}
         </>,
       )}
       {options(

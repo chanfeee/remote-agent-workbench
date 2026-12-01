@@ -250,18 +250,36 @@ async fn ensure_surfaces_the_fault_from_a_failing_serve_startup() -> TestResult 
         return Err("expected ensure to report a startup fault".into());
     };
     assert_eq!(error.code, "SERVICE_UPDATE_BUSY");
-    assert_eq!(
-        error.message,
-        "another node is still running a legacy service on this shared installation; stop it before upgrading"
-    );
+    let cause = "another node is still running a legacy service on this shared installation; stop it before upgrading";
+    assert_eq!(error.message.lines().next(), Some(cause));
+    assert!(error.message.contains("serve: exit status: 7"));
     let contents = std::fs::read_to_string(log)?;
     let new = contents
         .strip_prefix(&old)
         .ok_or("service log history was overwritten")?;
-    assert!(new.contains(&format!(
-        "remote-codex-server: {} [{}]",
-        error.message, error.code
-    )));
+    let logs = root.join("startup-logs");
+    let mut attempts = std::fs::read_dir(&logs)?;
+    let attempt = attempts.next().ok_or("missing per-attempt log")??.path();
+    assert!(attempts.next().is_none());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(logs)?.permissions().mode() & 0o777, 0o700);
+    assert_eq!(
+        std::fs::metadata(&attempt)?.permissions().mode() & 0o777,
+        0o600
+    );
+    let location = format!("Startup log on the SSH host: {attempt:?}.");
+    assert!(error.message.contains(&location));
+    assert!(new.contains(&location));
+    let attempt_contents = std::fs::read_to_string(attempt)?;
+    let record = attempt_contents
+        .lines()
+        .find_map(|line| line.strip_prefix("remote-codex-server startup "))
+        .and_then(|line| line.split_once(": "))
+        .ok_or("service child did not append its startup fault")?;
+    uuid::Uuid::parse_str(record.0)?;
+    let logged: Fault = serde_json::from_str(record.1)?;
+    assert_eq!(logged.code, error.code);
+    assert_eq!(logged.message, cause);
     std::fs::remove_file(paths::host_lock(&paths::socket(root)?))?;
     Ok(())
 }
@@ -306,8 +324,14 @@ async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
     .execute(&mut db)
     .await?;
 
-    let installation::Preparation::Waiting(activity) =
-        installation::prepare(root.path(), &socket, "replacement-build").await?
+    let log_unavailable = || Err(Fault::new("FIXTURE_NO_LOG", "no private log available"));
+    let installation::Preparation::Waiting(activity) = installation::prepare_with_startup_check(
+        root.path(),
+        &socket,
+        "replacement-build",
+        log_unavailable,
+    )
+    .await?
     else {
         return Err("a starting job without a live channel must block replacement".into());
     };
@@ -319,6 +343,26 @@ async fn idle_wal_service_is_replaced_under_dotfile() -> TestResult {
         .execute(&mut db)
         .await?;
     db.close().await?;
+
+    let rejected = installation::prepare_with_startup_check(
+        root.path(),
+        &socket,
+        "replacement-build",
+        log_unavailable,
+    )
+    .await;
+    assert!(matches!(rejected, Err(error) if error.code == "FIXTURE_NO_LOG"));
+    use sha2::{Digest, Sha256};
+    let old_build = format!(
+        "{:x}",
+        Sha256::digest(std::fs::read(env!("CARGO_BIN_EXE_remote-codex-server"))?)
+    );
+    assert!(matches!(
+        installation::prepare_with_startup_check(root.path(), &socket, &old_build, log_unavailable)
+            .await?,
+        installation::Preparation::Ready
+    ));
+    assert!(old.try_wait()?.is_none());
 
     let (preserved, exit) =
         expect_replacement(root.path(), &socket, "replacement-build", &mut old).await?;

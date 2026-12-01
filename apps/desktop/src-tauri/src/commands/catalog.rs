@@ -35,11 +35,21 @@ pub(crate) async fn attach(
         let preferences = super::window::load_preferences(&window)?;
         let local_extensions =
             super::window::preferences_root(&window)?.join("local-extensions.json");
+        let file_server_binding = match state
+            .startup_targets
+            .lock()
+            .map_err(|_| unavailable())?
+            .get(window.label())
+        {
+            Some(target) => target.file_server_binding()?,
+            None => None,
+        };
         let context = Arc::new(
             WindowState::new(
                 channel,
                 preferences.codex_program.map(Into::into),
                 local_extensions,
+                file_server_binding,
             )
             .await?,
         );
@@ -149,6 +159,7 @@ pub(crate) async fn server_trust_identity(
         close_server_files(&windows, &name).await?;
         synchronize_server_caches(&windows, None, &server.id, None).await?;
         state.broadcast(Event::ServerInvalidated {
+            server_id: server.id,
             server: name.clone(),
             next_name: Some(name.clone()),
             endpoint_changed: true,
@@ -183,6 +194,7 @@ pub(crate) async fn server_update(
     )
     .await?;
     state.broadcast(Event::ServerInvalidated {
+        server_id: server.id.clone(),
         server: name,
         next_name: Some(server.name.clone()),
         endpoint_changed,
@@ -204,6 +216,7 @@ pub(crate) async fn server_remove(
     servers.remove(&name).await?;
     synchronize_server_caches(&windows, Some(&context), &server.id, None).await?;
     state.broadcast(Event::ServerInvalidated {
+        server_id: server.id,
         server: name,
         next_name: None,
         endpoint_changed: true,
@@ -258,14 +271,19 @@ pub(crate) async fn server_config(
 ) -> Result<remote_codex_client::config::ConfigReport> {
     let context = state.window(&window)?;
     if let Some(updates) = updates {
-        context
+        let report = context
             .client
             .config()
-            .set_many(&name, &updates, revision.ok_or_else(unavailable)?)
+            .set_many_deferred(&name, &updates, revision.ok_or_else(unavailable)?)
             .await?;
         state.changed();
+        return Ok(report);
     }
-    Ok(context.client.config().list(&name, false).await?)
+    Ok(context
+        .client
+        .config()
+        .list_with_reconciliation(&name)
+        .await?)
 }
 #[tauri::command]
 pub(crate) async fn workspace_open(

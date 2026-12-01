@@ -1,3 +1,4 @@
+mod configuration;
 mod execution;
 mod jobs;
 pub(crate) mod preflight;
@@ -62,6 +63,7 @@ fn cluster_filesystem(_root: &Path) -> bool {
 #[derive(Clone)]
 pub struct Store {
     pub(crate) pool: SqlitePool,
+    dotfile_locking: bool,
     pub identity: String,
     pub instance: String,
     pub boot_id: String,
@@ -101,15 +103,18 @@ impl Store {
             .filename(&path)
             .synchronous(SqliteSynchronous::Full)
             .foreign_keys(true);
-        let (pool, mut tx) = if is_cluster_fs {
-            preflight::begin_delete(options, &path, true).await?
+        let ((pool, mut tx), dotfile_locking) = if is_cluster_fs {
+            (preflight::begin_delete(options, &path, true).await?, true)
         } else {
             match begin_database(options.clone(), SqliteJournalMode::Wal, 4).await {
-                Ok(Some(database)) => database,
-                Ok(None) => preflight::begin_delete(options, &path, false).await?,
+                Ok(Some(database)) => (database, false),
+                Ok(None) => (preflight::begin_delete(options, &path, false).await?, false),
                 Err(error) if wal_unavailable(&error) => {
                     let _legacy_lock = preflight::guard_legacy_wal(root, &path, &file)?;
-                    preflight::begin_delete(options.vfs(DOTFILE_VFS), &path, true).await?
+                    (
+                        preflight::begin_delete(options.vfs(DOTFILE_VFS), &path, true).await?,
+                        true,
+                    )
                 }
                 Err(error) => return Err(preflight::database_start_error(&path, error)),
             }
@@ -198,41 +203,12 @@ impl Store {
         };
         Ok(Self {
             pool,
+            dotfile_locking,
             identity,
             instance: uuid::Uuid::new_v4().to_string(),
             boot_id,
             host_id,
         })
-    }
-
-    pub async fn save_config(&self, profile: &str, config: &RemoteConfig) -> Result<()> {
-        let encoded = serde_json::to_string(config)
-            .checked("INVALID_CONFIG", "invalid remote configuration")?;
-        let changed = sqlx::query("INSERT INTO profiles(id,config,revision) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET config=excluded.config,revision=excluded.revision WHERE excluded.revision>profiles.revision OR (excluded.revision=profiles.revision AND excluded.config=profiles.config)")
-            .bind(profile).bind(encoded).bind(config.revision).execute(&self.pool).await
-            .map_err(|error| storage_error("cannot persist remote configuration", error))?;
-        if changed.rows_affected() != 1 {
-            return Err(Fault::new(
-                "REVISION_CONFLICT",
-                "configuration revision is stale or conflicts with saved values",
-            ));
-        }
-        Ok(())
-    }
-
-    pub async fn config(&self, profile: &str) -> Result<RemoteConfig> {
-        let encoded: Option<String> = sqlx::query_scalar("SELECT config FROM profiles WHERE id=?")
-            .bind(profile)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|error| storage_error("cannot read remote configuration", error))?;
-        serde_json::from_str(&encoded.ok_or_else(|| {
-            Fault::new(
-                "CONFIG_REQUIRED",
-                "server configuration must be synchronized",
-            )
-        })?)
-        .checked("INVALID_CONFIG", "invalid saved remote configuration")
     }
 
     pub async fn begin_operation(

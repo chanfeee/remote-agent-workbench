@@ -31,12 +31,10 @@ vi.mock(import('../../src/bridge/client'), async (original) => ({
   onFileDrag: async () => () => {},
 }));
 
-let current: Catalog;
-let currentUpdate: UpdateSnapshot;
+let current: Catalog, currentUpdate: UpdateSnapshot, seq: number;
 const openSession = vi.fn();
 const confirmTrust = vi.fn();
 const readHistory = vi.fn();
-let seq: number;
 
 beforeEach(() => {
   current = fixturesCatalog;
@@ -92,6 +90,7 @@ beforeEach(() => {
         case 'workspace_close':
           return undefined;
         default:
+          if (command === 'host_catalog') return { commands: [], environments: [], projects: [] };
           throw new Error('Unexpected mock bridge command: ' + command);
       }
     });
@@ -307,7 +306,7 @@ it('opens file changes in the resizable editor sidebar and preserves the convers
       changes: [{ path: 'src/fixture.rs', diff: '@@ -1 +1 @@\n-before\n+after' }],
     },
   });
-  await page.getByRole('button', { name: /^Fixture changes/ }).click();
+  await expect.element(page.getByRole('button', { name: /^Fixture changes/ })).not.toBeInTheDocument();
   await page.getByRole('button', { name: 'src/fixture.rs' }).click();
   const sidebar = page.getByRole('complementary', { name: 'Editor sidebar' });
   await expect.element(sidebar.getByRole('region', { name: 'File changes' })).toBeVisible();
@@ -337,7 +336,7 @@ it('trusts the new server identity before retrying and activates the composer wh
   const trusted = bridge.invoke.mock.calls.find(([command]) => command === 'server_trust_identity');
   expect(trusted?.[1].name).toBe(server.name);
   const commands = bridge.invoke.mock.calls.map(([command]) => command);
-  expect(commands.join(' ')).toContain('session_open server_trust_identity catalog workspace_open session_open');
+  expect(commands.join(' ')).toMatch(/session_open .*server_trust_identity .*catalog .*workspace_open .*session_open/);
   expect(bridge.invoke).toHaveBeenCalledWith('session_history', { id: 'saved-session', cursor: null });
   await expect.element(page.getByText('Loading history…', { exact: true })).toBeVisible();
   await expect.element(page.getByText('What would you like to work on?')).not.toBeInTheDocument();
@@ -450,20 +449,21 @@ it('cancels the pending session open and leaves it available for a new attempt',
 it('keeps streamed replies in their conversation through a simulated reconnect', async () => {
   await openSavedSession();
   const input = page.getByRole('textbox', { name: 'Message Codex' });
-  const environment = (state: typeof opened.snapshot.environment) =>
-    emitSession({ type: 'environment_changed', state });
+  const outage = { status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 } as const;
   const message = (text: string, complete: boolean, id = opened.session.id) =>
     emitSession({ type: 'message', item_id: 'stream', turn_id: 'fixture-turn', phase: null, text, complete }, id);
   await input.fill('Draft during reconnect');
-  environment({ status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 1000 });
-  await expect.element(page.getByLabelText('Workspace status').getByText(/^Reconnecting · attempt 1/)).toBeVisible();
+  emitSession({ type: 'environment_changed', state: outage });
+  const status = page.getByLabelText('Workspace status').getByRole('status');
   message('Fixture partial reply', false);
   message('Reply from another session', true, 'other-session');
   await expect.element(page.getByText('Fixture partial reply', { exact: true })).toBeVisible();
-  environment({ status: 'ready' });
+  const reconnecting = 'Reconnecting to remote execution environment · attempt 1/3 · retry in 1s';
+  await expect.element(status).toHaveTextContent(reconnecting);
+  emitSession({ type: 'environment_changed', state: { status: 'ready' } });
   emit({ kind: 'notice', message: 'Fixture action failed' });
   await expect.element(page.getByRole('alert').getByText('Fixture action failed')).toBeVisible();
-  await expect.element(page.getByLabelText('Workspace status').getByText('Ready', { exact: true })).toBeVisible();
+  await expect.element(status).toHaveTextContent('Ready');
   message('Fixture completed reply', true);
   await expect.element(page.getByText('Fixture completed reply', { exact: true })).toBeVisible();
   await expect.element(page.getByText('Reply from another session')).not.toBeInTheDocument();

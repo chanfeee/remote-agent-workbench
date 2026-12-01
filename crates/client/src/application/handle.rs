@@ -1,5 +1,7 @@
 use crate::{Result, local::LocalRuntime};
-use remote_codex_core::session::{ApprovalDecision, Session, SessionEvent, SessionSettings};
+use remote_codex_core::session::{
+    ApprovalDecision, ReviewTarget, Session, SessionEvent, SessionSettings,
+};
 use std::{ffi::OsString, sync::Arc};
 use tokio::sync::{broadcast, watch};
 
@@ -31,6 +33,9 @@ impl SessionHandle {
     }
     pub async fn models(&self) -> Result<Vec<super::ModelOption>> {
         self.runtime.models().await
+    }
+    pub async fn memory(&self, enabled: Option<bool>) -> Result<bool> {
+        self.runtime.memory(enabled).await
     }
     pub async fn mcp_status(&self) -> Result<Vec<super::McpStatus>> {
         self.runtime.mcp_status().await
@@ -65,6 +70,13 @@ impl SessionHandle {
     pub fn retry(&self) {
         self.runtime.retry();
     }
+    /// Detach this session's execution channel until its owner reconnects it.
+    pub async fn disconnect(&self) -> Result<()> {
+        self.runtime.disconnect().await
+    }
+    pub fn reconnect(&self) -> Result<()> {
+        self.runtime.reconnect()
+    }
     /// Invoke only while the frontend owns a safe interactive authentication surface.
     pub async fn authenticate(&self) -> Result<()> {
         self.runtime.authenticate().await
@@ -75,11 +87,38 @@ impl SessionHandle {
         client_id: String,
         expected_turn: Option<String>,
     ) -> Result<super::Submission> {
-        self.runtime.message(text, client_id, expected_turn).await
+        self.message_with_references(text, client_id, expected_turn, Vec::new())
+            .await
+    }
+    pub async fn message_with_references(
+        &self,
+        text: String,
+        client_id: String,
+        expected_turn: Option<String>,
+        references: Vec<super::ComposerReference>,
+    ) -> Result<super::Submission> {
+        self.runtime
+            .message(text, client_id, expected_turn, references)
+            .await
+    }
+    pub async fn composer_catalog(
+        &self,
+        kind: super::CatalogKind,
+    ) -> Result<super::ComposerCatalog> {
+        self.runtime.composer_catalog(kind).await
     }
 
     pub async fn revert(&self, before_turn: &str) -> Result<super::RevertedSession> {
         self.runtime.revert(before_turn).await
+    }
+
+    pub async fn side(&self) -> Result<Self> {
+        let runtime = self.runtime.side().await?;
+        Ok(Self::new(
+            runtime,
+            self.program.clone(),
+            self.client.clone(),
+        ))
     }
 
     pub async fn fork(&self) -> Result<Self> {
@@ -113,8 +152,20 @@ impl SessionHandle {
     pub fn approve(&self, request_id: &str, decision: ApprovalDecision) -> Result<()> {
         self.runtime.approve(request_id, decision)
     }
+    pub fn denied_actions(&self) -> Result<Vec<super::GuardianDeniedAction>> {
+        self.runtime.denied_actions()
+    }
+    pub async fn approve_denied_action(&self, review_id: &str) -> Result<()> {
+        self.runtime.approve_denied_action(review_id).await
+    }
     pub async fn interrupt(&self, turn_id: &str) -> Result<()> {
         self.runtime.interrupt(turn_id).await
+    }
+    pub async fn compact(&self) -> Result<()> {
+        self.runtime.compact().await
+    }
+    pub async fn review(&self, target: ReviewTarget) -> Result<()> {
+        self.runtime.review(target).await
     }
     pub async fn close(&self) {
         self.runtime.shutdown().await;

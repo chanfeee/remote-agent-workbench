@@ -32,6 +32,20 @@
   border-bottom: 1px solid var(--border);
   background: var(--canvas);
 }
+.editor-file-path {
+  flex: 0 0 auto;
+  max-height: 5em;
+  overflow: auto;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
 .editor-tabs {
   display: flex;
   align-items: center;

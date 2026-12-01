@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an improvement to RAW.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to accomplish?
+      description: Describe your workflow and where it gets stuck or takes extra steps.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested behavior
+      description: Describe how you would like RAW to help.
+    validations:
+      required: true

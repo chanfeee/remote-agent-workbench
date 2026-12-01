@@ -1,6 +1,6 @@
 import type { HistoryPage } from '../bridge/types';
 import type { ChatState, Message } from './state';
-import { mergeTool } from './toolState';
+import { isRunningMcpTool, mergeTool } from './toolState';
 
 function historyMessages(page: HistoryPage): Message[] {
   return [...page.turns]
@@ -81,8 +81,17 @@ export function mergeHistory(
     }
     previous = item;
   }
+  let mcpProgress: Map<string, string> | undefined;
+  if (chat.mcpProgress.size) {
+    for (const item of history) {
+      if (item.turn === chat.turn && (item.complete || !isRunningMcpTool(item.tool)) && chat.mcpProgress.has(item.id)) {
+        (mcpProgress ??= new Map(chat.mcpProgress)).delete(item.id);
+      }
+    }
+  }
   return {
     ...chat,
+    mcpProgress: mcpProgress ?? chat.mcpProgress,
     session:
       !older && chat.session === sessionAtRequest && page.session.updated_at >= chat.session.updated_at
         ? page.session
@@ -108,6 +117,7 @@ export function replaceHistory(chat: ChatState, page: HistoryPage, removed: stri
       ...chat,
       session: page.session,
       messages: [],
+      mcpProgress: new Map(),
       turns: {},
       turn: null,
       plan: null,

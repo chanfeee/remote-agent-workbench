@@ -1,6 +1,16 @@
 export const app = {
   Settings: '设置',
   'Dismiss error': '关闭错误提示',
+  'Dismiss notice': '关闭通知',
+  'Server settings saved locally. Remote synchronization is pending.': '服务器设置已保存到本机，正在等待远程同步。',
+  'Server settings applied remotely.': '远程服务器已应用设置。',
+  'Server settings were saved locally, but the remote configuration revision conflicts with them.':
+    '服务器设置已保存到本机，但与远程配置版本冲突。',
+  'Server settings were saved locally. Remote synchronization could not complete.':
+    '服务器设置已保存到本机，远程同步未能完成。',
+  'Server settings were saved locally. Remote application could not be confirmed.':
+    '服务器设置已保存到本机，无法确认远程应用结果。',
+  'Revision {revision}': '版本 {revision}',
   'Conversation heading': '会话标题',
   'RAW version': 'RAW 版本',
   'Resize editor': '调整编辑器大小',
@@ -30,6 +40,9 @@ export const app = {
   'Restart to use v{version}': '重启以使用 v{version}',
   'Loading app version…': '正在加载应用版本…',
   'The file connection changed while opening.': '打开文件时连接发生了变化。',
+  "The file's server changed while opening. Open the file again from its current server.":
+    '打开文件时服务器发生了变化。请从当前服务器重新打开文件。',
+  'The file window is missing its source connection.': '文件窗口缺少源连接。',
   'File could not be opened.': '无法打开文件。',
   'Add server': '添加服务器',
   'New session': '新建会话',
@@ -87,15 +100,33 @@ export const app = {
   'Opening local session and MCP servers': '正在打开本地会话并启动 MCP 服务器',
   Uploading: '正在上传',
   Downloading: '正在下载',
+  'Loading preview': '正在加载预览',
   'Connecting…': '正在连接…',
   'Attention required': '需要处理',
   'Starting…': '正在启动…',
   'Session closed': '会话已关闭',
+  'Manually disconnected': '已手动断开',
+  'Disconnect session': '断开会话连接',
+  'Reconnect session': '重新连接会话',
+  'Disconnect this session?': '断开此会话？',
+  'Disconnect remote execution for this session? Running remote commands may be interrupted. This chat, history, and draft will stay open.':
+    '断开此会话的远程执行连接？正在运行的远程命令可能会中断。此聊天、历史记录和草稿仍会保留。',
   Ready: '就绪',
-  'Reconnecting · attempt {attempt}/{max}': '正在重新连接 · 第 {attempt}/{max} 次尝试',
-  'Reconnecting · attempt {attempt}/{max} · retry in 5s': '正在重新连接 · 第 {attempt}/{max} 次尝试 · 5 秒后重试',
+  'Reconnecting to remote execution environment · attempt {attempt}/{max}':
+    '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试',
+  'Reconnecting to remote execution environment · attempt {attempt}/{max} · retry in {seconds}s':
+    '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试 · {seconds} 秒后重试',
   'Restoring execution environment…': '正在恢复执行环境…',
   'Connection requires attention': '连接需要处理',
+  'The execution belongs to a different cluster node. Check Jobs. Retry uses the configured SSH alias to reconnect to the original execution.':
+    '此执行属于集群中的另一节点。请查看「任务」。点击「重试」会使用已配置的 SSH 别名重新连接原执行。',
+  'The execution is still running, but earlier events are no longer available. Check Jobs and its output before reopening the conversation. Retry checks the original execution.':
+    '执行仍在运行，但较早的事件已无法获取。重新打开会话前，请检查「任务」及其输出。点击「重试」会检查原执行。',
+  'The local connection closed before the original execution could be reattached. Check Jobs and its output before reopening this conversation.':
+    '尚未接回原执行，本地连接已关闭。重新打开此会话前，请检查「任务」及其输出。',
+  'Original node: {node}': '原执行节点：{node}',
+  'Connected node: {node}': '当前连接节点：{node}',
+  'Connection check: {detail}': '连接检查：{detail}',
   Disconnected: '连接已断开',
   'Workspace open': '工作区已打开',
   'Server files open': '服务器文件已打开',

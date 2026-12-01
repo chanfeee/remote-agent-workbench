@@ -44,7 +44,7 @@ async fn sandboxed_execution_requires_exact_approval_and_replays_once() -> TestR
         assert!(!workspace.join("count").exists());
         let grant=CommandApproval {id:uuid::Uuid::new_v4().to_string(),channel:channel.clone(),thread:"thread".into(),turn:"turn".into(),item:"item".into(),argv,cwd};
         let message=json!({"id":1,"method":"process/start","params":params});
-        let frame=Frame::Execute {operation:grant.id.clone(),message:message.clone(),approval:Some(Box::new(grant.clone())),permissions:None};
+        let frame=Frame::Execute {operation:grant.id.clone(),message:message.clone(),replay:false,approval:Some(Box::new(grant.clone())),permissions:None};
         codec::write(&mut peer.writer,&frame).await?;
         peer.response().await?;
         let cursor=peer.detach().await?;
@@ -53,7 +53,7 @@ async fn sandboxed_execution_requires_exact_approval_and_replays_once() -> TestR
         codec::write(&mut peer.writer,&frame).await?;
         peer.response().await?;
         assert_eq!(tokio::fs::read_to_string(workspace.join("count")).await?,"once");
-        codec::write(&mut peer.writer,&Frame::Execute {operation:uuid::Uuid::new_v4().to_string(),message,approval:Some(Box::new(grant)),permissions:None}).await?;
+        codec::write(&mut peer.writer,&Frame::Execute {operation:uuid::Uuid::new_v4().to_string(),message,replay:false,approval:Some(Box::new(grant)),permissions:None}).await?;
         assert!(peer.response().await.is_err());
         assert_eq!(service.store.jobs("test",None).await?.len(),1);
         peer.detach().await?;

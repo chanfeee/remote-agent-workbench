@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Store, execution::ledger_error};
 use crate::{Checked, Result};
 use serde_json::Value;
 use sqlx::SqliteConnection;
@@ -134,16 +134,18 @@ pub(super) async fn prune_acknowledged(
     ack: i64,
 ) -> Result<()> {
     let (bytes, floor): (i64,i64) = sqlx::query_as("SELECT coalesce(sum(length(CAST(record AS BLOB))),0),coalesce(max(cursor),0) FROM exec_events WHERE channel=? AND cursor<=? AND cursor NOT IN (SELECT cursor FROM exec_events WHERE channel=? ORDER BY cursor DESC LIMIT 128)")
-        .bind(channel).bind(ack).bind(channel).fetch_one(&mut *db).await.checked("STORAGE_ERROR","cannot inspect acknowledged events")?;
+        .bind(channel).bind(ack).bind(channel).fetch_one(&mut *db).await
+        .map_err(|error| ledger_error("cannot inspect acknowledged events", error))?;
     if floor != 0 {
         sqlx::query("DELETE FROM exec_events WHERE channel=? AND cursor<=?")
             .bind(channel)
             .bind(floor)
             .execute(&mut *db)
             .await
-            .checked("STORAGE_ERROR", "cannot retire acknowledged events")?;
+            .map_err(|error| ledger_error("cannot retire acknowledged events", error))?;
         sqlx::query("UPDATE execution_channels SET replay_bytes=max(0,replay_bytes-?),replay_floor=max(replay_floor,?) WHERE id=?")
-            .bind(bytes).bind(floor).bind(channel).execute(db).await.checked("STORAGE_ERROR","cannot update replay bounds")?;
+            .bind(bytes).bind(floor).bind(channel).execute(db).await
+            .map_err(|error| ledger_error("cannot update replay bounds", error))?;
     }
     Ok(())
 }

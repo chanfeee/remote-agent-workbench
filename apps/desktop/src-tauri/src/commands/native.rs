@@ -1,7 +1,11 @@
-use crate::{error::Result, state::AppState};
+use crate::{
+    error::Result,
+    state::{AppState, unavailable},
+};
 use remote_codex_client::application::{
     ExtensionSelection, LocalExtensions, LoginStart, NativeStatus,
 };
+use std::sync::atomic::Ordering;
 use tauri::{State, WebviewWindow};
 
 #[tauri::command]
@@ -104,16 +108,45 @@ pub(crate) async fn session_defaults(
     server: String,
 ) -> Result<remote_codex_client::application::SessionDefaults> {
     let context = state.window(&window)?;
-    let mut native = context.native.lock().await;
-    if native.is_none() {
-        *native = Some(context.client.native().open().await?);
+    let native = context.native.lock().await;
+    if context.closing.load(Ordering::Acquire) {
+        return Err(unavailable());
     }
-    Ok(context
-        .client
-        .native()
-        .defaults(
-            native.as_ref().ok_or_else(crate::state::unavailable)?,
-            &server,
+    let service = context.client.native();
+    if let Some(account) = native.as_ref() {
+        return Ok(service.defaults(account, &server).await?);
+    }
+    // A preview needs configuration data but has no account interaction to keep alive.
+    let preview = service.open().await?;
+    let defaults = service.defaults(&preview, &server).await;
+    preview.close().await;
+    Ok(defaults?)
+}
+
+#[tauri::command]
+pub(crate) async fn composer_feedback(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+    reason: String,
+    include_logs: bool,
+) -> Result<()> {
+    let owner = state.window(&window)?;
+    let session = session_id
+        .as_ref()
+        .map(|id| owner.session(id))
+        .transpose()?;
+    let mut native = owner.native.lock().await;
+    if native.is_none() {
+        *native = Some(owner.client.native().open().await?);
+    }
+    Ok(native
+        .as_ref()
+        .ok_or_else(crate::state::unavailable)?
+        .feedback(
+            &reason,
+            include_logs,
+            session.as_ref().and_then(|s| s.persisted_id()),
         )
         .await?)
 }

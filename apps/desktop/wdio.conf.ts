@@ -11,11 +11,25 @@ fs.mkdirSync(runs, { recursive: true });
 const run = process.env.REMOTE_CODEX_E2E_RUN ?? fs.mkdtempSync(path.join(runs, 'run-'));
 process.env.REMOTE_CODEX_E2E_RUN = run;
 const root = fs.realpathSync(process.env.REMOTE_CODEX_E2E_ROOT ?? run);
-const relative = path.relative(fs.realpathSync(e2eDir), root);
-if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-  throw new Error('Desktop E2E state must use a dedicated directory inside .artifacts/test/desktop-e2e.');
+for (const directory of [fs.realpathSync(run), root]) {
+  const relative = path.relative(fs.realpathSync(e2eDir), directory);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Desktop E2E state must use a dedicated directory inside .artifacts/test/desktop-e2e.');
+  }
 }
 process.env.REMOTE_CODEX_E2E_ROOT = root;
+if (process.env.REMOTE_CODEX_E2E_COMPOSER === '1') {
+  const directory = path.join(run, 'composer-host');
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const executable = path.join(directory, 'composer-host.py');
+  fs.copyFileSync(fileURLToPath(new URL('./tests/fixtures/composer-host.py', import.meta.url)), executable);
+  fs.chmodSync(executable, 0o700);
+  fs.writeFileSync(path.join(directory, '.fixture'), 'Synthetic desktop host');
+  process.env.RAW_COMPOSER_HOST = executable;
+} else {
+  delete process.env.RAW_COMPOSER_HOST;
+}
+
 const artifacts = path.join(run, 'reports');
 fs.mkdirSync(artifacts, { recursive: true });
 process.env.REMOTE_CODEX_E2E_ARTIFACTS = artifacts;

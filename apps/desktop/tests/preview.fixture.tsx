@@ -4,7 +4,13 @@ import EditorPane from '../src/files/Editor';
 import { useFiles } from '../src/files/useFiles';
 import type { useApplication } from '../src/app/useApplication';
 
-export function PreviewFixture({ app }: { app: Pick<ReturnType<typeof useApplication>, 'dark' | 'report'> }) {
+export function PreviewFixture({
+  app,
+  paths = ['paper.pdf', 'diagram.svg', 'notes/readme.md', 'broken.pdf', 'large.pdf', 'slow.pdf'],
+}: {
+  app: Pick<ReturnType<typeof useApplication>, 'dark' | 'report'>;
+  paths?: string[];
+}) {
   const files = useFiles();
   const [standalone, setStandalone] = useState(false);
   const closeHandler = useRef<() => void>(() => {});
@@ -15,7 +21,7 @@ export function PreviewFixture({ app }: { app: Pick<ReturnType<typeof useApplica
     <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       <div>
         <button onClick={() => setStandalone(!standalone)}>Toggle content window</button>
-        {['paper.pdf', 'diagram.svg', 'notes/readme.md', 'broken.pdf', 'large.pdf', 'slow.pdf'].map((path) => (
+        {paths.map((path) => (
           <button
             key={path}
             aria-label={`Open ${path}`}

@@ -9,6 +9,7 @@ mod message_times;
 mod schema;
 mod servers;
 mod sessions;
+mod shell_changes;
 mod ssh_credentials;
 mod transfers;
 mod trust;
@@ -90,6 +91,35 @@ impl LocalStore {
         Ok(Self {
             pool,
             directory: directory.to_owned(),
+        })
+    }
+
+    /// Side chats use the normal storage contracts on an in-memory database. Only
+    /// the bound server identity is seeded, so transcripts and diff overlays die with the chat.
+    pub(crate) async fn temporary_session_store(&self, server: &ConnectionRecord) -> Result<Self> {
+        let pool = SqlitePoolOptions::new()
+            .min_connections(1)
+            .max_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect("sqlite::memory:")
+            .await?;
+        schema::initialize(&pool).await?;
+        let mut tx = pool.begin().await?;
+        sqlx::query("INSERT INTO server_revisions(id) VALUES(?)")
+            .bind(&server.id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO connections(id,name,endpoint) VALUES(?,?,?)")
+            .bind(&server.id)
+            .bind(&server.name)
+            .bind(serde_json::to_string(&server.endpoint)?)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(Self {
+            pool,
+            directory: self.directory.clone(),
         })
     }
 

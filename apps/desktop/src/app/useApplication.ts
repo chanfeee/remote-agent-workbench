@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { attach, call, failure, listen, watchFullscreen } from '../bridge/client';
-import type { AuthPrompt, Catalog, Preferences, Progress, WindowTarget } from '../bridge/types';
+import type { AppEvent, AuthPrompt, Catalog, Preferences, Progress, WindowTarget } from '../bridge/types';
 
 import { acceptPreferences, useAppPreferences } from '../settings/preferences';
 
@@ -20,11 +20,14 @@ const defaults: Preferences = {
   collapsed_nodes: [],
   pinned_sessions: [],
 };
+export type ConfigurationNotice = Extract<AppEvent, { kind: 'configuration_sync' }> & { dismissed?: boolean };
+
 export function useApplication() {
   const appearance = useAppPreferences();
   const [ready, setReady] = useState(false);
   const [startupTarget, setStartupTarget] = useState<WindowTarget | null>(null);
   const [error, setError] = useState('');
+  const [configurationSync, setConfigurationSync] = useState<Record<string, ConfigurationNotice>>({});
   const [catalog, setCatalog] = useState<Catalog>({
     servers: [],
     workspaces: [],
@@ -74,6 +77,24 @@ export function useApplication() {
           return next;
         });
       if (event.kind === 'notice') setError(event.message);
+      if (event.kind === 'configuration_sync')
+        setConfigurationSync((previous) => {
+          const current = previous[event.server_id];
+          if (
+            current &&
+            (event.revision < current.revision ||
+              (event.revision === current.revision && (event.status === current.status || event.status === 'pending')))
+          )
+            return previous;
+          return { ...previous, [event.server_id]: event };
+        });
+      if (event.kind === 'server_invalidated' && (event.endpoint_changed || event.next_name === null))
+        setConfigurationSync((previous) => {
+          if (!previous[event.server_id]) return previous;
+          const next = { ...previous };
+          delete next[event.server_id];
+          return next;
+        });
       if (event.kind === 'authentication')
         setPrompts((previous) => [...previous, { id: event.id, prompt: event.prompt }]);
       if (event.kind === 'authentication_ended')
@@ -133,6 +154,14 @@ export function useApplication() {
     startupTarget,
     error,
     setError,
+    configurationSync: {
+      notices: configurationSync,
+      dismiss: (serverId: string) =>
+        setConfigurationSync((previous) => {
+          const current = previous[serverId];
+          return current ? { ...previous, [serverId]: { ...current, dismissed: true } } : previous;
+        }),
+    },
     report,
     catalog,
     refresh,

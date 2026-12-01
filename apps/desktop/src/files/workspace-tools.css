@@ -21,7 +21,6 @@
 }
 
 .workspace-search-fields,
-.workspace-git-heading,
 .workspace-case {
   display: flex;
   align-items: center;
@@ -40,35 +39,4 @@
 .workspace-case {
   align-self: flex-end;
   white-space: nowrap;
-}
-
-.workspace-git {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr);
-  gap: 12px;
-  min-height: 0;
-}
-
-.workspace-git-files {
-  max-height: 54vh;
-  overflow: auto;
-}
-
-.workspace-git-files h3 {
-  margin: 8px 0 4px;
-}
-
-.workspace-git-patch {
-  height: 54vh;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.workspace-git-patch .change-view {
-  flex: 1;
-}
-
-.git-status-code {
-  font-family: monospace;
 }

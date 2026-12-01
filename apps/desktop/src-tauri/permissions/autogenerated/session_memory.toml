@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-memory"
+description = "Enables the session_memory command without any pre-configured scope."
+commands.allow = ["session_memory"]
+
+[[permission]]
+identifier = "deny-session-memory"
+description = "Denies the session_memory command without any pre-configured scope."
+commands.deny = ["session_memory"]

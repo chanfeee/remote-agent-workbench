@@ -1,3 +1,8 @@
+mod composer;
+mod mcp_status;
+mod memory;
+pub use composer::tab::tab_plugin;
+
 use crate::{engine::Engine, thread::Thread};
 use remote_codex_core::desktop::{AccountStatus, ConfirmedSettings, McpStatus, ModelOption};
 use remote_codex_protocol::Fault;
@@ -37,6 +42,31 @@ impl NativeAccount {
             .await?;
         Ok(())
     }
+    pub async fn feedback(
+        &self,
+        reason: &str,
+        include_logs: bool,
+        thread: Option<&str>,
+    ) -> Result<(), Fault> {
+        if reason.trim().is_empty() || reason.chars().count() > 4000 {
+            return Err(Fault::new(
+                "FEEDBACK_LENGTH",
+                "Enter feedback of up to 4000 characters.",
+            ));
+        }
+        self.engine
+            .call(
+                "feedback/upload",
+                json!({
+                    "classification": "other",
+                    "reason": reason.trim(),
+                    "includeLogs": include_logs,
+                    "threadId": thread.filter(|_| include_logs)
+                }),
+            )
+            .await?;
+        Ok(())
+    }
     pub async fn usage(&self) -> Result<remote_codex_core::status::AccountUsage, Fault> {
         crate::usage::read(&self.engine).await
     }
@@ -61,25 +91,18 @@ impl Thread {
         Ok(crate::defaults::catalog(&self.codex.engine).await?.models)
     }
     pub async fn mcp_status(&self) -> Result<Vec<McpStatus>, Fault> {
-        let value = self
-            .codex
-            .engine
-            .call(
-                "mcpServerStatus/list",
-                json!({"threadId":self.binding.session.id}),
-            )
-            .await?;
-        Ok(value["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|v| McpStatus {
-                name: text(v, "name"),
-                status: v["runtimeStatus"].as_str().unwrap_or("unknown").into(),
-                authentication: text(v, "authStatus"),
-                tools: v["tools"].as_object().map_or(0, |v| v.len()),
-            })
-            .collect())
+        mcp_status::list(&self.codex.engine, &self.binding.session.id, |servers| {
+            Ok(servers
+                .iter()
+                .map(|v| McpStatus {
+                    name: text(v, "name"),
+                    status: v["runtimeStatus"].as_str().unwrap_or("unknown").into(),
+                    authentication: text(v, "authStatus"),
+                    tools: v["tools"].as_object().map_or(0, |v| v.len()),
+                })
+                .collect())
+        })
+        .await
     }
 }
 pub fn settings(value: &Value) -> ConfirmedSettings {

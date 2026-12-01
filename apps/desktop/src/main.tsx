@@ -18,4 +18,7 @@ const disposeScrollbars = installScrollbars(document);
 import.meta.hot?.dispose(disposeScrollbars);
 const root = document.getElementById('root');
 export const renderer = root ? createRoot(root) : null;
-renderer?.render(<App />);
+export function renderApp() {
+  renderer?.render(<App />);
+}
+if (import.meta.env.MODE !== 'e2e') renderApp();

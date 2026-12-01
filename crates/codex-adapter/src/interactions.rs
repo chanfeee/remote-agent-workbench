@@ -2,8 +2,13 @@ use remote_codex_core::desktop::{InputField, Interaction, InteractionAnswer, Int
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
 
+mod permissions;
+
 pub fn project(event: &Value) -> Interaction {
     let params = &event["params"];
+    if event["method"] == permissions::METHOD {
+        return permissions::project(params);
+    }
     if event["method"] == "item/tool/requestUserInput" {
         let fields = params["questions"]
             .as_array()
@@ -117,6 +122,15 @@ pub fn answer(event: &Value, answer: InteractionAnswer) -> Result<Value, Fault> 
             json!({"action":action,"content": if action == "accept" {Some(content)} else {None}})
         }
         Interaction::McpUrl { .. } => json!({"action":action}),
+        Interaction::Permissions { .. } => {
+            if action == "accept" {
+                return Err(Fault::new(
+                    "UNSUPPORTED_PERMISSION_GRANT",
+                    "This permission request can only be declined in RAW Desktop.",
+                ));
+            }
+            json!({"permissions":{},"scope":"turn"})
+        }
         Interaction::Unsupported { .. } => {
             if action == "accept" {
                 return Err(invalid());

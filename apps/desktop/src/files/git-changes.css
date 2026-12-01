@@ -1,0 +1,124 @@
+.git-sidebar,
+.git-patch {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.git-sidebar-heading,
+.git-patch-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  min-height: 36px;
+}
+
+.git-sidebar-heading h2 {
+  margin: 0 auto 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.git-sidebar > p,
+.git-patch > p {
+  margin: 8px;
+  overflow-wrap: anywhere;
+}
+
+.git-retry {
+  align-self: flex-start;
+  margin: 0 8px;
+}
+
+.git-location {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.git-sidebar > .git-location {
+  padding: 8px 10px;
+}
+
+.git-patch-heading > .git-location {
+  flex: 1;
+}
+
+.git-location strong,
+.git-location small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-location svg {
+  margin-right: 5px;
+  vertical-align: text-bottom;
+}
+
+.git-location small {
+  color: var(--muted);
+}
+
+.git-files {
+  overflow: auto;
+  min-height: 0;
+  padding-bottom: 4px;
+}
+
+.git-files h3 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.git-files h3 span,
+.git-status-code {
+  color: var(--muted);
+}
+
+.git-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.git-files button {
+  display: flex;
+  justify-content: flex-start;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 4px 10px;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.git-files button:hover,
+.git-files button[aria-pressed='true'] {
+  background: var(--hover);
+}
+
+.git-status-code {
+  flex: 0 0 2ch;
+  font-family: monospace;
+}
+
+.git-patch {
+  border-left: 1px solid var(--border);
+}
+
+.git-patch .change-view {
+  flex: 1;
+}

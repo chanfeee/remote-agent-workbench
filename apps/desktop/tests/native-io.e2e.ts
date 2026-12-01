@@ -1,12 +1,13 @@
 import { $, browser, expect } from '@wdio/globals';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import path from 'node:path';
 import type { FileContext, Transfer } from '../src/bridge/files';
-import type { ConfigReport, HistoryPage, SessionOpened, SessionSnapshot, TextFile } from '../src/bridge/types';
+import type { TextFile } from '../src/bridge/types';
 import { closeContentTestWindow, contentWindows } from './content-windows';
 import { invokeWindow } from './invoke';
+import { gitSidebarAcceptance } from './git-sidebar-acceptance';
 import { loopbackSsh } from './loopback-ssh';
+import { nativeSessionRecovery } from './native-session-recovery';
 
 const server = 'Fixture SSH';
 
@@ -110,151 +111,14 @@ describe('Native desktop I/O with disposable loopback SSH', () => {
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/content\s+after\s+reconnect/));
   });
 
+  it('browses to a nested Git repository and displays an untracked patch in the native sidebar', () =>
+    gitSidebarAcceptance(windowLabel, server));
+
   const codex = process.env.REMOTE_CODEX_E2E_CODEX;
   if (codex) {
     it('restores a conversation after an SSH disconnect and a server default permission change', async function () {
-      this.timeout(90000);
-      let requests = 0;
-      const reply = 'Fixture conversation is ready.';
-      const model = createServer((request, response) => {
-        if (request.method !== 'POST' || request.url !== '/v1/responses') {
-          response.writeHead(404).end();
-          return;
-        }
-        request.on('end', () => {
-          requests++;
-          const item = {
-            id: `fixture_message_${requests}`,
-            type: 'message',
-            role: 'assistant',
-            status: 'completed',
-            content: [{ type: 'output_text', text: reply, annotations: [] }],
-          };
-          const completed = {
-            id: `response_${requests}`,
-            object: 'response',
-            status: 'completed',
-            output: [item],
-            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2, input_tokens_details: { cached_tokens: 0 } },
-          };
-          const events = [
-            { type: 'response.created', response: { ...completed, status: 'in_progress', output: [] } },
-            { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress' } },
-            { type: 'response.output_item.done', output_index: 0, item },
-            { type: 'response.completed', response: completed },
-          ];
-          response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-          response.end(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''));
-        });
-        request.resume();
-      });
-      await new Promise<void>((resolve, reject) => {
-        model.once('error', reject);
-        model.listen(0, '127.0.0.1', resolve);
-      });
-      let id: string | undefined;
-      try {
-        const address = model.address();
-        if (!address || typeof address === 'string') throw new Error('Loopback model port unavailable');
-        const home = process.env.CODEX_HOME!;
-        mkdirSync(home, { recursive: true, mode: 0o700 });
-        writeFileSync(
-          path.join(home, 'config.toml'),
-          [
-            'model="fixture-model"',
-            'model_provider="fixture"',
-            '[model_providers.fixture]',
-            'name="Fixture only"',
-            `base_url="http://127.0.0.1:${address.port}/v1"`,
-            'wire_api="responses"',
-            'requires_openai_auth=false',
-            '[analytics]',
-            'enabled=false',
-          ].join('\n'),
-          { mode: 0o600 },
-        );
-        await invokeWindow(windowLabel, 'native_select', { path: codex });
-        await $('.new-session-row').click();
-        const input = $('textarea[aria-label="Message Codex"]');
-        await input.setValue('Start the synthetic SSH conversation.');
-        await $('button[aria-label="Send message"]').click();
-        await expect($('.messages')).toHaveText(expect.stringContaining(reply), { wait: 35000 });
-        const footer = $('footer[data-session-id]');
-        id = (await footer.getAttribute('data-session-id')) ?? undefined;
-        if (!id) throw new Error('Fixture conversation ID was not visible');
-        const snapshot = () => invokeWindow<SessionSnapshot>(windowLabel, 'session_snapshot', { id });
-        await browser.waitUntil(async () => (await snapshot()).turn === null);
-        expect(requests).toBe(1);
-        await input.setValue('Unsent draft across the fixture outage');
-        const status = $(`footer[data-session-id="${id}"] [role="status"]`);
-        await expect(status).toHaveText('Ready');
-        const count = ssh.connections();
-        ssh.disconnect();
-        try {
-          await expect(status).toHaveText(expect.stringContaining('Reconnecting'), { wait: 15000 });
-        } finally {
-          ssh.reconnect();
-        }
-        await expect(status).toHaveText('Ready', { wait: 25000 });
-        expect(await snapshot()).toMatchObject({ closed: false, turn: null, environment: { status: 'ready' } });
-        expect(ssh.connections()).toBeGreaterThan(count);
-        await expect(input).toHaveValue('Unsent draft across the fixture outage');
-        await expect($('.messages')).toHaveText(expect.stringContaining(reply));
-        expect(requests).toBe(1);
-
-        const setMode = async (mode: 'sandboxed' | 'unrestricted') => {
-          const report = await invokeWindow<ConfigReport>(windowLabel, 'server_config', { name: server });
-          await invokeWindow(windowLabel, 'server_config', {
-            name: server,
-            updates: [['execution.mode', mode]],
-            revision: report.saved_revision,
-          });
-        };
-        const open = (resume: string | null) =>
-          invokeWindow<SessionOpened>(windowLabel, 'session_open', {
-            operationId: crypto.randomUUID(),
-            input: { server, path: ssh.workspace, resume, takeover: false },
-          });
-        const history = (sessionId: string) =>
-          invokeWindow<HistoryPage>(windowLabel, 'session_history', { id: sessionId });
-        await invokeWindow(windowLabel, 'session_close', { id });
-        await setMode('unrestricted');
-        try {
-          const reopened = await open(id);
-          expect(reopened).toMatchObject({
-            status: 'open',
-            has_history: true,
-            session: { id },
-            settings: { full_access: false },
-          });
-          expect((await history(id)).turns[0]?.items).toContainEqual(expect.objectContaining({ text: reply }));
-          expect(requests).toBe(1);
-
-          const fresh = await open(null);
-          if (fresh.status !== 'open') throw new Error('Unexpected trust prompt in fixture workspace');
-          try {
-            expect(fresh.settings.full_access).toBe(true);
-            expect(fresh.session.id).not.toBe(id);
-          } finally {
-            await invokeWindow(windowLabel, 'session_close', { id: fresh.session.id });
-          }
-          await invokeWindow(windowLabel, 'session_action', {
-            id,
-            action: { action: 'submit', text: 'Continue the existing fixture conversation.' },
-          });
-          await browser.waitUntil(async () => requests === 2 && (await snapshot()).turn === null);
-          expect((await history(id)).turns).toHaveLength(2);
-        } finally {
-          await setMode('sandboxed');
-        }
-      } finally {
-        try {
-          if (id) await invokeWindow(windowLabel, 'session_close', { id });
-        } finally {
-          model.closeAllConnections();
-          await new Promise<void>((resolve) => model.close(() => resolve()));
-        }
-      }
+      this.timeout(150000);
+      await nativeSessionRecovery(ssh, windowLabel, server, codex);
     });
   }
 

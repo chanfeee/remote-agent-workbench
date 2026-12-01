@@ -25,3 +25,5 @@ mod files;
 mod profiles;
 
 mod transfers;
+
+pub mod workspace_read;

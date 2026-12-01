@@ -73,6 +73,7 @@ export async function fileLinks() {
     await $('button=Open alpha').click();
     await $('a=Absolute').waitForDisplayed();
     await $('a=Absolute').click();
+    await expect($('.editor-file-path')).toHaveText('/home/fixture/project/decision.md');
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/alpha:\sdecision\.md/));
     // A second spelling of the same file must preserve unsaved editor content.
     await enterEditorText('draft');
@@ -85,8 +86,10 @@ export async function fileLinks() {
     }
     expect(await browser.execute(() => window.linkFixture.reads.length)).toBe(1);
     await $('a=Encoded').click();
+    await expect($('.editor-file-path')).toHaveText('/home/fixture/project/中文 file.md');
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/中文\sfile\.md/));
     await $('a=Outside').click();
+    await expect($('.editor-file-path')).toHaveText('/home/fixture/private.md');
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external-files:\sprivate\.md/));
     await enterEditorText('external draft');
     await $('a=Outside with line').click();
@@ -96,6 +99,7 @@ export async function fileLinks() {
     await expect($('#link-session')).toHaveText('sibling');
     await expect($('button[role="tab"][title$="/private.md"]')).not.toExist();
     await $('button=Open alpha').click();
+    await expect($('.editor-file-path')).toHaveText('/home/fixture/private.md');
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringMatching(/external\s+draft/));
     await $('button[aria-label="Close private.md"]').click();
     await browser.waitUntil(() => browser.execute(() => window.linkFixture.closed.includes('external-files')));
@@ -129,6 +133,7 @@ export async function fileLinks() {
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('draft'));
     await browser.setWindowSize(1000, 900);
     await $('a=Summary').click();
+    await expect($('.editor-file-path')).toHaveText('/home/fixture/project/program/5/result_A4/summary.md');
     await expect($('.editor-pane')).toBeDisplayed();
     await expect($('.monaco-editor .view-lines')).toHaveText(expect.stringContaining('program/5/result_A4/summary.md'));
     for (const width of [900, 1440]) {
@@ -147,9 +152,20 @@ export async function fileLinks() {
         const editor = document.querySelector('.editor-pane')!;
         const content = editor.parentElement!.parentElement!;
         const bounds = content.getBoundingClientRect();
-        const file = editor.getBoundingClientRect();
+        const path = editor.querySelector('.editor-file-path')!;
+        const pane = editor.getBoundingClientRect();
+        const pathBounds = path.getBoundingClientRect();
         const chat = content.querySelector('.chat')!.getBoundingClientRect();
-        return chat.width > 0 && file.width > 0 && chat.left >= bounds.left && file.right <= bounds.right + 1;
+        return (
+          chat.width > 0 &&
+          pane.width > 0 &&
+          chat.left >= bounds.left &&
+          pane.right <= bounds.right + 1 &&
+          pathBounds.width > 0 &&
+          pathBounds.left >= pane.left - 1 &&
+          pathBounds.right <= pane.right + 1 &&
+          path.scrollWidth <= path.clientWidth
+        );
       }),
     );
   } finally {

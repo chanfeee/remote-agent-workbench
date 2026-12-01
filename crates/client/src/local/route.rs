@@ -160,6 +160,7 @@ async fn dispatch(
         operation.kind,
         OperationKind::Turn
             | OperationKind::Steer
+            | OperationKind::SessionCommand
             | OperationKind::GoalStart
             | OperationKind::GoalDefine
     ) {
@@ -192,6 +193,22 @@ async fn dispatch(
             "automatic continuation was cancelled",
         ));
     }
+    if operation.kind == OperationKind::SessionCommand {
+        let intent = runtime
+            .intent
+            .lock()
+            .map_err(|_| Fault::new("SESSION_STATE", "session state unavailable"))?;
+        let active_goal = intent
+            .goal
+            .as_ref()
+            .is_some_and(|goal| goal.status == remote_codex_core::goals::GoalStatus::Active);
+        if intent.active.is_some() || active_goal {
+            return Err(Fault::new(
+                "TURN_ACTIVE",
+                "Stop the current turn and pause its goal before compacting or reviewing this session.",
+            ));
+        }
+    }
     let ticket = match operation.kind {
         OperationKind::Turn
         | OperationKind::Steer
@@ -199,6 +216,7 @@ async fn dispatch(
         | OperationKind::GoalDefine => {
             if operation.kind != OperationKind::GoalDefine
                 && !(recovery_turn.is_some()
+                    && !runtime.recovery.manually_disconnected()
                     && matches!(
                         *runtime.recovery.state.borrow(),
                         remote_codex_core::session::EnvironmentState::Recovering { .. }
@@ -238,6 +256,24 @@ async fn dispatch(
                     .iter()
                     .any(|c| c == remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY),
             )?
+        }
+        OperationKind::SessionCommand => {
+            runtime.recovery.ready().map_err(ClientError::into_fault)?;
+            generation.bridge.check().map_err(ClientError::into_fault)?;
+            if !runtime.has_history.load(Ordering::Acquire) {
+                runtime
+                    .store
+                    .save_session(generation.native.binding())
+                    .await
+                    .map_err(|_| {
+                        Fault::new(
+                            "SESSION_STORAGE",
+                            "could not persist session binding; no session action was submitted",
+                        )
+                    })?;
+                runtime.has_history.store(true, Ordering::Release);
+            }
+            None
         }
         OperationKind::Read | OperationKind::GoalControl => None,
     };

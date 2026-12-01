@@ -1,0 +1,2 @@
+# Keep embedded scripts, signed fixtures, and formatter inputs byte-for-byte stable.
+* text=auto eol=lf

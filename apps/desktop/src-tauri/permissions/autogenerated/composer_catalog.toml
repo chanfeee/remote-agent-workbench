@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-composer-catalog"
+description = "Enables the composer_catalog command without any pre-configured scope."
+commands.allow = ["composer_catalog"]
+
+[[permission]]
+identifier = "deny-composer-catalog"
+description = "Denies the composer_catalog command without any pre-configured scope."
+commands.deny = ["composer_catalog"]

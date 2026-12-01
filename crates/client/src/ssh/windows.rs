@@ -2,7 +2,7 @@ mod authentication;
 pub(super) mod config;
 mod host_key;
 mod stream;
-use super::{ConnectOptions, SshProcess, SshTransport};
+use super::{ConnectOptions, SshHealth, SshProcess, SshTransport};
 use crate::{ClientError, Result, connection::SshEndpoint};
 use russh::client;
 use std::{
@@ -101,10 +101,17 @@ impl SshTransport {
         }
         Ok(())
     }
-    pub(crate) fn healthy(&self) -> bool {
-        !self.closed.load(Ordering::Acquire)
-            && self.native.0.try_lock().is_ok_and(|h| !h.is_closed())
+    pub(crate) fn health(&self) -> SshHealth {
+        if self.closed.load(Ordering::Acquire) {
+            return SshHealth::Unhealthy;
+        }
+        match self.native.0.try_lock() {
+            Ok(handle) if !handle.is_closed() => SshHealth::Healthy,
+            Ok(_) => SshHealth::Unhealthy,
+            Err(_) => SshHealth::Busy,
+        }
     }
+
     pub(crate) async fn close(self) -> Result<()> {
         if self.closed.swap(true, Ordering::AcqRel) {
             return Ok(());

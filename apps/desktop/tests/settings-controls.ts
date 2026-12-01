@@ -5,54 +5,42 @@ import type { AppPreferences } from '../src/bridge/preferences';
 import type { SessionSnapshot } from '../src/bridge/types';
 import { invokeWindow } from './invoke';
 import { draftConnection } from './draft-connection';
+import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
 export async function sharedAppearanceAndUsage() {
-  let windowLabel = 'main';
-  const invoke = <T>(command: string, args: Record<string, unknown> = {}) =>
-    invokeWindow<T>(windowLabel, command, args);
   const main = await browser.getWindowHandle();
+  await waitForWindows(main);
   await $('button=Settings').click();
   await $('button=Light').click();
   await $('#setting-weekly_limit').click();
   await $('#setting-session_tokens').click();
   await browser.waitUntil(
-    async () => (await invoke<AppPreferences>('app_preferences', { patch: null })).session_tokens,
+    async () => (await invokeWindow<AppPreferences>(main, 'app_preferences', { patch: null })).session_tokens,
   );
   await browser.saveScreenshot(artifactPath('settings-general-light.png'));
   await $('[role=dialog] button[aria-label=Close]').click();
-  const label = await invoke<string>('new_window', { target: null });
-  await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2);
-  const other = (await browser.getWindowHandles()).find((id) => id !== main)!;
-  await browser.switchToWindow(other);
-  windowLabel = label;
-  await $('button=Settings').waitForDisplayed();
-  await expect($('html')).toHaveAttribute('data-theme', 'light');
-  await $('button=Settings').click();
-  await expect($('#setting-weekly_limit')).toHaveAttribute('data-state', 'checked');
-  await $('#setting-weekly_limit').click();
-  await $('button=Dark').click();
-  await browser.waitUntil(
-    async () => (await invoke<AppPreferences>('app_preferences', { patch: null })).theme === 'dark',
-  );
-  await $('[role=dialog] button[aria-label=Close]').click();
-  await browser.switchToWindow(main);
-  windowLabel = 'main';
-  await expect($('html')).toHaveAttribute('data-theme', 'dark');
-  await $('button=Settings').click();
-  await expect($('#setting-weekly_limit')).toHaveAttribute('data-state', 'unchecked');
-  await expect($('#setting-session_tokens')).toHaveAttribute('data-state', 'checked');
-  await $('#setting-session_tokens').click();
-  await $('[role=dialog] button[aria-label=Close]').click();
-  await browser.switchToWindow(other);
-  await browser.tauri.execute(
-    ({ core }) => {
-      setTimeout(() => {
-        void core.invoke('close_window', { cancel: false });
-      }, 50);
-      return true;
-    },
-    withExecuteOptions({ windowLabel: label }),
-  );
-  await browser.switchToWindow(main);
+  const label = await invokeWindow<string>(main, 'new_window', { target: null });
+  try {
+    await switchToReadyWindow(main, label);
+    await expect($('html')).toHaveAttribute('data-theme', 'light');
+    await $('button=Settings').click();
+    await expect($('#setting-weekly_limit')).toHaveAttribute('data-state', 'checked');
+    await $('#setting-weekly_limit').click();
+    await $('button=Dark').click();
+    await browser.waitUntil(
+      async () => (await invokeWindow<AppPreferences>(label, 'app_preferences', { patch: null })).theme === 'dark',
+    );
+    await $('[role=dialog] button[aria-label=Close]').click();
+    await browser.switchToWindow(main);
+    await expect($('html')).toHaveAttribute('data-theme', 'dark');
+    await $('button=Settings').click();
+    await expect($('#setting-weekly_limit')).toHaveAttribute('data-state', 'unchecked');
+    await expect($('#setting-session_tokens')).toHaveAttribute('data-state', 'checked');
+    await $('#setting-session_tokens').click();
+    await $('[role=dialog] button[aria-label=Close]').click();
+    await requestTestWindowClose(main, label);
+  } finally {
+    await disposeTestWindow(main, label);
+  }
   await browser.refresh();
   await $('button=Settings').waitForDisplayed();
   await expect($('html')).toHaveAttribute('data-theme', 'dark');

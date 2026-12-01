@@ -38,6 +38,7 @@ export const update: UpdateSnapshot = {
   available: false,
   restart_required: false,
 };
+export const emptyHostCatalog = { commands: [], environments: [], projects: [] };
 export const settings: Settings = {
   mode: 'agent',
   model: 'fixture',

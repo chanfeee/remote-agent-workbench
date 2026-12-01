@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { SessionAction } from '../bridge/session';
 import type { Question } from './state';
+import { PermissionRequestDetails } from './PermissionRequest';
 import { QuestionChoice } from './QuestionChoice';
 
 export function Questions({
@@ -40,18 +41,23 @@ function QuestionForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const interaction = question.interaction;
+  const permissionRequest = interaction?.kind === 'permissions' ? interaction : null;
   const pending = useRef(false);
   const incomplete =
     interaction?.kind === 'questions' && interaction.fields.some((f) => f.required && !values[f.id]?.trim());
   const submit = async (accept: boolean) => {
-    if (pending.current || (accept && incomplete)) return;
+    if (pending.current || (accept && (incomplete || permissionRequest))) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
       await onAction(
         interaction
-          ? { action: 'interact', request: question.id, answer: { action: accept ? 'accept' : 'cancel', values } }
+          ? {
+              action: 'interact',
+              request: question.id,
+              answer: { action: accept ? 'accept' : permissionRequest ? 'decline' : 'cancel', values },
+            }
           : { action: 'approve', request: question.id, decision: accept ? 'accept_once' : 'cancel' },
       );
     } catch (error) {
@@ -71,17 +77,27 @@ function QuestionForm({
     >
       <div className="question-heading">
         <ShieldCheck size={16} />
-        <strong>{interaction ? t('Your input is needed') : t('Approval required')}</strong>
+        <strong>
+          {permissionRequest
+            ? t('Permission request')
+            : interaction
+              ? t('Your input is needed')
+              : t('Approval required')}
+        </strong>
         {question.subagent && (
           <span className="question-origin" title={question.threadId ?? undefined}>
             {t('Subagent')}
           </span>
         )}
       </div>
-      <p>
-        {question.description ??
-          (interaction && 'message' in interaction ? interaction.message : t('Answer the questions to continue.'))}
-      </p>
+      {permissionRequest ? (
+        <PermissionRequestDetails request={permissionRequest} />
+      ) : (
+        <p>
+          {question.description ??
+            (interaction && 'message' in interaction ? interaction.message : t('Answer the questions to continue.'))}
+        </p>
+      )}
       {interaction &&
         'fields' in interaction &&
         interaction.fields.map((field) =>
@@ -162,9 +178,9 @@ function QuestionForm({
       <ErrorText message={error} />
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => void submit(false)}>
-          {t('Cancel')}
+          {permissionRequest ? t('Deny permission request') : t('Cancel')}
         </button>
-        {interaction?.kind !== 'unsupported' && (
+        {!permissionRequest && interaction?.kind !== 'unsupported' && (
           <button className="primary" disabled={busy || incomplete}>
             {interaction ? t('Continue') : t('Allow once')}
           </button>

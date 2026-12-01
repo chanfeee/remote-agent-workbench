@@ -102,12 +102,23 @@ async fn resume_fork_and_revert_preserve_paginated_history_and_paused_goal() -> 
         assert!(!thread.restore_settings(&settings, false).await?);
         assert_eq!(thread.bootstrap()["model"], "gpt-5.4-mini");
         assert_eq!(thread.bootstrap()["reasoningEffort"], "low");
+        call(
+            &thread,
+            "thread/settings/update",
+            json!({"threadId":ID, "permissions":":workspace", "approvalPolicy":"on-request"}),
+        )
+        .await?;
+        let mut workspace = call(&thread, "thread/resume", json!({"threadId":ID})).await?;
+        assert_eq!(workspace["activePermissionProfile"]["id"], ":workspace");
+        workspace["sandboxPolicy"] = workspace["sandbox"].clone();
+        workspace["effort"] = workspace["reasoningEffort"].clone();
         let mut full = settings.clone();
         full["model"] = json!("gpt-6-astra");
         full["effort"] = json!("medium");
         full["collaborationMode"]["settings"]["model"] = full["model"].clone();
         full["collaborationMode"]["settings"]["reasoning_effort"] = full["effort"].clone();
         full["sandboxPolicy"] = json!({"type":"dangerFullAccess"});
+        full["activePermissionProfile"] = json!({"id":":danger-full-access","extends":null});
         full["disabledPluginIds"] = json!([]);
         assert!(thread.restore_settings(&full, false).await.is_err());
         assert!(thread.restore_settings(&full, true).await?);
@@ -115,6 +126,21 @@ async fn resume_fork_and_revert_preserve_paginated_history_and_paused_goal() -> 
         assert_eq!(thread.bootstrap()["model"], "gpt-6-astra");
         assert_eq!(thread.bootstrap()["reasoningEffort"], "medium");
         assert_eq!(thread.bootstrap()["disabledPluginIds"], json!([]));
+        let mut legacy_full = full.clone();
+        legacy_full
+            .as_object_mut()
+            .ok_or("missing settings object")?
+            .remove("activePermissionProfile");
+        assert!(thread.restore_settings(&legacy_full, false).await.is_err());
+        assert!(thread.restore_settings(&legacy_full, true).await?);
+        assert_eq!(thread.bootstrap()["sandbox"], full["sandboxPolicy"]);
+        assert!(thread.bootstrap()["activePermissionProfile"].is_null());
+        assert!(!thread.restore_settings(&workspace, false).await?);
+        assert_eq!(
+            thread.bootstrap()["activePermissionProfile"]["id"],
+            ":workspace"
+        );
+        assert_eq!(thread.bootstrap()["sandbox"], workspace["sandboxPolicy"]);
         assert!(!thread.restore_settings(&settings, true).await?);
         assert_eq!(thread.bootstrap()["model"], "gpt-5.4-mini");
         assert_eq!(thread.bootstrap()["sandbox"], sandbox);

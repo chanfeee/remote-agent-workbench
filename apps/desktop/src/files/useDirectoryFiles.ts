@@ -14,6 +14,7 @@ export function useDirectoryFiles(
   target: WorkspaceTarget | null,
   files: Pick<ReturnType<typeof useFiles>, 'tabs' | 'retainedContexts'>,
   report: (error: unknown) => void,
+  identity?: string,
 ) {
   const cache = useRef(new Map<string, Access>());
   const refs = useRef({ report });
@@ -21,7 +22,7 @@ export function useDirectoryFiles(
   const [, update] = useState(0);
   const server = target?.server;
   const path = target?.path;
-  const key = target ? JSON.stringify([server, path]) : null;
+  const key = target ? JSON.stringify([server, path, identity]) : null;
   const release = useCallback((key: string, entry: Access) => {
     cache.current.delete(key);
     if (entry.context) void call('file_context_close', { id: entry.context.id }).catch(refs.current.report);

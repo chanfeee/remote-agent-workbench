@@ -3,8 +3,9 @@ use sqlx::{Connection, SqliteConnection, SqlitePool, sqlite::SqliteConnectOption
 use crate::{ClientError, Result};
 
 const APPLICATION_ID: i64 = 0x52434458;
-const SCHEMA_VERSION: i64 = 14;
-const PREVIOUS_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 15;
+const PREVIOUS_VERSION: i64 = 14;
+const LEGACY_VERSION: i64 = 13;
 
 pub(super) async fn preflight(path: &std::path::Path) -> Result<()> {
     let mut connection =
@@ -17,7 +18,9 @@ pub(super) async fn preflight(path: &std::path::Path) -> Result<()> {
         let version: i64 = sqlx::query_scalar("PRAGMA user_version")
             .fetch_one(&mut connection)
             .await?;
-        if app == APPLICATION_ID && matches!(version, PREVIOUS_VERSION | SCHEMA_VERSION) {
+        if app == APPLICATION_ID
+            && matches!(version, LEGACY_VERSION | PREVIOUS_VERSION | SCHEMA_VERSION)
+        {
             return Ok(());
         }
         let count: i64 = sqlx::query_scalar(
@@ -62,7 +65,7 @@ pub(super) async fn initialize(pool: &SqlitePool) -> Result<()> {
         tx.commit().await?;
         return Ok(());
     }
-    if app != APPLICATION_ID || version != PREVIOUS_VERSION {
+    if app != APPLICATION_ID || !matches!(version, LEGACY_VERSION | PREVIOUS_VERSION) {
         let tables: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
         )

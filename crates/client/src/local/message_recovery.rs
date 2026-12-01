@@ -41,6 +41,7 @@ impl LocalRuntime {
     }
 
     pub(super) async fn recover_for_message(&self) -> Result<Option<PendingMessage<'_>>> {
+        let mut manual = self.recovery.subscribe_manual_pause();
         let mut states = self.recovery.state.subscribe();
         if !can_retry(&states.borrow()) {
             self.recovery.ready()?;
@@ -77,18 +78,23 @@ impl LocalRuntime {
         self.recovery.retry();
         loop {
             tokio::select! {
+                biased;
+                _ = cancelled.changed() => return Err(Fault::new("MESSAGE_CANCELLED", "Message cancelled before submission.").into()),
+                _ = closed.changed() => return Err(Fault::new("SESSION_CLOSED", "session closed; this message was not submitted").into()),
+                _ = revoked.changed() => return Err(Fault::new("LEASE_REVOKED", "session control moved; this message was not submitted").into()),
+                // An explicit disconnect supersedes a queued submission, even
+                // if the environment has already reconnected when polled.
+                _ = manual.changed() => return Err(Fault::new("MESSAGE_CANCELLED", "Message cancelled before submission.").into()),
                 changed = states.changed() => {
                     changed.map_err(|_| ClientError::RemoteResponse)?;
                     match states.borrow_and_update().clone() {
                         EnvironmentState::Ready => return Ok(Some(pending)),
+                        EnvironmentState::Disconnected => return Err(Fault::new("ENVIRONMENT_DISCONNECTED", "The remote execution environment was manually disconnected. This message was not submitted.").into()),
                         EnvironmentState::ActionRequired { code, message } => return Err(Fault::new(&code, &format!("{message} This message was not submitted.")).into()),
                         EnvironmentState::Closed => return Err(Fault::new("SESSION_CLOSED", "session closed; this message was not submitted").into()),
                         _ => {},
                     }
                 }
-                _ = cancelled.changed() => return Err(Fault::new("MESSAGE_CANCELLED", "Message cancelled before submission.").into()),
-                _ = closed.changed() => return Err(Fault::new("SESSION_CLOSED", "session closed; this message was not submitted").into()),
-                _ = revoked.changed() => return Err(Fault::new("LEASE_REVOKED", "session control moved; this message was not submitted").into()),
             }
         }
     }

@@ -45,14 +45,15 @@ pub enum PrepareStage {
 pub enum TransferKind {
     Download,
     Upload,
+    Preview,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TransferProgress {
     pub kind: TransferKind,
-    /// Download bytes written to the local file, or upload bytes handed to SSH.
+    /// Bytes written to a local file, handed to SSH, or read into preview memory.
     /// This does not acknowledge remote receipt, checksum verification or installation.
     pub transferred_bytes: u64,
-    /// None when the HTTP response does not provide a content length.
+    /// None when the total size is unknown.
     pub total_bytes: Option<u64>,
 }

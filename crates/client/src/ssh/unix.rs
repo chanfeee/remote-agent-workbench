@@ -1,4 +1,4 @@
-use super::{ConnectOptions, SshTransport, base_command, interaction, master};
+use super::{ConnectOptions, SshHealth, SshTransport, base_command, interaction, master};
 use crate::{Result, connection::SshEndpoint};
 use std::{process::Stdio, sync::atomic::Ordering};
 use tokio::process::Command;
@@ -88,13 +88,19 @@ impl SshTransport {
         Ok(())
     }
 
-    pub(crate) fn healthy(&self) -> bool {
-        !self.closed.load(Ordering::Acquire)
-            && self
-                .master
-                .try_lock()
-                .is_ok_and(|mut master| master.alive().unwrap_or(false))
-            && self.socket_dir.path().join("control").exists()
+    pub(crate) fn health(&self) -> SshHealth {
+        if self.closed.load(Ordering::Acquire) || !self.socket_dir.path().join("control").exists() {
+            return SshHealth::Unhealthy;
+        }
+        match self
+            .master
+            .try_lock()
+            .map(|mut master| master.alive().unwrap_or(false))
+        {
+            Ok(true) => SshHealth::Healthy,
+            Ok(false) => SshHealth::Unhealthy,
+            Err(_) => SshHealth::Busy,
+        }
     }
 
     pub(crate) async fn close(self) -> Result<()> {
@@ -146,6 +152,63 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
+    async fn live_transport() -> Result<(tempfile::TempDir, SshTransport)> {
+        let root = tempfile::tempdir()?;
+        let program = root.path().join("fake-ssh");
+        super::super::test_executable(
+            &program,
+            r#"#!/bin/sh
+set -eu
+while test "$1" != --; do
+    if test "$1" = -S; then socket=$2; shift 2; else shift; fi
+done
+: > "$socket"
+exec /bin/sleep 60
+"#,
+        )?;
+        let endpoint = SshEndpoint::parse("fixture.invalid", None)?;
+        let options = ConnectOptions {
+            config: Some("/dev/null".into()),
+            batch: true,
+            ..Default::default()
+        };
+        let transport = super::super::TEST_SSH
+            .scope(program, SshTransport::connect_with(options, &endpoint))
+            .await?;
+        Ok((root, transport))
+    }
+
+    #[tokio::test]
+    async fn live_master_reports_busy_when_its_health_lock_is_contended() -> Result<()> {
+        let (_root, transport) = live_transport().await?;
+        assert_eq!(transport.health(), SshHealth::Healthy);
+        let master = transport.master.lock().await;
+        assert_eq!(transport.health(), SshHealth::Busy);
+        // Cache reuse stays conservative when the probe cannot inspect the child.
+        assert!(!transport.healthy());
+        drop(master);
+
+        let mut master = transport.master.lock().await;
+        master.stop().await?;
+        drop(master);
+        assert_eq!(transport.health(), SshHealth::Unhealthy);
+        assert!(!transport.healthy());
+        transport.shutdown().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn missing_control_socket_is_unhealthy_even_while_the_master_lock_is_busy() -> Result<()>
+    {
+        let (_root, transport) = live_transport().await?;
+        let master = transport.master.lock().await;
+        std::fs::remove_file(transport.socket_dir.path().join("control"))?;
+        assert_eq!(transport.health(), SshHealth::Unhealthy);
+        drop(master);
+        transport.shutdown().await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn reconnect_uses_scoped_authentication_unless_silent() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -153,9 +216,14 @@ mod tests {
         let scoped: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         let stored: interaction::AuthenticationHandler = Arc::new(|_| Box::pin(async { Ok(None) }));
         interaction::scope(Some(scoped.clone()), async {
-            let mut options = ConnectOptions::default();
+            let ssh_config = std::path::PathBuf::from("/fixture/ssh/config");
+            let mut options = ConnectOptions {
+                config: Some(ssh_config.clone()),
+                ..Default::default()
+            };
             let reconnect = options.for_reconnect(false, false);
             assert!(reconnect.batch);
+            assert_eq!(reconnect.config.as_ref(), Some(&ssh_config));
             assert!(
                 reconnect
                     .interaction

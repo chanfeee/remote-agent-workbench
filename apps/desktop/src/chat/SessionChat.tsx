@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SessionAction } from '../bridge/session';
 import type { FileChange } from '../files/useFiles';
+import type { SlashCommand, SlashCommandHandler } from './commands';
 import { Chat } from './Chat';
 import type { ChatState, ChatUpdate, Message } from './state';
 import type { useChats } from './useChats';
@@ -13,6 +14,8 @@ export function SessionChat({
   onFreshPlan,
   onDiff,
   onOpenFile,
+  commands,
+  onCommand,
   report,
 }: {
   id: string | null;
@@ -25,6 +28,8 @@ export function SessionChat({
   onFreshPlan: (chat: ChatState, plan: Message) => Promise<void>;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (id: string, href: string) => Promise<void>;
+  commands?: readonly SlashCommand[];
+  onCommand?: SlashCommandHandler;
   report: (error: unknown) => void;
 }) {
   const { store, update, action, loadHistory, revert, reloadEdit } = controller;
@@ -74,6 +79,8 @@ export function SessionChat({
       }}
       onDiff={onDiff}
       onOpenFile={onOpenFile ? openFile : undefined}
+      commands={commands}
+      onCommand={onCommand}
       report={report}
     />
   );

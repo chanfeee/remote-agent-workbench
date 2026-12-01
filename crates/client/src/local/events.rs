@@ -54,10 +54,24 @@ async fn pump(
     let result = async {
         let mut input = generation.native.take_events()?;
         let mut finished = generation.bridge.finished.clone();
+        let mut shell_updates = generation.bridge.shell_updates.subscribe();
+        let mut commands = super::shell_changes::RecentCommands::default();
+        let mut review_turn = super::review::ReviewTurn::default();
         let mut ingress = super::telemetry::EventIngress::default();
         loop {
             let started = super::telemetry::start();
             let incoming = tokio::select! {
+                update = shell_updates.recv() => {
+                    let Some(runtime) = owner.upgrade() else { return Ok(()); };
+                    match update {
+                        Ok((thread, item)) if thread == runtime.binding.session.id => {
+                            commands.refresh(&runtime, Some(&item)).await;
+                        }
+                        Err(RecvError::Lagged(_)) => commands.refresh(&runtime, None).await,
+                        _ => {}
+                    }
+                    continue;
+                }
                 event = recv_native(&mut input, |skipped| {
                     if let Some(runtime) = owner.upgrade()
                         && runtime.summary_live()
@@ -65,7 +79,7 @@ async fn pump(
                         report_lag(&runtime, generation.generation_id, skipped);
                     }
                 }) => Some(event?),
-                _ = finished.changed() => None,
+                _ = bridge_finished(&mut finished) => None,
                 _ = revoked.changed() => return if *revoked.borrow() {Err(ClientError::Argument("session control moved to another frontend"))} else {Ok(())},
                 _ = closed.changed() => return Ok(()),
             };
@@ -73,6 +87,11 @@ async fn pump(
             if runtime.closed.borrow().is_some() || *revoked.borrow() { return Ok(()); }
             let needs_rebuild = incoming.is_none() || (incoming.as_ref().is_some_and(|v| v["method"] == "remoteCodex/engineClosed") && runtime.recovery.ready().is_err());
             if needs_rebuild {
+                if generation.bridge.reattachment_pending() {
+                    // A local engine exit cannot establish that the remote work
+                    // has stopped. Leave its fate to an explicit user decision.
+                    return Err(Fault::unknown("The local connection closed before the original execution could be reattached. Check Jobs and its output before reopening this conversation.").into());
+                }
                 let reason = finished.borrow().clone().unwrap_or_else(|| Fault::new("EXECUTION_LOST", "execution environment disconnected"));
                 generation = tokio::select! {
                     restored = runtime.rebuild(&generation, reason) => restored?,
@@ -81,17 +100,27 @@ async fn pump(
                 };
                 input = generation.native.take_events()?;
                 finished = generation.bridge.finished.clone();
+                shell_updates = generation.bridge.shell_updates.subscribe();
+                commands = Default::default();
+                review_turn = Default::default();
                 ingress = super::telemetry::EventIngress::default();
+                tokio::select! {
+                    biased;
+                    _ = revoked.changed() => return Ok(()),
+                    _ = closed.changed() => return Ok(()),
+                    _ = bridge_finished(&mut finished) => continue,
+                    result = runtime.recovery.wait_for_transport_ready() => result?,
+                }
                 runtime.continue_interrupted(true).await?;
+                runtime.recovery.finish_rebuild()?;
                 if !matches!(*runtime.recovery.state.borrow(), EnvironmentState::ActionRequired { .. }) {
-                    runtime.recovery.publish(EnvironmentState::Ready);
                     super::usage::start(&runtime)?;
                 }
                 continue;
             }
             let Some(event) = incoming else { continue; };
             ingress.observe(generation.generation_id, &runtime.binding.session.id, &event, started);
-            if !process(&runtime, &generation, event).await? { return Ok(()); }
+            if !process(&runtime, &generation, event, &mut commands, &mut review_turn).await? { return Ok(()); }
         }
     }.await;
     if let Some(runtime) = owner.upgrade() {
@@ -102,6 +131,11 @@ async fn pump(
         runtime.closed.send_replace(Some(reason));
         runtime.shutdown().await;
     }
+}
+
+// Observe a fault already recorded during generation handoff as well as new ones.
+async fn bridge_finished(finished: &mut tokio::sync::watch::Receiver<Option<Fault>>) {
+    let _ = finished.wait_for(Option::is_some).await;
 }
 
 async fn recv_native(input: &mut Receiver<Value>, mut lagged: impl FnMut(u64)) -> Result<Value> {
@@ -128,6 +162,8 @@ async fn process(
     runtime: &LocalRuntime,
     generation: &Generation,
     mut event: Value,
+    commands: &mut super::shell_changes::RecentCommands,
+    review_turn: &mut super::review::ReviewTurn,
 ) -> Result<bool> {
     if let Some(reply) = generation.native.goal_attachment_response(&event).await {
         generation.native.send(reply)?;
@@ -206,8 +242,39 @@ async fn process(
             .resolve(generation.generation_id, &mut event);
     }
     let owns_thread = events::thread_id(&event) == Some(&runtime.binding.session.id);
+    let mut projected_event = event.clone();
+    review_turn.project(&mut projected_event, &runtime.binding.session.id);
+    let method = event["method"].as_str().unwrap_or_default();
+    if owns_thread
+        && method == "thread/settings/updated"
+        && !super::denials::reviewer_enabled(runtime)?
+    {
+        generation
+            .denials
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?
+            .clear();
+    }
+    if owns_thread
+        && method == "item/autoApprovalReview/completed"
+        && super::denials::reviewer_enabled(runtime)?
+        && let Some(denial) = super::denials::completed_denial(
+            &event,
+            &runtime.binding.session.id,
+            super::denials::received_at_ms(),
+        )
+    {
+        generation
+            .denials
+            .lock()
+            .map_err(|_| ClientError::RemoteResponse)?
+            .observe(denial);
+    }
     let completed = owns_thread && event["method"] == "turn/completed";
-    if let Some(public) = events::session_event(&event, &runtime.binding.session.id) {
+    if let Some(mut public) = events::session_event(&projected_event, &runtime.binding.session.id) {
+        if owns_thread && let SessionEvent::ToolChanged { item, turn_id } = &mut public {
+            commands.observe(runtime, turn_id, item).await;
+        }
         {
             let mut intent = runtime
                 .intent

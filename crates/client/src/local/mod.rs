@@ -1,7 +1,9 @@
 mod actions;
 pub(crate) mod approvals;
 mod binding;
+mod composer;
 mod creation;
+mod denials;
 mod editing;
 mod events;
 pub(crate) mod gateway;
@@ -15,11 +17,15 @@ mod message_recovery;
 mod metadata;
 pub(crate) mod permissions;
 mod recovery;
+mod reference_context;
+mod review;
 mod route;
+mod shell_changes;
 mod status;
 mod supervisor;
 mod telemetry;
 mod usage;
+mod workspace_read;
 
 use crate::{
     ClientError, Result,
@@ -47,6 +53,7 @@ pub(crate) struct LocalRuntime {
     lease: lease::Lease,
     workspace_lock: crate::workspace_lock::WorkspaceLock,
     has_history: AtomicBool,
+    temporary: bool,
     history_revision: watch::Sender<history::HistoryRevision>,
     history_gate: tokio::sync::Mutex<()>,
     summary: Arc<metadata::SummaryWork>,
@@ -82,12 +89,16 @@ impl LocalRuntime {
         options: OpenOptions<'_>,
     ) -> Result<Arc<Self>> {
         let home = options.home;
-        let snapshot = store.config_snapshot(&remote.server.id).await?;
+        if let Some(binding) = &options.existing {
+            binding::validate(binding, &remote, &home)?;
+        }
+        let progress = options.progress.unwrap_or_else(|| Arc::new(|_| {}));
+        progress(crate::progress::PrepareEvent::Stage(
+            crate::progress::PrepareStage::Synchronize,
+        ));
+        let snapshot = remote.synchronize(store).await?;
         let mode = match &options.existing {
-            Some(binding) => {
-                binding::validate(binding, &remote, &home)?;
-                binding.execution_mode.clone()
-            }
+            Some(binding) => binding.execution_mode.clone(),
             None => execution_mode(&snapshot.effective)?.to_owned(),
         };
         let lease = match &options.existing {
@@ -105,6 +116,7 @@ impl LocalRuntime {
             false,
         )?;
         let recipe = Recipe {
+            store: store.clone(),
             program: options.program.clone(),
             runtime_cache: options.directory.join("cache/runtime"),
             home,
@@ -115,9 +127,9 @@ impl LocalRuntime {
             extension_rules: options.extension_rules,
             mcp_source: options.mcp_source,
             config: snapshot.effective,
+            restore_workspace_read: false,
         };
         let recovery = Arc::new(Recovery::new(store.clone(), remote.server.id.clone()));
-        let progress = options.progress.unwrap_or_else(|| Arc::new(|_| {}));
         let generation = recipe
             .open(
                 remote.clone(),
@@ -178,6 +190,7 @@ impl LocalRuntime {
             }
         };
         let status = generation.native.initial_status();
+        let temporary = generation.native.bootstrap()["thread"]["ephemeral"] == true;
         let runtime = Arc::new(Self {
             generation: RwLock::new(Arc::new(generation)),
             binding,
@@ -188,6 +201,7 @@ impl LocalRuntime {
             workspace_lock,
             recovery,
             has_history: AtomicBool::new(persisted),
+            temporary,
             history_revision: watch::channel(history::HistoryRevision::default()).0,
             history_gate: tokio::sync::Mutex::new(()),
             summary: Arc::default(),
@@ -200,7 +214,7 @@ impl LocalRuntime {
             event_task: Mutex::new(Vec::new()),
             shutdown_once: tokio::sync::OnceCell::new(),
         });
-        if let Err(error) = runtime.load_goal().await {
+        if !temporary && let Err(error) = runtime.load_goal().await {
             runtime.shutdown().await;
             return Err(error);
         }

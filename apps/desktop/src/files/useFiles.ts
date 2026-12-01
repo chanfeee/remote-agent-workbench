@@ -11,6 +11,7 @@ export interface FileChange {
   path: string;
   diff: string;
   workspace?: string;
+  source?: 'agent' | 'command';
 }
 interface RootConnection {
   server: string;

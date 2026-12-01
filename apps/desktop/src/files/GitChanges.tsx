@@ -1,71 +1,112 @@
 import { ErrorText } from '../i18n/controls';
 import { useI18n } from '../i18n';
+import { FolderOpen, GitBranch, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { call, failure } from '../bridge/client';
-import type { GitStatusEntry, GitStatusReport } from '../bridge/files';
-import { Modal } from '../ui/controls';
+import type { FileContext, GitStatusEntry, GitStatusReport } from '../bridge/files';
+import { IconButton } from '../ui/controls';
 import { ChangeView } from './ChangeView';
 import { useWorkspacePages } from './useWorkspacePages';
+import './git-changes.css';
 
-interface Selection {
+const groups = ['Staged', 'Working tree', 'Untracked'] as const;
+type Group = (typeof groups)[number];
+export interface GitSelection {
+  context: FileContext;
   file: GitStatusEntry;
-  staged: boolean;
+  group: Group;
 }
 
-function GitPatch({
-  context,
+export function GitPatch({
   selection,
   onOpen,
+  openInWindow,
+  onClose,
 }: {
-  context: string;
-  selection: Selection;
-  onOpen: (path: string) => void;
+  selection: GitSelection;
+  onOpen: (context: FileContext, path: string) => void;
+  openInWindow: boolean;
+  onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { file, staged } = selection;
+  const { context, file, group } = selection;
   const { path, status } = file;
+  const staged = group === 'Staged';
   const load = useCallback(
     async (cursor?: number) => {
-      const page = await call('file_git_diff', { context, path, staged, cursor });
+      const page = await call('file_git_diff', { context: context.id, path, staged, cursor });
       return { items: [page.diff], next: page.next_cursor, truncated: page.truncated };
     },
-    [context, path, staged],
+    [context.id, path, staged],
   );
   const page = useWorkspacePages(load);
+  const diff = page.items.join('');
   return (
-    <div className="workspace-git-patch">
-      {!status.includes('D') && <button onClick={() => onOpen(path)}>{t('Open file')}</button>}
+    <section className="git-patch" aria-label={t('Git diff')}>
+      <div className="git-patch-heading">
+        <div className="git-location">
+          <strong title={path}>{path}</strong>
+          <small>{t(group)}</small>
+        </div>
+        {!status.includes('D') && (
+          <button onClick={() => onOpen(context, path)}>
+            {t(openInWindow ? 'Open file in new window' : 'Open file')}
+          </button>
+        )}
+        <IconButton label={t('Close Git diff')} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
       <ErrorText message={page.error} />
-      {page.items.length > 0 && <ChangeView diff={page.items.join('')} />}
+      {diff && <ChangeView diff={diff} source="git" />}
+      {!diff && !page.loading && !page.error && page.next === null && !page.truncated && (
+        <p>{t('No text diff is available.')}</p>
+      )}
       {page.loading && <p role="status">{t('Loading Git diff…')}</p>}
       {page.next !== null && (
         <button disabled={page.loading} onClick={page.more}>
-          {t('Load more diff')}
+          {t(page.error ? 'Retry' : 'Load more diff')}
         </button>
       )}
       {page.truncated && page.next === null && <p>{t('Git diff limit reached.')}</p>}
       {page.error && page.next === null && <button onClick={page.retry}>{t('Retry')}</button>}
-    </div>
+    </section>
   );
 }
 
 export function GitChanges({
   context,
-  onOpen,
+  server,
+  path,
+  busy,
+  connectionError,
+  selected,
+  onSelect,
+  onChoose,
+  onReconnect,
   onClose,
 }: {
-  context: string;
-  onOpen: (path: string) => void;
+  context: FileContext | null;
+  server?: string;
+  path?: string;
+  busy: boolean;
+  connectionError: string;
+  selected: GitSelection | null;
+  onSelect: (selection: GitSelection | null) => void;
+  onChoose?: () => void;
+  onReconnect: () => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const [attempt, setAttempt] = useState(0);
   const [report, setReport] = useState<GitStatusReport>();
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState<Selection>();
+  const contextId = context?.id;
+  const location = server && path ? `${server} · ${path}` : path;
   useEffect(() => {
+    if (!contextId) return;
     let active = true;
-    void call('file_git_status', { context }).then(
+    void call('file_git_status', { context: contextId }).then(
       (value) => {
         if (active) setReport(value);
       },
@@ -76,52 +117,78 @@ export function GitChanges({
     return () => {
       active = false;
     };
-  }, [context, attempt]);
+  }, [contextId, attempt]);
   const refresh = () => {
-    setSelected(undefined);
+    onSelect(null);
     setReport(undefined);
     setError('');
     setAttempt((value) => value + 1);
   };
-  const entry = (file: GitStatusEntry, staged: boolean) => (
-    <li key={file.path}>
-      <button
-        aria-pressed={selected?.file.path === file.path && selected.staged === staged}
-        onClick={() => (file.status === '??' ? onOpen(file.path) : setSelected({ file, staged }))}
-      >
-        <span className="git-status-code">{file.status.trim()}</span> {file.path}
-      </button>
-    </li>
-  );
+  const entries = {
+    Staged: report?.entries.filter((file) => file.staged) ?? [],
+    'Working tree': report?.entries.filter((file) => file.unstaged && file.status !== '??') ?? [],
+    Untracked: report?.entries.filter((file) => file.status === '??') ?? [],
+  };
   return (
-    <Modal closeLabel={t('Close')} title={t('Workspace Git Changes')} onClose={onClose} wide className="workspace-tool">
-      <div className="workspace-git-heading">
-        {report?.branch && <strong>{report.branch}</strong>}
-        <button onClick={refresh} disabled={!report && !error}>
-          {t('Refresh Git status')}
-        </button>
-      </div>
-      <ErrorText message={error} />
-      {!report && !error && <p role="status">{t('Loading Git status…')}</p>}
-      {report && !report.available && <p>{t('Git is unavailable for this workspace.')}</p>}
-      {report?.available && report.entries.length === 0 && <p>{t('No workspace changes.')}</p>}
-      {report?.truncated && <p>{t('Git status limit reached.')}</p>}
-      {!!report?.entries.length && (
-        <div className="workspace-git">
-          <div className="workspace-git-files">
-            {([true, false] as const).map((staged) => {
-              const entries = report.entries.filter((file) => (staged ? file.staged : file.unstaged));
-              return (
-                <section key={String(staged)}>
-                  <h3>{staged ? t('Staged') : t('Working tree')}</h3>
-                  <ul className="workspace-results">{entries.map((file) => entry(file, staged))}</ul>
-                </section>
-              );
-            })}
-          </div>
-          {selected && <GitPatch context={context} selection={selected} onOpen={onOpen} />}
+    <section className="git-sidebar" aria-label={t('Workspace Git Changes')}>
+      <header className="git-sidebar-heading">
+        <h2>{t('Git Changes')}</h2>
+        <IconButton label={t('Choose Git repository')} disabled={!onChoose} onClick={onChoose}>
+          <FolderOpen size={16} />
+        </IconButton>
+        <IconButton label={t('Refresh Git status')} disabled={!context || (!report && !error)} onClick={refresh}>
+          <RefreshCw size={15} />
+        </IconButton>
+        <IconButton label={t('Close Git changes')} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </header>
+      {location && (
+        <div className="git-location">
+          {report?.branch && (
+            <strong title={report.branch}>
+              <GitBranch size={13} />
+              {report.branch}
+            </strong>
+          )}
+          <small title={location}>{location}</small>
         </div>
       )}
-    </Modal>
+      <ErrorText message={connectionError || error} />
+      {(connectionError || (path && !context && !busy)) && (
+        <button className="git-retry" onClick={onReconnect}>
+          {t(connectionError ? 'Retry' : 'Connect')}
+        </button>
+      )}
+      {(busy || (context && !report && !error)) && <p role="status">{t('Loading Git status…')}</p>}
+      {!location && !busy && <p>{t('Choose Git repository')}</p>}
+      {report && !report.available && <p>{t('Git is unavailable for this directory.')}</p>}
+      {report?.available && report.entries.length === 0 && <p>{t('No workspace changes.')}</p>}
+      {report?.truncated && <p>{t('Git status limit reached.')}</p>}
+      {context && report?.available && (
+        <div className="git-files">
+          {groups.map((group) => (
+            <section key={group} aria-label={t(group)}>
+              <h3>
+                {t(group)} <span>{entries[group].length}</span>
+              </h3>
+              <ul>
+                {entries[group].map((file) => (
+                  <li key={file.path}>
+                    <button
+                      title={file.path}
+                      aria-pressed={selected?.file.path === file.path && selected.group === group}
+                      onClick={() => onSelect({ context, file, group })}
+                    >
+                      <span className="git-status-code">{file.status.trim()}</span> <span>{file.path}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

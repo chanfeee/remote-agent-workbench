@@ -4,7 +4,9 @@ import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EditorArea } from '../../src/app/ResourcePanels';
 import { call } from '../../src/bridge/client';
-import type { FileContext, GitStatusReport } from '../../src/bridge/files';
+import type { FileContext } from '../../src/bridge/files';
+import type { ToolItem } from '../../src/bridge/types';
+import { ToolMessage } from '../../src/chat/ToolMessage';
 import { FileTree } from '../../src/files/FileTree';
 import { useFileActions } from '../../src/files/useFileActions';
 import { useFiles } from '../../src/files/useFiles';
@@ -81,68 +83,103 @@ it('opens Workspace Search from the shortcut and sends the query, glob and case 
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
-it('shows branch, staged and working changes and opens only files that still exist', async () => {
-  const status: GitStatusReport = {
-    available: true,
-    branch: 'feature/fixture',
-    truncated: false,
-    entries: [
-      { path: 'staged.txt', status: 'M ', staged: true, unstaged: false },
-      { path: 'modified.txt', status: ' M', staged: false, unstaged: true },
-      { path: 'removed.txt', status: ' D', staged: false, unstaged: true },
-      { path: 'untracked.txt', status: '??', staged: false, unstaged: true },
-    ],
+it('opens an Agent fileChange in the sidebar without Git metadata', async () => {
+  const changes = [
+    { path: '/workspace/native-created.txt', diff: 'plain text created by apply_patch\n' },
+    { path: '/workspace/native-existing.txt', diff: '@@ -1 +1 @@\n-before line\n+after line\n' },
+  ];
+  const tool: ToolItem = {
+    id: 'agent-change',
+    kind: 'fileChange',
+    title: 'File changes · 2 files',
+    status: 'completed',
+    output: '',
+    changes,
   };
-  invoke.mockImplementation(async (command) => {
-    if (command === 'file_git_status') return status;
-    if (command === 'file_git_diff')
-      return {
-        diff: '--- a/modified.txt\n+++ b/modified.txt\n@@ -1 +1 @@\n-before\n+after\n',
-        next_cursor: null,
-        truncated: false,
-      };
-    throw new Error(`Unexpected command: ${command}`);
-  });
-  const open = mountTools();
-  const showChanges = page.getByRole('button', { name: 'Workspace Git Changes' });
-  await showChanges.click();
-  const dialog = page.getByRole('dialog', { name: 'Workspace Git Changes' });
-  await expect.element(dialog.getByText('feature/fixture')).toBeVisible();
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('file_git_status', { context: context.id });
-  await expect.element(dialog.getByRole('heading', { name: 'Staged' })).toBeVisible();
-  await expect.element(dialog.getByRole('heading', { name: 'Working tree' })).toBeVisible();
-  const patch = dialog.getByRole('region', { name: 'File changes' });
-  const openFile = dialog.getByRole('button', { name: 'Open file', exact: true });
+  function Fixture() {
+    const files = useFiles();
+    return (
+      <div style={{ display: 'flex', height: 450 }}>
+        <Tooltip.Provider>
+          <EditorArea
+            app={{
+              preferences: { ...preferences, editor_visible: true, editor_width: 560 },
+              report: noop,
+              changePreferences: noop,
+              dark: false,
+              setError: noop,
+            }}
+            nav={{ fileContext: context, workspace: context, target: context, serverHome: null }}
+            files={files}
+            fileActions={{ save: async () => {}, close: async () => true }}
+          />
+          <ToolMessage
+            tool={tool}
+            report={noop}
+            onDiff={(change) => files.setDiff({ ...change, workspace: context.id })}
+          />
+        </Tooltip.Provider>
+      </div>
+    );
+  }
+  render(<Fixture />);
+  await expect.element(page.getByRole('button', { name: /^File changes · 2 files/ })).not.toBeInTheDocument();
+  await page.getByRole('button', { name: '/workspace/native-created.txt' }).click();
+  const editor = page.getByRole('region', { name: 'File editor' });
+  await expect.element(editor.getByText('Agent changes', { exact: true })).toBeVisible();
+  const diff = editor.getByRole('region', { name: 'File changes' });
+  await expect.element(diff).toMatchTextContent('plain text created by apply_patch');
+  await expect.element(diff.getByText('plain text created by apply_patch', { exact: true })).toHaveClass('change-raw');
+  await page.getByRole('button', { name: '/workspace/native-existing.txt' }).click();
+  await expect.element(diff).toMatchTextContent('−before line');
+  await expect.element(diff).toMatchTextContent('+after line');
+  expect(invoke).not.toHaveBeenCalled();
+});
 
-  await dialog.getByRole('button', { name: 'M staged.txt' }).click();
-  await expect.element(patch.getByText('+after')).toBeVisible();
-  expect(invoke).toHaveBeenLastCalledWith('file_git_diff', {
-    context: context.id,
-    path: 'staged.txt',
-    staged: true,
-    cursor: undefined,
-  });
-  await expect.element(openFile).toBeVisible();
-
-  await dialog.getByRole('button', { name: 'D removed.txt' }).click();
-  await expect.element(openFile).not.toBeInTheDocument();
-  await dialog.getByRole('button', { name: 'M modified.txt' }).click();
-  await expect.element(patch.getByText('+after')).toBeVisible();
-  expect(invoke).toHaveBeenLastCalledWith('file_git_diff', {
-    context: context.id,
-    path: 'modified.txt',
-    staged: false,
-    cursor: undefined,
-  });
-  await openFile.click();
-  expect(open).toHaveBeenCalledExactlyOnceWith(context, 'modified.txt');
-  await expect.element(dialog).not.toBeInTheDocument();
-
-  await showChanges.click();
-  await dialog.getByRole('button', { name: '?? untracked.txt' }).click();
-  expect(open).toHaveBeenNthCalledWith(2, context, 'untracked.txt');
-  expect(invoke).toHaveBeenLastCalledWith('file_git_status', { context: context.id });
-  await expect.element(dialog).not.toBeInTheDocument();
+it('labels command-created file diffs by their workspace snapshot source', async () => {
+  const tool: ToolItem = {
+    id: 'shell-command-change',
+    kind: 'commandExecution',
+    title: "printf 'created\\n' > created.txt",
+    status: 'completed',
+    output: '',
+    changes: [{ path: '/project/created.txt', diff: '--- /dev/null\n+++ b/created.txt\n@@ -0,0 +1 @@\n+created\n' }],
+  };
+  function Fixture() {
+    const files = useFiles();
+    return (
+      <div style={{ display: 'flex', height: 450 }}>
+        <Tooltip.Provider>
+          <EditorArea
+            app={{
+              preferences: { ...preferences, editor_visible: true, editor_width: 560 },
+              report: noop,
+              changePreferences: noop,
+              dark: false,
+              setError: noop,
+            }}
+            nav={{ fileContext: context, workspace: context, target: context, serverHome: null }}
+            files={files}
+            fileActions={{ save: async () => {}, close: async () => true }}
+          />
+          <ToolMessage
+            tool={tool}
+            report={noop}
+            onDiff={(change) => files.setDiff({ ...change, workspace: context.id })}
+          />
+        </Tooltip.Provider>
+      </div>
+    );
+  }
+  render(<Fixture />);
+  const label = page.getByText('Workspace changes during command', { exact: true });
+  await expect.element(label).toBeVisible();
+  await page.getByRole('button', { name: '/project/created.txt' }).click();
+  const editor = page.getByRole('region', { name: 'File editor' });
+  await expect.element(editor.getByText('Workspace changes during command', { exact: true })).toBeVisible();
+  const diff = editor.getByRole('region', { name: 'File changes' });
+  await expect.element(diff.getByText('+created')).toBeVisible();
+  expect(invoke).not.toHaveBeenCalled();
 });
 
 function mountFileWorkspace() {

@@ -263,6 +263,45 @@ pub(crate) async fn file_git_diff(
 }
 
 #[tauri::command]
+pub(crate) async fn file_git_worktree_add(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    operation_id: String,
+    session_id: String,
+    browser: String,
+    parent: String,
+    name: String,
+) -> Result<GitWorktreeResult> {
+    let owner = state.window(&window)?;
+    let session = owner.session(&session_id)?;
+    let browser = owner
+        .browsers
+        .lock()
+        .map_err(|_| unavailable())?
+        .get(&browser)
+        .cloned()
+        .ok_or_else(unavailable)?;
+    if browser.server() != session.server() {
+        return Err(Error::new(
+            "SERVER_MISMATCH",
+            "Choose the destination on the same remote server as this session.",
+        ));
+    }
+    // Confirm that the picker still has an open lease and the selected remote
+    // parent remains a directory before invoking Git.
+    browser.list(&parent).await?;
+    let files = owner
+        .client
+        .servers()
+        .files(session.server(), &session.session().cwd)
+        .await?;
+    crate::state::operation(&owner, operation_id, async {
+        Ok(files.git_worktree_add(parent, name).await?)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn file_remove_tree(
     window: WebviewWindow,
     state: State<'_, AppState>,

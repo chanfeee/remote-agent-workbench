@@ -1,6 +1,8 @@
 //! Native configuration preview without starting a thread or opening an environment.
 use crate::engine::Engine;
-use remote_codex_core::desktop::{ConfirmedSettings, ModelOption, SessionDefaults};
+use remote_codex_core::desktop::{
+    ConfirmedSettings, ModelOption, ServiceTierOption, SessionDefaults,
+};
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
 
@@ -93,18 +95,7 @@ pub(crate) async fn catalog(engine: &Engine) -> Result<Catalog, Fault> {
             if model["isDefault"] == true {
                 default_model = model["model"].as_str().map(str::to_owned);
             }
-            result.push(ModelOption {
-                id: text(model, "model"),
-                name: text(model, "displayName"),
-                description: text(model, "description"),
-                default_effort: text(model, "defaultReasoningEffort"),
-                efforts: model["supportedReasoningEfforts"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|e| e["reasoningEffort"].as_str().map(str::to_owned))
-                    .collect(),
-            });
+            result.push(model_option(model));
         }
         cursor = value["nextCursor"].as_str().map(str::to_owned);
         if cursor.is_none() {
@@ -124,6 +115,35 @@ fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().into()
 }
 
+fn model_option(model: &Value) -> ModelOption {
+    ModelOption {
+        id: text(model, "model"),
+        name: text(model, "displayName"),
+        description: text(model, "description"),
+        default_effort: text(model, "defaultReasoningEffort"),
+        efforts: model["supportedReasoningEfforts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|effort| effort["reasoningEffort"].as_str().map(str::to_owned))
+            .collect(),
+        service_tiers: model["serviceTiers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|tier| ServiceTierOption {
+                id: text(tier, "id"),
+                name: text(tier, "name"),
+                description: text(tier, "description"),
+            })
+            .collect(),
+        default_service_tier: model["defaultServiceTier"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,8 +156,26 @@ mod tests {
                 description: String::new(),
                 efforts: vec!["medium".into()],
                 default_effort: "medium".into(),
+                service_tiers: Vec::new(),
+                default_service_tier: None,
             }],
         }
+    }
+    #[test]
+    fn maps_native_service_tiers_and_defaults() {
+        let option = model_option(&json!({
+            "model":"gpt",
+            "displayName":"GPT",
+            "defaultServiceTier":"standard",
+            "serviceTiers":[
+                {"id":"priority","name":"Fast","description":"Faster responses"},
+                {"id":"standard","name":"Standard","description":"Default speed"}
+            ]
+        }));
+        assert_eq!(option.default_service_tier.as_deref(), Some("standard"));
+        assert_eq!(option.service_tiers.len(), 2);
+        assert_eq!(option.service_tiers[0].id, "priority");
+        assert_eq!(option.service_tiers[0].name, "Fast");
     }
     #[test]
     fn native_defaults_and_server_policy_are_independent() -> Result<(), Fault> {

@@ -8,6 +8,7 @@ pub enum OperationKind {
     Read,
     Turn,
     Steer,
+    SessionCommand,
     Settings(Option<bool>),
     GoalStart,
     GoalDefine,
@@ -69,17 +70,13 @@ impl Thread {
                 json!({"data":[self.binding.session.id],"nextCursor":null})
             }));
         }
-        let target = params["threadId"].as_str();
-        let is_child = target != Some(&self.binding.session.id);
-        if (method.starts_with("thread/") || method.starts_with("turn/"))
-            && is_child
-            && !(target.is_some() && is_descendant && Self::allows_descendant(method))
-        {
-            return Err(Fault::new(
-                "SESSION_MISMATCH",
-                "use remote-codex to select or create another session",
-            ));
-        }
+        let is_child = params["threadId"].as_str() != Some(&self.binding.session.id);
+        validate_bound_thread(
+            method,
+            params["threadId"].as_str(),
+            &self.binding.session.id,
+            is_descendant && Self::allows_descendant(method),
+        )?;
         if method == "thread/unsubscribe" {
             return Ok(Prepared::Immediate(json!({"status":"unsubscribed"})));
         }
@@ -89,6 +86,15 @@ impl Thread {
             ));
         }
         let kind = match method {
+            "thread/compact/start" => {
+                settings::known_fields(&params, &["threadId"])?;
+                OperationKind::SessionCommand
+            }
+            "review/start" => {
+                settings::known_fields(&params, &["threadId", "target", "delivery"])?;
+                validate_review_target(&params)?;
+                OperationKind::SessionCommand
+            }
             "fs/createDirectory" | "fs/writeFile" | "fs/readFile" => {
                 attachments::prepare(method, &mut params, Path::new(&self.binding.codex_home))?;
                 OperationKind::Read
@@ -228,6 +234,61 @@ impl Thread {
     }
 }
 
+fn validate_review_target(params: &Value) -> Result<(), Fault> {
+    if let Some(delivery) = params.get("delivery")
+        && !delivery.is_null()
+        && delivery != "inline"
+    {
+        return Err(Fault::new(
+            "UNSUPPORTED_REVIEW_TARGET",
+            "reviews must stay inline on the bound session",
+        ));
+    }
+    let target = params.get("target").ok_or_else(invalid_review_target)?;
+    match target["type"].as_str() {
+        Some("uncommittedChanges") => settings::known_fields(target, &["type"]),
+        Some("custom") => {
+            settings::known_fields(target, &["type", "instructions"])?;
+            if target["instructions"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+            {
+                Ok(())
+            } else {
+                Err(invalid_review_target())
+            }
+        }
+        // Native baseBranch and commit targets resolve Git state on the app-server
+        // host. Remote base-branch reviews are converted to a custom target whose
+        // instructions resolve the ref through the bound remote workspace.
+        _ => Err(invalid_review_target()),
+    }
+}
+
+fn invalid_review_target() -> Fault {
+    Fault::new(
+        "UNSUPPORTED_REVIEW_TARGET",
+        "review only supports uncommitted changes or a remote-workspace custom target",
+    )
+}
+
+fn validate_bound_thread(
+    method: &str,
+    target: Option<&str>,
+    bound: &str,
+    allowed_descendant: bool,
+) -> Result<(), Fault> {
+    let requires_binding =
+        method.starts_with("thread/") || method.starts_with("turn/") || method == "review/start";
+    if requires_binding && target != Some(bound) && !allowed_descendant {
+        return Err(Fault::new(
+            "SESSION_MISMATCH",
+            "use remote-codex to select or create another session",
+        ));
+    }
+    Ok(())
+}
+
 fn permission_intent(params: &Value) -> Option<bool> {
     if let Some(preset) = params["permissions"].as_str() {
         Some(preset == ":danger-full-access")
@@ -245,5 +306,49 @@ pub fn response(id: Value, result: Result<Value, Fault>) -> Value {
         Err(error) => {
             json!({"id":id,"error":{"code":-32000,"message":error.message,"data":{"code":error.code,"outcome_unknown":error.outcome_unknown}}})
         }
+    }
+}
+
+#[cfg(test)]
+mod action_scope_tests {
+    use super::*;
+
+    #[test]
+    fn review_and_compact_are_restricted_to_the_bound_session() {
+        for method in ["thread/compact/start", "review/start"] {
+            assert!(validate_bound_thread(method, Some("bound"), "bound", false).is_ok());
+            assert_eq!(
+                validate_bound_thread(method, Some("other"), "bound", false)
+                    .err()
+                    .map(|fault| fault.code),
+                Some("SESSION_MISMATCH".into())
+            );
+            assert!(validate_bound_thread(method, None, "bound", false).is_err());
+        }
+    }
+
+    #[test]
+    fn review_rejects_targets_that_resolve_git_on_the_app_server_host() {
+        for target in [
+            json!({"type":"baseBranch","branch":"main"}),
+            json!({"type":"commit","sha":"abc123"}),
+            json!({"type":"uncommittedChanges","path":"/client/path"}),
+            json!({"type":"custom","instructions":" "}),
+        ] {
+            assert!(validate_review_target(&json!({"target":target})).is_err());
+        }
+        assert!(validate_review_target(&json!({"target":{"type":"uncommittedChanges"}})).is_ok());
+        assert!(
+            validate_review_target(
+                &json!({"target":{"type":"custom","instructions":"resolve on remote"}})
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_review_target(
+                &json!({"target":{"type":"uncommittedChanges"},"delivery":"separate"})
+            )
+            .is_err()
+        );
     }
 }

@@ -105,7 +105,7 @@ impl ServerService {
             state.options.check_ssh_password_saving()?;
         }
         SshEndpoint::parse(&request.address, request.port)?;
-        if state.options.service.bytes.is_empty() {
+        if state.options.service.bytes().is_empty() {
             return Err(ClientError::Argument(
                 "service bundle missing; follow Build from source in CONTRIBUTING.md",
             ));

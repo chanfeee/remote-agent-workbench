@@ -16,6 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 url.workspace = true
@@ -27,4 +28,3 @@ workspace = true
 
 [dev-dependencies]
 remote-codex-test-support = { path = "../test-support" }
-tempfile.workspace = true

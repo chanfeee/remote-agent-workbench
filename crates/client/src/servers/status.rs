@@ -33,7 +33,8 @@ pub(crate) async fn refresh(
                 let name = record.name.clone();
                 let server_id = record.id.clone();
                 let operation = async {
-                    if connections.synchronize_cached(&server_id, store).await? {
+                    if let Some(remote) = connections.cached_healthy(&server_id) {
+                        remote.probe().await?;
                         return Ok::<_, ClientError>(());
                     }
                     let remote = Remote::connect_running(
@@ -44,10 +45,7 @@ pub(crate) async fn refresh(
                         use_saved_passwords,
                     )
                     .await?;
-                    let synchronized = remote.synchronize(store).await;
-                    let closed = remote.close().await;
-                    synchronized?;
-                    closed?;
+                    remote.close().await?;
                     Ok::<_, ClientError>(())
                 };
                 let result = tokio::time::timeout(Duration::from_secs(10), operation).await;

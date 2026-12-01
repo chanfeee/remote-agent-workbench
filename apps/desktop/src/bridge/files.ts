@@ -83,3 +83,6 @@ export interface GitDiffPage {
   next_cursor: number | null;
   truncated: boolean;
 }
+export interface GitWorktreeResult {
+  path: string;
+}

@@ -14,7 +14,7 @@ pub(crate) fn notice(
     json: bool,
 ) -> std::io::Result<()> {
     if json {
-        let mut value = serde_json::to_value(notice)?;
+        let mut value = serde_json::to_value(&notice)?;
         value["level"] = serde_json::json!("warning");
         value["message"] = serde_json::json!(notice.message());
         writeln!(writer, "{value}")

@@ -1,4 +1,4 @@
-use super::Store;
+use super::{Store, execution::ledger_error};
 use crate::{Checked, Result};
 use remote_codex_protocol::{ExecutionStatus, Fault};
 use sqlx::SqliteConnection;
@@ -97,7 +97,7 @@ impl Store {
         let row = sqlx::query_as::<_, (String, String, String, String, Option<String>, i64)>(
             "SELECT service_instance,boot_id,host_id,state,lost_reason,replay_floor FROM execution_channels WHERE id=? AND profile=?")
             .bind(channel).bind(profile).fetch_optional(&self.pool).await
-            .checked("STORAGE_ERROR", "cannot inspect execution recovery")?;
+            .map_err(|error| ledger_error("cannot inspect execution recovery", error))?;
         let (service_instance, boot_id, host_id, mut state, mut reason, replay_floor) = row
             .ok_or_else(|| {
                 Fault::new(
@@ -124,7 +124,7 @@ impl Store {
         .bind(channel)
         .fetch_one(&self.pool)
         .await
-        .checked("STORAGE_ERROR", "cannot inspect operation outcomes")?;
+        .map_err(|error| ledger_error("cannot inspect operation outcomes", error))?;
         let evidence_available = reason.as_deref() != Some("evidence_expired");
         Ok(ExecutionStatus {
             channel: channel.into(),

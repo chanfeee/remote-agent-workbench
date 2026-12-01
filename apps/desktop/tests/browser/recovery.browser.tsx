@@ -5,7 +5,7 @@ import { page } from 'vitest/browser';
 import { StatusBar } from '../../src/app/StatusBar';
 import { call } from '../../src/bridge/client';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
-import type { CachedSession, Catalog, Environment, Goal } from '../../src/bridge/types';
+import type { CachedSession, Catalog, Environment, Goal, Progress } from '../../src/bridge/types';
 import { GoalProgress } from '../../src/chat/composer/GoalProgress';
 import { PendingMessage } from '../../src/chat/drafts/PendingMessage';
 import { DraftStore } from '../../src/chat/drafts/store';
@@ -27,29 +27,33 @@ function mountStatus({
   appError = '',
   fileError = '',
   environment,
+  progress = {},
 }: {
   appError?: string;
   fileError?: string;
   environment?: Environment;
+  progress?: Record<string, Progress>;
 }) {
   const chat = environment
     ? { ...initialChat(opened.session, workspace.server, opened.settings, []), environment }
     : undefined;
   render(
-    <StatusBar
-      progress={{}}
-      transfers={null}
-      drafts={new DraftStore()}
-      draftKey={null}
-      busy={false}
-      ready
-      workspace={Boolean(chat)}
-      chat={chat}
-      appError={appError}
-      fileError={fileError}
-      authenticating={false}
-      report={vi.fn()}
-    />,
+    <Tooltip.Provider>
+      <StatusBar
+        progress={progress}
+        transfers={null}
+        drafts={new DraftStore()}
+        draftKey={null}
+        busy={false}
+        ready
+        workspace={Boolean(chat)}
+        chat={chat}
+        appError={appError}
+        fileError={fileError}
+        authenticating={false}
+        report={vi.fn()}
+      />
+    </Tooltip.Provider>,
   );
   return page.getByLabelText('Workspace status').getByRole('status');
 }
@@ -81,17 +85,41 @@ it('updates a file diagnostic and its tooltip when the language changes', async 
 });
 
 it.each([
+  ['preview', 'Loading preview', '正在加载预览'],
+  ['download', 'Downloading', '正在下载'],
+] as const)('finds the localized status bar label for %s progress', async (kind, english, chinese) => {
+  const amount = ' · 0.5 / 1.0 MiB · 50%';
+  const status = mountStatus({
+    progress: {
+      fixture: { type: 'transfer', data: { kind, transferred_bytes: 512 * 1024, total_bytes: 1024 * 1024 } },
+    },
+  });
+  await expect.element(status).toHaveTextContent(english + amount);
+
+  acceptPreferences({ ...defaultAppPreferences, language: 'zh-CN', revision: ++revision });
+  const localized = page.getByLabelText('工作区状态').getByRole('status');
+  await expect.element(localized).toHaveTextContent(chinese + amount);
+});
+
+it.each([
   [{ status: 'ready' }, 'online', 'Ready'],
   [
     { status: 'reconnecting', attempt: 1, max_attempts: 3, retry_in_ms: 5000 },
     'busy',
-    'Reconnecting · attempt 1/3 · retry in 5s',
+    'Reconnecting to remote execution environment · attempt 1/3 · retry in 5s',
   ],
   [{ status: 'recovering', reason: 'fixture recovery' }, 'busy', 'Restoring execution environment…'],
 ] as const)('keeps live session status when an unrelated action fails (%j)', async (environment, tone, label) => {
   const status = mountStatus({ environment, appError: 'Unrelated fixture action failed' });
   await expect.element(status).toHaveAttribute('data-state', tone);
   await expect.element(status.getByText(label, { exact: true })).toHaveAttribute('title', label);
+});
+
+it('identifies the reconnecting remote environment in Chinese during an attempt', async () => {
+  acceptPreferences({ ...defaultAppPreferences, language: 'zh-CN', revision: ++revision });
+  mountStatus({ environment: { status: 'reconnecting', attempt: 1, max_attempts: 10, retry_in_ms: 0 } });
+  const status = page.getByLabelText('工作区状态').getByRole('status');
+  await expect.element(status).toHaveTextContent('正在重新连接远程执行环境 · 第 1/10 次尝试');
 });
 
 const archived = (id: string, title: string, cwd: string): CachedSession => ({
