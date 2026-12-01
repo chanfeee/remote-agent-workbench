@@ -85,6 +85,7 @@ export type SessionAction =
       };
     }
   | { action: 'retry' }
+  | { action: 'disconnect' | 'reconnect' }
   | { action: 'compact' }
   | { action: 'review'; target: ReviewTarget };
 export type ComposerMode = 'code' | 'plan' | 'goal';

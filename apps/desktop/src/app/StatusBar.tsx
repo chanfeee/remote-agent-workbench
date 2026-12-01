@@ -3,10 +3,13 @@ import { ChevronUp, X } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { call } from '../bridge/client';
+import type { SessionAction } from '../bridge/session';
 import type { Progress } from '../bridge/types';
 import type { DraftStore } from '../chat/drafts/store';
 import type { ChatSummary } from '../chat/store';
+import type { Ask } from '../ui/useDialog';
 import { IconButton } from '../ui/controls';
+import { SessionConnectionControl } from './SessionConnectionControl';
 import { contextStatus, errorStatus, operationStatus, type Status } from './status';
 import styles from './StatusBar.module.css';
 
@@ -32,6 +35,8 @@ export function StatusBar({
   appError,
   fileError,
   authenticating,
+  ask,
+  sessionAction,
   report,
 }: {
   progress: Record<string, Progress>;
@@ -49,6 +54,8 @@ export function StatusBar({
   appError: string;
   fileError: string;
   authenticating: boolean;
+  ask?: Ask;
+  sessionAction?: (id: string, action: Extract<SessionAction, { action: 'disconnect' | 'reconnect' }>) => Promise<void>;
   report: (error: unknown) => void;
 }) {
   const { t } = useI18n();
@@ -154,6 +161,9 @@ export function StatusBar({
         >
           {chat.session.id.slice(0, 8)}
         </button>
+      )}
+      {ask && sessionAction && (
+        <SessionConnectionControl chat={chat ?? null} ask={ask} sessionAction={sessionAction} report={report} />
       )}
     </footer>
   );

@@ -148,6 +148,8 @@ If the desktop app does not detect Codex, enter its absolute path under
 
 To resume a conversation, click its session in the sidebar.
 
+In an open conversation, **Disconnect session** in the status bar detaches its remote execution connection. The conversation stays open and can still receive model output. Running remote commands are subject to the server's disconnect policy. Choose **Reconnect session** to restore execution for the same conversation.
+
 ### CLI
 
 Add a server and start a session, replacing the example host and workspace path:

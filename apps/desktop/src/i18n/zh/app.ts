@@ -91,6 +91,12 @@ export const app = {
   'Attention required': '需要处理',
   'Starting…': '正在启动…',
   'Session closed': '会话已关闭',
+  'Manually disconnected': '已手动断开',
+  'Disconnect session': '断开会话连接',
+  'Reconnect session': '重新连接会话',
+  'Disconnect this session?': '断开此会话？',
+  'Disconnect remote execution for this session? Running remote commands may be interrupted. This chat, history, and draft will stay open.':
+    '断开此会话的远程执行连接？正在运行的远程命令可能会中断。此聊天、历史记录和草稿仍会保留。',
   Ready: '就绪',
   'Reconnecting to remote execution environment · attempt {attempt}/{max}':
     '正在重新连接远程执行环境 · 第 {attempt}/{max} 次尝试',

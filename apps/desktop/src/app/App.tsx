@@ -420,6 +420,8 @@ function WorkspaceApp({
               appError={app.error}
               fileError={nav.fileError}
               authenticating={app.prompts.length > 0}
+              ask={dialog.ask}
+              sessionAction={(id, action) => chats.action(id, action)}
               report={app.report}
             />
           </div>

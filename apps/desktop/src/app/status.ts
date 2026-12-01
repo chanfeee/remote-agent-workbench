@@ -87,6 +87,8 @@ export function contextStatus(input: {
       };
     case 'recovering':
       return { label: t('Restoring execution environment…'), tone: 'busy' };
+    case 'disconnected':
+      return { label: t('Manually disconnected'), tone: 'idle' };
     case 'closed':
       return { label: t('Disconnected'), tone: 'idle' };
     default:

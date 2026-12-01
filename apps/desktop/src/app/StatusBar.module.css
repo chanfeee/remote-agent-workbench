@@ -62,6 +62,11 @@
 .session {
   font-variant-numeric: tabular-nums;
 }
+.sessionControl {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .transfers {
   display: flex;
   min-width: 0;

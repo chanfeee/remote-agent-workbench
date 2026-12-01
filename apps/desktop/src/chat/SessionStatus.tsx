@@ -35,6 +35,7 @@ export function SessionStatus({
     ready: 'Ready',
     reconnecting: 'Reconnecting',
     recovering: 'Recovering',
+    disconnected: 'Manually disconnected',
     action_required: 'Needs attention',
     closed: 'Closed',
   }[chat.environment.status];
