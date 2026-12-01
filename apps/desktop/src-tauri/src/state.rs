@@ -38,6 +38,7 @@ pub(crate) struct WindowState {
     pub sessions: Mutex<HashMap<String, LiveSession>>,
     pub workspaces: Mutex<HashMap<String, WorkspaceHandle>>,
     pub host_chats: remote_codex_client::application::composer_host::HostChats,
+    pub file_server_binding: Option<FileServerBinding>,
     pub file_contexts: Mutex<HashMap<String, FileHandle>>,
     pub browsers: Mutex<HashMap<String, DirectoryBrowser>>,
     pub terminals: Mutex<HashMap<String, Arc<ShellHandle>>>,
@@ -89,6 +90,7 @@ impl WindowState {
         channel: Channel<Event>,
         program: Option<std::path::PathBuf>,
         local_extensions: std::path::PathBuf,
+        file_server_binding: Option<FileServerBinding>,
     ) -> Result<Self> {
         let events = Arc::new(Mutex::new(channel));
         let authentication = Arc::new(Mutex::new(HashMap::<
@@ -135,6 +137,7 @@ impl WindowState {
             sessions: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
             host_chats: Default::default(),
+            file_server_binding,
             file_contexts: Mutex::new(HashMap::new()),
             browsers: Mutex::new(HashMap::new()),
             terminals: Mutex::new(HashMap::new()),

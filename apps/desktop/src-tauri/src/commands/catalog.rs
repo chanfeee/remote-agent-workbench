@@ -35,11 +35,21 @@ pub(crate) async fn attach(
         let preferences = super::window::load_preferences(&window)?;
         let local_extensions =
             super::window::preferences_root(&window)?.join("local-extensions.json");
+        let file_server_binding = match state
+            .startup_targets
+            .lock()
+            .map_err(|_| unavailable())?
+            .get(window.label())
+        {
+            Some(target) => target.file_server_binding()?,
+            None => None,
+        };
         let context = Arc::new(
             WindowState::new(
                 channel,
                 preferences.codex_program.map(Into::into),
                 local_extensions,
+                file_server_binding,
             )
             .await?,
         );

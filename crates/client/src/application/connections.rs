@@ -1,5 +1,5 @@
 use super::{
-    State,
+    FileServerBinding, State,
     configuration_sync::{ConfigSync, ConfigSyncWaiter},
 };
 use crate::{
@@ -206,6 +206,14 @@ impl State {
         &self,
         record: ConnectionRecord,
     ) -> Result<(Arc<Remote>, Hello)> {
+        self.connect_with_file_binding(record, None).await
+    }
+
+    pub(super) async fn connect_with_file_binding(
+        &self,
+        record: ConnectionRecord,
+        binding: Option<&FileServerBinding>,
+    ) -> Result<(Arc<Remote>, Hello)> {
         self.ensure_open()?;
         let server_id = record.id.clone();
         let slot = self.connections.slot(&server_id)?;
@@ -214,12 +222,18 @@ impl State {
         if self.connections.closed.load(Ordering::Acquire) || slot.closing.load(Ordering::Acquire) {
             return Err(ClientError::Argument("application client is closed"));
         }
+        if let (Some(binding), Some(remote)) = (binding, cached.as_ref()) {
+            binding.check_remote(remote)?;
+        }
         let recovered = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
             recover_cached(&self.store, &mut cached),
         )
         .await?;
         if let Some((remote, hello)) = recovered {
+            if let Some(binding) = binding {
+                binding.check_remote(&remote)?;
+            }
             self.ensure_open()?;
             if self.connections.closed.load(Ordering::Acquire)
                 || slot.closing.load(Ordering::Acquire)
@@ -247,6 +261,12 @@ impl State {
             ),
         )
         .await?;
+        if let Some(binding) = binding
+            && let Err(error) = binding.check_remote(&remote)
+        {
+            let _ = remote.shutdown().await;
+            return Err(error);
+        }
         remote.bind_identity(&self.store).await?;
         let remote = Arc::new(remote);
         if self.ensure_open().is_err()

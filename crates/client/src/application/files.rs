@@ -1,7 +1,10 @@
 mod read;
 
-use super::ServerService;
-use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
+use super::{ServerService, State};
+use crate::{
+    ClientError, Result, connection::SshEndpoint, remote::Remote, store::ConnectionRecord,
+    workspace_lock::WorkspaceLock,
+};
 use remote_codex_protocol::{
     DirectoryPage, FileRequest, Request, WORKSPACE_GIT_CAPABILITY,
     WORKSPACE_GIT_WORKTREE_CAPABILITY, WORKSPACE_REMOVE_RECURSIVE_CAPABILITY,
@@ -79,17 +82,89 @@ struct FileOwner {
     stream_workspace_text: AtomicBool,
     operations: tokio::sync::RwLock<()>,
 }
+/// The connection identity captured at the source of a native file window.
+#[derive(Clone)]
+pub struct FileServerBinding {
+    id: String,
+    endpoint: SshEndpoint,
+    installation: String,
+}
+
+impl FileServerBinding {
+    fn changed() -> ClientError {
+        ClientError::RemoteFault(
+            "FILE_SERVER_CHANGED".into(),
+            "The file's server changed while opening. Open the file again from its current server."
+                .into(),
+            false,
+        )
+    }
+
+    async fn record(&self, state: &State, server: &str) -> Result<ConnectionRecord> {
+        let record = state
+            .store
+            .connection_by_id(&self.id)
+            .await
+            .map_err(|error| {
+                if matches!(error, ClientError::NotFound) {
+                    Self::changed()
+                } else {
+                    error
+                }
+            })?;
+        if record.name != server || record.endpoint != self.endpoint {
+            return Err(Self::changed());
+        }
+        Ok(record)
+    }
+
+    pub(super) fn check_remote(&self, remote: &Remote) -> Result<()> {
+        if remote.server.id != self.id
+            || remote.server.endpoint != self.endpoint
+            || remote.identity.identity != self.installation
+        {
+            return Err(Self::changed());
+        }
+        Ok(())
+    }
+}
+
 impl ServerService {
     pub async fn files(&self, server: &str, path: &str) -> Result<FileHandle> {
         FileHandle::open(&self.client, server, path).await
     }
+
+    pub async fn bound_files(
+        &self,
+        server: &str,
+        path: &str,
+        binding: &FileServerBinding,
+    ) -> Result<FileHandle> {
+        FileHandle::open_with_binding(&self.client, server, path, Some(binding)).await
+    }
 }
 impl FileHandle {
     pub(super) async fn open(client: &super::Client, server: &str, path: &str) -> Result<Self> {
+        Self::open_with_binding(client, server, path, None).await
+    }
+
+    async fn open_with_binding(
+        client: &super::Client,
+        server: &str,
+        path: &str,
+        binding: Option<&FileServerBinding>,
+    ) -> Result<Self> {
         let state = &client.0;
         state.ensure_open()?;
-        let record = state.store.find_connection(server).await?;
-        let (remote, hello) = state.connect_with_hello(record).await?;
+        let record = match binding {
+            Some(binding) => binding.record(state, server).await?,
+            None => state.store.find_connection(server).await?,
+        };
+        let (remote, hello) = state.connect_with_file_binding(record, binding).await?;
+        if let Some(binding) = binding {
+            // The saved endpoint may have changed while establishing the connection.
+            binding.record(state, server).await?;
+        }
         if !hello
             .capabilities
             .iter()
@@ -136,6 +211,14 @@ impl FileHandle {
     }
     pub fn server_id(&self) -> &str {
         &self.0.remote.server.id
+    }
+    pub fn server_binding(&self) -> Result<FileServerBinding> {
+        self.ensure_open()?;
+        Ok(FileServerBinding {
+            id: self.server_id().to_owned(),
+            endpoint: self.0.remote.server.endpoint.clone(),
+            installation: self.remote_identity().to_owned(),
+        })
     }
     pub fn close(&self) {
         self.0.closed.store(true, Ordering::Release);

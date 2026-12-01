@@ -3,6 +3,7 @@ use crate::{
     error::{Error, Result},
     state::{AppState, WindowState},
 };
+use remote_codex_client::application::FileServerBinding;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -22,6 +23,8 @@ pub(crate) enum WindowTarget {
         context: String,
         transfer: String,
         document: FileDocument,
+        #[serde(skip)]
+        binding: Option<FileServerBinding>,
     },
 }
 impl WindowTarget {
@@ -36,8 +39,20 @@ impl WindowTarget {
             _ => None,
         }
     }
+    pub(crate) fn file_server_binding(&self) -> Result<Option<FileServerBinding>> {
+        match self {
+            Self::File { binding, .. } => Ok(Some(binding.clone().ok_or_else(|| {
+                Error::new(
+                    "INVALID_FILE",
+                    "The file window is missing its source connection.",
+                )
+            })?)),
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) async fn validate(
-        &self,
+        &mut self,
         context: &WindowState,
         state: &AppState,
     ) -> Result<Option<(String, String)>> {
@@ -46,6 +61,7 @@ impl WindowTarget {
                 context: id,
                 transfer,
                 document,
+                binding,
             } => {
                 uuid::Uuid::parse_str(transfer)
                     .map_err(|_| Error::new("INVALID_TRANSFER", "Invalid file transfer."))?;
@@ -57,6 +73,7 @@ impl WindowTarget {
                         "This file belongs to a different location.",
                     ));
                 }
+                *binding = Some(files.server_binding()?);
                 Ok(None)
             }
             Self::Server { server } => {
@@ -102,5 +119,25 @@ impl WindowTarget {
                 Ok(Some((session.server, session.session.cwd)))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn file_window_binding_can_only_be_populated_by_the_native_launcher() -> Result<()> {
+        let target: WindowTarget = serde_json::from_value(json!({
+            "kind": "file",
+            "context": "origin-files",
+            "transfer": "legacy-transfer",
+            "document": { "kind": "preview", "server": "saved", "root": "/workspace", "path": "file.txt" },
+            "binding": { "id": "injected" }
+        }))?;
+        assert!(target.file_server_binding().is_err());
+        assert!(serde_json::to_value(target)?.get("binding").is_none());
+        Ok(())
     }
 }

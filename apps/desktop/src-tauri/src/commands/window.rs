@@ -154,7 +154,8 @@ pub(crate) async fn new_window(
     }
     let context = state.window(&window)?;
     let mut preferences = load_preferences(&window)?;
-    preferences.selected_workspace = match &target {
+    let mut target = target;
+    preferences.selected_workspace = match &mut target {
         Some(target) => target.validate(&context, &state).await?,
         None => None,
     };

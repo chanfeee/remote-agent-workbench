@@ -46,9 +46,9 @@ pub use authentication::ServerAuthentication;
 pub use directory::DirectoryBrowser;
 pub use extensions::{ExtensionCatalog, ExtensionEntry, ExtensionSource};
 pub use files::{
-    FileHandle, FileSearchPage, FileTailChunk, GitDiffPage, GitStatusReport, GitWorktreeResult,
-    MAX_ATTACHMENT_BYTES, RemoveTreeResult, TextSearchPage, validate_attachment_image,
-    validate_attachment_image_header,
+    FileHandle, FileSearchPage, FileServerBinding, FileTailChunk, GitDiffPage, GitStatusReport,
+    GitWorktreeResult, MAX_ATTACHMENT_BYTES, RemoveTreeResult, TextSearchPage,
+    validate_attachment_image, validate_attachment_image_header,
 };
 pub use native::{LoginStart, NativeHandle, NativeService, NativeStatus};
 pub use project_mcp::{ProjectMcpConfig, ProjectMcpServer};

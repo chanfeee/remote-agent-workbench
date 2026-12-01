@@ -40,6 +40,9 @@ export const app = {
   'Restart to use v{version}': '重启以使用 v{version}',
   'Loading app version…': '正在加载应用版本…',
   'The file connection changed while opening.': '打开文件时连接发生了变化。',
+  "The file's server changed while opening. Open the file again from its current server.":
+    '打开文件时服务器发生了变化。请从当前服务器重新打开文件。',
+  'The file window is missing its source connection.': '文件窗口缺少源连接。',
   'File could not be opened.': '无法打开文件。',
   'Add server': '添加服务器',
   'New session': '新建会话',

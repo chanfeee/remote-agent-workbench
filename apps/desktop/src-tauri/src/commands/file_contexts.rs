@@ -27,11 +27,12 @@ pub(crate) async fn file_context_open(
 ) -> Result<FileContext> {
     let context = state.window(&window)?;
     let files = operation(&context, operation_id, async {
-        Ok(context
-            .client
-            .servers()
-            .files(&server, path.as_deref().unwrap_or("/"))
-            .await?)
+        let servers = context.client.servers();
+        let path = path.as_deref().unwrap_or("/");
+        Ok(match &context.file_server_binding {
+            Some(binding) => servers.bound_files(&server, path, binding).await?,
+            None => servers.files(&server, path).await?,
+        })
     })
     .await?;
     let id = uuid::Uuid::new_v4().to_string();
