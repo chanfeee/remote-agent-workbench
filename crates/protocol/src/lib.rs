@@ -44,6 +44,11 @@ pub enum Request {
         expected_root: Option<transfer::RootIdentity>,
         operation: FileRequest,
     },
+    WorkspaceText {
+        workspace: String,
+        expected_root: transfer::RootIdentity,
+        path: String,
+    },
     Hello,
     PrepareUpdate,
     StopForUpdate,

@@ -3,15 +3,17 @@ use crate::{
     execution::{Attachment, Input},
     service::Service,
 };
-use remote_codex_protocol::{Call, Fault, Frame, Request, codec};
-use serde_json::json;
+use remote_codex_protocol::{
+    Call, Fault, Frame, Request, TEXT_STREAM_CHUNK, TextReadHeader, codec,
+};
+use serde_json::{Value, json};
 use std::{
     io,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufRead, BufReader},
+    io::{AsyncBufRead, AsyncWrite, BufReader},
     net::UnixStream,
 };
 
@@ -34,6 +36,50 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
         .ok_or_else(|| Fault::new("CONNECTION_CLOSED", "execution handshake missing"))?;
     if matches!(&call.request, Request::Transfer { .. }) {
         return crate::transfers::serve(&service, &call, reader.into_inner(), write).await;
+    }
+    if let Request::WorkspaceText {
+        workspace,
+        expected_root,
+        path,
+    } = &call.request
+    {
+        let result = async {
+            service.validate(&call)?;
+            if call.expected_identity.as_deref() != Some(&service.store.identity) {
+                return Err(Fault::new(
+                    "CONNECTION_DENIED",
+                    "Workspace text streaming requires a verified installation identity",
+                ));
+            }
+            let (workspace, expected_root, path) =
+                (workspace.clone(), expected_root.clone(), path.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::files::read_text(&workspace, &expected_root, &path)
+            })
+            .await
+            .checked("FILE_SERVICE", "File service stopped.")?
+        }
+        .await;
+        let text = match result {
+            Ok(text) => text,
+            Err(error) => return write_text_frame(&mut write, Frame::Error(error)).await,
+        };
+        write_text_frame(
+            &mut write,
+            Frame::Result(json!(TextReadHeader {
+                revision: text.revision,
+                length: text.text.len(),
+            })),
+        )
+        .await?;
+        let mut remaining = text.text.as_str();
+        while !remaining.is_empty() {
+            let end = remaining.floor_char_boundary(TEXT_STREAM_CHUNK);
+            let (chunk, rest) = remaining.split_at(end);
+            write_text_frame(&mut write, Frame::Result(Value::String(chunk.into()))).await?;
+            remaining = rest;
+        }
+        return Ok(());
     }
     let validation = service.validate(&call);
     let streaming = matches!(&call.request, Request::AttachExecution { .. });
@@ -137,6 +183,12 @@ pub(crate) async fn connection(service: Arc<Service>, stream: UnixStream) -> Res
     result
 }
 
+async fn write_text_frame(write: &mut (impl AsyncWrite + Unpin), frame: Frame) -> Result<()> {
+    codec::write(write, &frame)
+        .await
+        .checked("CONNECTION_CLOSED", "Cannot deliver workspace text.")
+}
+
 async fn coalesce_acks(
     reader: &mut codec::Reader<impl AsyncBufRead + Unpin>,
     mut highest: i64,
@@ -156,4 +208,83 @@ async fn coalesce_acks(
         }
     }
     (highest, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use remote_codex_protocol::VERSION;
+    use sha2::{Digest, Sha256};
+
+    #[tokio::test]
+    async fn workspace_text_checks_bindings_and_streams_one_revision()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let project = root.path().join("project");
+        std::fs::create_dir(&project)?;
+        let (workspace, identity) =
+            crate::config::workspace_identity(project.to_str().ok_or("invalid test path")?).await?;
+        let text = "\x01".repeat(TEXT_STREAM_CHUNK - 1) + "🙂\r\n";
+        std::fs::write(project.join("note.txt"), &text)?;
+        let service = Service::open(&root.path().join("state")).await?;
+        let read = |expected_identity, expected_root| Call {
+            protocol: VERSION,
+            id: "test".into(),
+            profile: "test".into(),
+            expected_identity,
+            request: Request::WorkspaceText {
+                workspace: workspace.clone(),
+                expected_root,
+                path: "note.txt".into(),
+            },
+        };
+
+        let (mut peer, socket) = UnixStream::pair()?;
+        let worker = tokio::spawn(connection(service.clone(), socket));
+        codec::write(
+            &mut peer,
+            &read(Some(service.store.identity.clone()), identity.clone()),
+        )
+        .await?;
+        let mut reader = codec::Reader::new(BufReader::new(peer));
+        let Some(Frame::Result(header)) = reader.next().await? else {
+            return Err("expected text header".into());
+        };
+        let header: TextReadHeader = serde_json::from_value(header)?;
+        assert_eq!(
+            header.revision,
+            format!("{:x}", Sha256::digest(text.as_bytes()))
+        );
+        assert_eq!(header.length, text.len());
+        let Some(Frame::Result(Value::String(first))) = reader.next().await? else {
+            return Err("expected first text frame".into());
+        };
+        assert_eq!(first.len(), TEXT_STREAM_CHUNK - 1);
+        let Some(Frame::Result(Value::String(last))) = reader.next().await? else {
+            return Err("expected final text frame".into());
+        };
+        assert_eq!(first + &last, text);
+        assert!(reader.next::<Frame>().await?.is_none());
+        worker.await??;
+
+        std::fs::rename(&project, root.path().join("moved"))?;
+        std::fs::create_dir(&project)?;
+        std::fs::write(project.join("note.txt"), "replacement")?;
+        for (expected_identity, code) in [
+            (None, "CONNECTION_DENIED"),
+            (Some("wrong-installation".into()), "REMOTE_IDENTITY_CHANGED"),
+            (Some(service.store.identity.clone()), "FILE_ROOT_CHANGED"),
+        ] {
+            let (mut peer, socket) = UnixStream::pair()?;
+            let worker = tokio::spawn(connection(service.clone(), socket));
+            codec::write(&mut peer, &read(expected_identity, identity.clone())).await?;
+            let mut reader = codec::Reader::new(BufReader::new(peer));
+            let Some(Frame::Error(error)) = reader.next().await? else {
+                return Err("expected error frame".into());
+            };
+            assert_eq!(error.code, code);
+            worker.await??;
+        }
+        Ok(())
+    }
 }

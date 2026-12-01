@@ -6,8 +6,11 @@ pub const WORKSPACE_GIT_CAPABILITY: &str = "workspace-git-v1";
 pub const WORKSPACE_GIT_WORKTREE_CAPABILITY: &str = "workspace-git-worktree-v1";
 pub const WORKSPACE_REMOVE_RECURSIVE_CAPABILITY: &str = "workspace-remove-recursive-v1";
 pub const WORKSPACE_TAIL_CAPABILITY: &str = "workspace-tail-v1";
+pub const WORKSPACE_TEXT_STREAM_CAPABILITY: &str = "workspace-text-stream-v1";
 pub const FILE_CHUNK: usize = 128 * 1024;
 pub const MAX_TEXT_FILE: usize = 4 * 1024 * 1024;
+// JSON may use six bytes per UTF-8 byte for escaped control characters.
+pub const TEXT_STREAM_CHUNK: usize = 256 * 1024;
 
 /// Manual workspace operations never enter the native AI execution gateway.
 #[derive(Clone, Serialize, Deserialize)]
@@ -120,6 +123,13 @@ pub struct TextFile {
     pub path: String,
     pub text: String,
     pub revision: String,
+}
+
+/// First result frame of WorkspaceText; subsequent results carry UTF-8 strings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextReadHeader {
+    pub revision: String,
+    pub length: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

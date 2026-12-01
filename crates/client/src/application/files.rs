@@ -1,7 +1,9 @@
+mod read;
+
 use super::ServerService;
 use crate::{ClientError, Result, remote::Remote, workspace_lock::WorkspaceLock};
 use remote_codex_protocol::{
-    DirectoryPage, FileChunk, FileRequest, Request, TextFile, WORKSPACE_GIT_CAPABILITY,
+    DirectoryPage, FileRequest, Request, WORKSPACE_GIT_CAPABILITY,
     WORKSPACE_GIT_WORKTREE_CAPABILITY, WORKSPACE_REMOVE_RECURSIVE_CAPABILITY,
     WORKSPACE_SEARCH_CAPABILITY, WORKSPACE_TAIL_CAPABILITY, transfer::RootIdentity,
 };
@@ -146,47 +148,6 @@ impl FileHandle {
         Ok(serde_json::from_value(
             self.call(FileRequest::List { path: path.into() }).await?,
         )?)
-    }
-    pub async fn read(&self, path: &str) -> Result<TextFile> {
-        let _guard = self.operation_lock().await?;
-        let mut bytes = Vec::new();
-        let mut revision = None;
-        loop {
-            let chunk: FileChunk = serde_json::from_value(
-                self.call(FileRequest::Read {
-                    path: path.into(),
-                    offset: bytes.len() as u64,
-                    revision: revision.clone(),
-                })
-                .await?,
-            )?;
-            if chunk.length > remote_codex_protocol::MAX_TEXT_FILE as u64
-                || chunk.bytes.len() > remote_codex_protocol::FILE_CHUNK
-                || (chunk.bytes.is_empty() && bytes.len() as u64 != chunk.length)
-            {
-                return Err(ClientError::RemoteResponse);
-            }
-            revision = Some(chunk.revision);
-            bytes.extend(chunk.bytes);
-            if bytes.len() as u64 == chunk.length {
-                break;
-            }
-            if bytes.len() as u64 > chunk.length {
-                return Err(ClientError::RemoteResponse);
-            }
-        }
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ClientError::Argument("The editor supports UTF-8 text files."))?;
-        if text.contains('\0') {
-            return Err(ClientError::Argument(
-                "Binary files cannot be opened in the text editor.",
-            ));
-        }
-        Ok(TextFile {
-            path: path.into(),
-            text,
-            revision: revision.ok_or(ClientError::RemoteResponse)?,
-        })
     }
     pub async fn read_tail(
         &self,
@@ -436,13 +397,19 @@ impl FileHandle {
         self.ensure_open()?;
         Ok((activity, guard))
     }
-    async fn call(&self, operation: FileRequest) -> Result<serde_json::Value> {
+    async fn recover(&self) -> Result<remote_codex_protocol::Hello> {
         if self.0.closed.load(Ordering::Acquire) {
             // Draining accepted work must not open a fresh authentication prompt.
-            self.0.remote.recover_silent().await?;
+            self.0.remote.recover_silent().await
         } else {
-            self.0.remote.recover(false).await?;
+            self.0.remote.recover(false).await
         }
+    }
+    async fn call(&self, operation: FileRequest) -> Result<serde_json::Value> {
+        self.recover().await?;
+        self.call_file(operation).await
+    }
+    async fn call_file(&self, operation: FileRequest) -> Result<serde_json::Value> {
         self.0
             .remote
             .call(Request::WorkspaceFiles {

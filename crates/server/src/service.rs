@@ -121,6 +121,7 @@ impl Service {
                 version: env!("CARGO_PKG_VERSION").into(),
                 capabilities: vec![
                     remote_codex_protocol::WORKSPACE_FILES_CAPABILITY.into(),
+                    remote_codex_protocol::WORKSPACE_TEXT_STREAM_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_TAIL_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_SEARCH_CAPABILITY.into(),
                     remote_codex_protocol::WORKSPACE_GIT_CAPABILITY.into(),
@@ -373,9 +374,11 @@ impl Service {
                 self.store.job_output(&call.profile, id, *after).await
             }
             Request::CancelJob { id } => self.cancel_job(&call.profile, id).await,
-            Request::Transfer { .. } | Request::AttachExecution { .. } => Err(Fault::new(
+            Request::Transfer { .. }
+            | Request::AttachExecution { .. }
+            | Request::WorkspaceText { .. } => Err(Fault::new(
                 "INVALID_REQUEST",
-                "execution attach requires a streaming connection",
+                "request requires a streaming connection",
             )),
         }
     }
