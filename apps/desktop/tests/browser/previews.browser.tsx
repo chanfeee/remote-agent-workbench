@@ -12,6 +12,7 @@ import PdfPreview from '../../src/files/PdfPreview';
 import type { Buffer, PreviewBuffer, ReadyFile } from '../../src/files/tabs';
 import { ResizeHandle } from '../../src/ui/ResizeHandle';
 import { previewMarkdown, previewPdf, previewSvg } from '../preview-data';
+import { PreviewFixture } from '../preview.fixture';
 import { render } from './render';
 import '../../src/styles/controls.css';
 
@@ -40,6 +41,48 @@ const note: Buffer = {
   revision: 'fixture',
   saving: false,
 };
+
+const imagePath = '预览.PNG';
+
+async function openPreviewImage() {
+  render(
+    <Tooltip.Provider>
+      <div style={{ display: 'flex', width: 760, height: 440 }}>
+        <PreviewFixture app={{ dark: false, report: vi.fn() }} paths={[imagePath]} />
+      </div>
+    </Tooltip.Provider>,
+  );
+  await page.getByRole('button', { name: `Open ${imagePath}` }).click();
+}
+
+it.each(['custom protocol', 'postMessage'] as const)(
+  'opens a PNG over %s without starting a download',
+  async (transport) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 3;
+    canvas.height = 2;
+    const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), (byte) => byte.charCodeAt(0));
+    invoke.mockResolvedValueOnce(transport === 'custom protocol' ? bytes.buffer : [...bytes]);
+
+    await openPreviewImage();
+    await expect.element(page.getByRole('img', { name: imagePath, exact: true })).toBeVisible();
+    await expect.element(page.getByText('3 × 2', { exact: true })).toBeVisible();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('file_preview_read', {
+      context: 'preview-fixture',
+      path: imagePath,
+      operationId: expect.any(String),
+    });
+  },
+);
+
+it('shows the download option after the preview exceeds its byte limit', async () => {
+  const message = 'Preview supports files up to 50 MiB. Download this file to open it locally.';
+  invoke.mockRejectedValueOnce({ code: 'PREVIEW_TOO_LARGE', message });
+  await openPreviewImage();
+  await expect.element(page.getByRole('alert').getByText(message, { exact: true })).toBeVisible();
+  await expect.element(page.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+  expect(invoke).toHaveBeenCalledTimes(1);
+});
 
 it('loads a local image fixture and preserves fit, zoom and actual-size choices', async () => {
   function Fixture() {

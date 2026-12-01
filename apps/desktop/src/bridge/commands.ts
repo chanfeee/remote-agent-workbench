@@ -142,7 +142,7 @@ export interface Commands {
     GitWorktreeResult
   >;
   file_remove_tree: Command<FilePath & { expectedRevision?: string }, { removed: number }>;
-  file_preview_read: Command<FilePath & Operation, ArrayBuffer>;
+  file_preview_read: Command<FilePath & Operation, ArrayBuffer | number[]>;
   file_write: Command<FilePath & { text: string; revision: string | null | undefined }, string>;
   file_change: Command<{ context: string; change: FileChange }>;
   project_mcp: Command<{ workspace: string; servers: McpConfig['servers'] | null; revision: string | null }, McpConfig>;
