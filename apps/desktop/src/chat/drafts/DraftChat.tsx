@@ -1,6 +1,7 @@
 import { useI18n } from '../../i18n';
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionAction } from '../../bridge/session';
+import type { SlashCommand, SlashCommandHandler } from '../commands';
 import type { SessionDefaults } from '../../bridge/types';
 import { Empty, Modal } from '../../ui/controls';
 import { AccountUsagePanel } from '../../usage/AccountUsagePanel';
@@ -17,11 +18,15 @@ export function DraftChat({
   fileContext,
   store,
   submit,
+  commands,
+  onCommand,
 }: {
   draftKey: string;
   fileContext?: string;
   store: DraftStore;
   submit: (key: string, action: DraftSubmission) => Promise<void>;
+  commands?: readonly SlashCommand[];
+  onCommand?: SlashCommandHandler;
 }) {
   const { t } = useI18n();
   const subscribe = useCallback((listener: () => void) => store.subscribe(draftKey, listener), [draftKey, store]);
@@ -97,6 +102,11 @@ export function DraftChat({
       </div>
       <Composer
         fileContext={fileContext}
+        sessionId={draft.opened?.id}
+        references={draft.references}
+        setReferences={(references) =>
+          store.update(draftKey, (value) => (value.text === draft.text ? { ...value, references } : value))
+        }
         focusRequest={draft.focus}
         errorMessage={draft.pending ? '' : draft.error}
         ownsSubmissionDraft
@@ -104,6 +114,8 @@ export function DraftChat({
         preparing={Boolean(draft.pending)}
         onAction={action}
         onStatus={() => setStatus(true)}
+        commands={commands}
+        onCommand={onCommand}
         setDraft={(text, expected) =>
           store.update(draftKey, (current) => ({
             ...current,

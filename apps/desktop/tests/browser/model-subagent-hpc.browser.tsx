@@ -42,7 +42,20 @@ function mountSettingsMenu() {
           goal: null,
           turn: null,
           ready: true,
-          models: [],
+          models: [
+            {
+              id: 'fixture-model',
+              name: 'Fixture model',
+              description: '',
+              efforts: ['medium'],
+              default_effort: 'medium',
+              default_service_tier: 'standard',
+              service_tiers: [
+                { id: 'fast-tier-from-native', name: 'Fast', description: 'Faster responses' },
+                { id: 'standard', name: 'Standard', description: 'Default speed' },
+              ],
+            },
+          ],
           settings,
         }}
         disabled={false}
@@ -73,7 +86,7 @@ it('dispatches exact settings actions to enable and disable Fast mode', async ()
   await fast.click();
   await expect.element(model).not.toMatchTextContent(/· Fast$/);
   expect(action.mock.calls).toEqual([
-    [{ action: 'settings', settings: { service_tier: 'priority' } }],
+    [{ action: 'settings', settings: { service_tier: 'fast-tier-from-native' } }],
     [{ action: 'settings', settings: { service_tier: null } }],
   ]);
 });

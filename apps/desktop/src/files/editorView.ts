@@ -18,3 +18,24 @@ export function registerEditor(key: string, editor: editor.IStandaloneCodeEditor
     if (editors.get(key) === editor) editors.delete(key);
   };
 }
+
+export function selectedEditorText(key: string) {
+  const editor = editors.get(key);
+  const selection = editor?.getSelection();
+  const model = editor?.getModel();
+  if (!selection || !model) return undefined;
+  const { startLineNumber, startColumn, endLineNumber, endColumn } = selection;
+  const offset = model.getOffsetAt(selection.getStartPosition());
+  const end = model.getOffsetAt(selection.getEndPosition());
+  const limit = 8000;
+  const truncated = end - offset > limit;
+  const range = truncated
+    ? {
+        startLineNumber,
+        startColumn,
+        endLineNumber: model.getPositionAt(offset + limit).lineNumber,
+        endColumn: model.getPositionAt(offset + limit).column,
+      }
+    : selection;
+  return { startLineNumber, startColumn, endLineNumber, endColumn, text: model.getValueInRange(range), truncated };
+}

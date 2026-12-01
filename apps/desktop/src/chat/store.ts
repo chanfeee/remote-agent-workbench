@@ -78,6 +78,15 @@ export class ChatStore {
       }
     }
   }
+  forget(id: string) {
+    if (!this.states.delete(id)) return;
+    const next = { ...this.summaries };
+    delete next[id];
+    this.summaries = next;
+    this.pending.delete(id);
+    this.emit(id);
+    for (const listener of this.overview) listener();
+  }
   update = (id: string, change: (chat: ChatState) => ChatState) => {
     const previous = this.get(id);
     if (previous) this.set(id, change(previous));

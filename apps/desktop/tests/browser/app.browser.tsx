@@ -31,12 +31,10 @@ vi.mock(import('../../src/bridge/client'), async (original) => ({
   onFileDrag: async () => () => {},
 }));
 
-let current: Catalog;
-let currentUpdate: UpdateSnapshot;
+let current: Catalog, currentUpdate: UpdateSnapshot, seq: number;
 const openSession = vi.fn();
 const confirmTrust = vi.fn();
 const readHistory = vi.fn();
-let seq: number;
 
 beforeEach(() => {
   current = fixturesCatalog;
@@ -92,6 +90,7 @@ beforeEach(() => {
         case 'workspace_close':
           return undefined;
         default:
+          if (command === 'host_catalog') return { commands: [], environments: [], projects: [] };
           throw new Error('Unexpected mock bridge command: ' + command);
       }
     });

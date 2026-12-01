@@ -7,7 +7,7 @@ import type { AppEvent } from '../../src/bridge/types';
 import { GeneralSettings } from '../../src/settings/GeneralSettings';
 import { acceptPreferences } from '../../src/settings/preferences';
 import { ServerDialog } from '../../src/settings/ServerDialog';
-import { catalog, preferences, update, workspace } from './app-fixture';
+import { catalog, emptyHostCatalog, preferences, update, workspace } from './app-fixture';
 import { entry, server } from './fixtures';
 import { render } from './render';
 import '../../src/styles/editor.css';
@@ -64,6 +64,8 @@ it('switches the RAW interface between English and Simplified Chinese without re
         return preferences;
       case 'catalog':
         return { ...catalog, servers: [], workspaces: [], sessions: [] };
+      case 'host_catalog':
+        return emptyHostCatalog;
       case 'update_status':
         return update;
       case 'transfer_list':
@@ -294,6 +296,8 @@ it('keeps the workspace handle on a rejected edit and opens a fresh handle after
         return preferences;
       case 'catalog':
         return edited ? { ...catalog, servers: [updated] } : catalog;
+      case 'host_catalog':
+        return emptyHostCatalog;
       case 'update_status':
         return update;
       case 'workspace_open':
@@ -351,6 +355,8 @@ for (const rename of ['settings', 'broadcast'] as const) {
           return { ...preferences, editor_visible: true };
         case 'catalog':
           return edited ? { ...catalog, servers: [next], workspaces: [{ ...workspace, server: next.name }] } : catalog;
+        case 'host_catalog':
+          return emptyHostCatalog;
         case 'update_status':
           return update;
         case 'workspace_open':

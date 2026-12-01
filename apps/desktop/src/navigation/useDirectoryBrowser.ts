@@ -13,6 +13,11 @@ export function useDirectoryBrowser(server: string, report: (error: unknown) => 
     };
   }, [server]);
   return {
+    getId: async () => {
+      const lease = browser.current;
+      if (!lease) throw { code: 'OPERATION_CANCELLED', message: 'Directory browser is not ready.' };
+      return lease.leaseId();
+    },
     list: (path: string) => browser.current!.list(path),
     create: (parent: string, name: string) => browser.current!.create(parent, name),
   };

@@ -1,6 +1,7 @@
 import { translate, useI18n } from '../../i18n';
 import { useState } from 'react';
 import { Modal } from '../../ui/controls';
+import { retainReferences } from '../composer/useFileCompletion';
 import { ReplySkeleton } from '../ReplySkeleton';
 import { clockTime, fullTime } from '../time';
 import type { Draft, DraftStore } from './store';
@@ -80,18 +81,23 @@ export function PendingMessage({
                 store.update(draftKey, (value) => {
                   if (!value.pending || value.preparing) return value;
                   const previous = value.pending;
-                  const action: DraftSubmission =
-                    previous.action.action === 'submit'
-                      ? { action: 'submit', text }
-                      : {
-                          action: 'goal',
-                          goal: {
-                            action: 'set',
-                            objective: text,
-                            token_budget:
-                              previous.action.goal.action === 'set' ? previous.action.goal.token_budget : null,
-                          },
-                        };
+                  let action: DraftSubmission;
+                  if (previous.action.action === 'submit') {
+                    const references = retainReferences(previous.action.references ?? [], text);
+                    const updated = { ...previous.action, text };
+                    if (references.length) updated.references = references;
+                    else delete updated.references;
+                    action = updated;
+                  } else {
+                    action = {
+                      action: 'goal',
+                      goal: {
+                        action: 'set',
+                        objective: text,
+                        token_budget: previous.action.goal.action === 'set' ? previous.action.goal.token_budget : null,
+                      },
+                    };
+                  }
                   return { ...value, pending: { ...previous, text, action } };
                 });
                 setEdit(null);

@@ -16,6 +16,7 @@ interface PendingSubmission {
   sentAt: number;
 }
 export interface Draft {
+  references?: import('../../bridge/session').ComposerReference[];
   target: WorkspaceTarget;
   text: string;
   focus: number;

@@ -13,8 +13,9 @@ import { GeneralSettings } from './GeneralSettings';
 import { ExtensionsSettings } from './ExtensionsSettings';
 import { UpdatesSettings } from './UpdatesSettings';
 import { McpSettings } from './McpSettings';
+import { AccountUsagePanel } from '../usage/AccountUsagePanel';
 
-const tabs = ['General', 'Codex', 'Extensions', 'MCP', 'Sessions', 'Updates'] as const;
+const tabs = ['General', 'Codex', 'Extensions', 'MCP', 'Usage', 'Sessions', 'Updates'] as const;
 
 export function SettingsDialog({
   preferences,
@@ -33,7 +34,7 @@ export function SettingsDialog({
   server: string | null;
   workspace: CurrentWorkspace | null;
   session: string | null;
-  initialTab?: 'General' | 'Updates';
+  initialTab?: 'General' | 'MCP' | 'Usage' | 'Updates';
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<(typeof tabs)[number]>(initialTab);
@@ -151,6 +152,7 @@ export function SettingsDialog({
                 )}
               </>
             )}
+            {tab === 'Usage' && <AccountUsagePanel />}
             <ErrorText message={error} />
           </div>
         </div>

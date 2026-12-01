@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import App from '../../src/app/App';
 import { attach, call } from '../../src/bridge/client';
+import type { HostAction, HostCatalog } from '../../src/bridge/composerHost';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
+import type { GuardianDeniedAction } from '../../src/bridge/denials';
 import type { HistoryPage } from '../../src/bridge/types';
-import { catalog, opened, preferences, settings, update, workspace } from './app-fixture';
+import { catalog, emptyHostCatalog, opened, preferences, settings, update, workspace } from './app-fixture';
 import { render } from './render';
 
 vi.mock(import('../../src/bridge/client'), async (original) => ({
@@ -45,8 +47,21 @@ const history: HistoryPage = {
   ],
   next_cursor: null,
 };
+const denied: GuardianDeniedAction = {
+  review_id: 'review-app-fixture',
+  target_item_id: 'item-app-fixture',
+  turn_id: 'turn-app-fixture',
+  received_at_ms: 100,
+  risk_level: 'high',
+  user_authorization: 'required',
+  rationale: 'The fixture action requires explicit approval.',
+  action_kind: 'command',
+  action_summary: 'printf fixture',
+};
+let hostCatalog: HostCatalog;
 
 beforeEach(() => {
+  hostCatalog = emptyHostCatalog;
   vi.mocked(attach).mockResolvedValue(null);
   invoke.mockReset().mockImplementation(async (command, args) => {
     switch (command) {
@@ -56,6 +71,20 @@ beforeEach(() => {
         return (args && 'value' in args && args.value) || preferences;
       case 'catalog':
         return { ...catalog, sessions: [recent, saved] };
+      case 'host_catalog':
+        return hostCatalog;
+      case 'host_action': {
+        const request = (args as { request?: HostAction } | undefined)?.request;
+        if (!request) throw new Error('Host action request is missing');
+        if (request.action === 'open') return { chat: 'fixture-host-chat', text: `Connected to ${request.mode}` };
+        if (request.action === 'send') return { text: `Host reply: ${request.text}` };
+        if (request.action === 'pet') return { awake: true };
+        return undefined;
+      }
+      case 'session_denials':
+        return [denied];
+      case 'session_approve_denial':
+        return undefined;
       case 'update_status':
         return update;
       case 'workspace_open':
@@ -153,6 +182,57 @@ it('forks the open session and activates the returned conversation', async () =>
     streamId: forked.stream_id,
     epoch: forked.epoch,
     checkpointSeq: forked.checkpoint_seq,
+  });
+});
+
+it('routes a supported host slash command from the selected chat through the App host panel', async () => {
+  hostCatalog = {
+    commands: ['cloud', 'cloud-environment'],
+    environments: [{ id: 'env-app-fixture', name: 'App cloud fixture' }],
+    projects: [],
+  };
+  render(<App />);
+  await savedRow().click();
+  const composer = page.getByRole('textbox', { name: 'Message Codex' });
+  await composer.fill('/cloud-environment');
+  await page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option', { name: /cloud-environment/u })
+    .click();
+  await page.getByLabelText('App cloud fixture').click();
+  await page.getByRole('button', { name: 'Use environment' }).click();
+  expect(invoke).not.toHaveBeenCalledWith(
+    'host_action',
+    expect.objectContaining({ request: expect.objectContaining({ action: 'open' }) }),
+  );
+
+  await composer.fill('/cloud');
+  await page.getByRole('listbox', { name: 'Commands' }).getByText('/cloud', { exact: true }).click();
+  await expect.element(page.getByText('Connected to cloud')).toBeVisible();
+  expect(invoke).toHaveBeenCalledWith('host_action', {
+    sessionId: saved.session.id,
+    context: 'workspace',
+    request: { action: 'open', mode: 'cloud', target: 'env-app-fixture' },
+  });
+});
+
+it('routes /approve through the App and confirms only a native denial review ID', async () => {
+  render(<App />);
+  await savedRow().click();
+  const composer = page.getByRole('textbox', { name: 'Message Codex' });
+  await composer.fill('/approve');
+  await page
+    .getByRole('listbox', { name: 'Commands' })
+    .getByRole('option', { name: /approve/u })
+    .click();
+  await expect.element(page.getByText(denied.action_summary, { exact: true })).toBeVisible();
+  expect(invoke).toHaveBeenCalledWith('session_denials', { id: saved.session.id });
+  expect(invoke).not.toHaveBeenCalledWith('session_approve_denial', expect.anything());
+
+  await page.getByRole('button', { name: 'Approve this exact action once' }).click();
+  expect(invoke).toHaveBeenCalledWith('session_approve_denial', {
+    id: saved.session.id,
+    reviewId: denied.review_id,
   });
 });
 

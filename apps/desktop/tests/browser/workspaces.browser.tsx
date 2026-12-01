@@ -6,6 +6,7 @@ import { CreateWorkspaceDialog } from '../../src/navigation/CreateWorkspaceDialo
 import { NewWorkspaceFolder } from '../../src/navigation/NewWorkspaceFolder';
 import { WorkspaceDialog } from '../../src/navigation/WorkspaceDialog';
 import { WorkspacePicker } from '../../src/navigation/WorkspacePicker';
+import { WorktreeDialog } from '../../src/navigation/WorktreeDialog';
 import { entry, server } from './fixtures';
 import { render } from './render';
 
@@ -71,6 +72,87 @@ it('browses directories, hides files, and opens the selected absolute workspace 
     path: '/projects/sample',
     operationId: expect.any(String),
   });
+});
+
+it('creates a remote worktree through the directory picker lease and opens the returned path', async () => {
+  invoke.mockImplementation(async (command, args) => {
+    const fields = args as { path?: unknown };
+    if (command === 'directory_open') return 'worktree-browser-lease';
+    if (command === 'directory_browse' && fields.path === '/projects')
+      return { entries: [entry('/projects/worktrees')], truncated: false };
+    if (command === 'directory_browse' && fields.path === '/projects/worktrees')
+      return { entries: [], truncated: false };
+    if (command === 'file_git_worktree_add') return { path: '/projects/worktrees/review-copy' };
+    if (command === 'directory_close') return undefined;
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  const close = vi.fn();
+  const created = vi.fn();
+  render(
+    <WorktreeDialog
+      sessionId="session-1"
+      server={server.name}
+      initialParent="/projects"
+      onClose={close}
+      onCreated={created}
+    />,
+  );
+  const dialog = page.getByRole('dialog', { name: 'Create worktree · fixture' });
+  await page.getByRole('button', { name: 'Browse' }).click();
+  await page.getByRole('button', { name: 'worktrees' }).click();
+  const name = dialog.getByRole('textbox', { name: 'Worktree folder name' });
+  await name.fill('review-copy');
+  await dialog.getByRole('button', { name: 'Create worktree' }).click();
+  await expect.poll(() => created.mock.calls.length).toBe(1);
+  expect(created).toHaveBeenCalledExactlyOnceWith({ path: '/projects/worktrees/review-copy' });
+  expect(close).toHaveBeenCalledExactlyOnceWith();
+  expect(invoke).toHaveBeenCalledWith('file_git_worktree_add', {
+    operationId: expect.any(String),
+    sessionId: 'session-1',
+    browser: 'worktree-browser-lease',
+    parent: '/projects/worktrees',
+    name: 'review-copy',
+  });
+  expect(invoke.mock.calls.filter(([command]) => command === 'directory_open')).toHaveLength(1);
+});
+
+it('keeps the worktree dialog open on a destination failure and supports a safe retry', async () => {
+  invoke.mockImplementation(async (command, args) => {
+    const fields = args as { name?: unknown };
+    if (command === 'directory_open') return 'worktree-browser-lease';
+    if (command === 'directory_browse') return { entries: [], truncated: false };
+    if (command === 'file_git_worktree_add' && fields.name === 'existing')
+      throw { code: 'WORKTREE_DESTINATION_EXISTS', message: 'Choose a new destination name.' };
+    if (command === 'file_git_worktree_add') return { path: `/projects/${String(fields.name)}` };
+    if (command === 'directory_close') return undefined;
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  const close = vi.fn();
+  const created = vi.fn();
+  render(
+    <WorktreeDialog
+      sessionId="session-1"
+      server={server.name}
+      initialParent="/projects"
+      onClose={close}
+      onCreated={created}
+    />,
+  );
+  const dialog = page.getByRole('dialog', { name: 'Create worktree · fixture' });
+  await page.getByRole('button', { name: 'Browse' }).click();
+  const name = dialog.getByRole('textbox', { name: 'Worktree folder name' });
+  await name.fill('bad/nested');
+  await expect.element(dialog.getByRole('button', { name: 'Create worktree' })).toBeDisabled();
+  await name.fill('existing');
+  await dialog.getByRole('button', { name: 'Create worktree' }).click();
+  await expect.element(dialog.getByRole('alert')).toHaveTextContent('Choose a new destination name.');
+  await expect.element(dialog).toBeVisible();
+  expect(created).not.toHaveBeenCalled();
+  await name.fill('fresh-copy');
+  await dialog.getByRole('button', { name: 'Create worktree' }).click();
+  await expect.poll(() => created.mock.calls.length).toBe(1);
+  expect(created).toHaveBeenCalledExactlyOnceWith({ path: '/projects/fresh-copy' });
+  expect(close).toHaveBeenCalledExactlyOnceWith();
 });
 
 it('rejects a nested folder name and clears validation when the user fixes it', async () => {

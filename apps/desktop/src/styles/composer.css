@@ -277,6 +277,31 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.file-completions button {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+}
+.file-completions button > span:first-child {
+  flex: 1 1 45%;
+  color: var(--text);
+}
+.file-completions .completion-kind {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.file-completions .completion-detail {
+  flex: 1 0 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .composer-attachments {
   display: flex;
   flex-wrap: wrap;
@@ -302,4 +327,14 @@
 .composer-uploading {
   margin: 6px 8px 0;
   color: var(--muted);
+}
+
+.side-chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+}
+.side-chat-bar button {
+  margin-inline-start: auto;
 }

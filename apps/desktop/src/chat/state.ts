@@ -49,6 +49,7 @@ export interface MessageEdit {
   error?: string;
 }
 export interface ChatState {
+  draftReferences?: import('../bridge/session').ComposerReference[];
   goal: Goal | null;
   plan: Plan | null;
   session: Session;

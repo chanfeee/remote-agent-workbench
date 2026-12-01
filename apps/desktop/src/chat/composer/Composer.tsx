@@ -1,21 +1,27 @@
 import { ErrorText } from '../../i18n/controls';
-import { useI18n } from '../../i18n';
+import { useI18n, type Message } from '../../i18n';
 import { Activity, ArrowUp, Image, ListTodo, Square, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { failure } from '../../bridge/client';
-import type { ComposerMode, SessionAction } from '../../bridge/session';
+import type { ComposerMode, ComposerReference, SessionAction } from '../../bridge/session';
 import { IconButton } from '../../ui/controls';
-import { commandInput, suggestions, type CommandName } from '../commands';
+import type { SlashCommand, SlashCommandHandler } from '../commands';
 import { changeMode } from './actions';
+import { useCustomPrompts } from './customPrompts';
+import { FeedbackDialog } from './FeedbackDialog';
 import { GoalProgress } from './GoalProgress';
+import { MemoryDialog, useMemoryCommand } from './MemoryDialog';
 import type { ComposerState } from './model';
 import { SettingsMenu, type SettingsMenuName } from './SettingsMenu';
 import { hasImage, hasImageItem, useAttachments } from './useAttachments';
 import { useFileCompletion } from './useFileCompletion';
+import { useComposerCommands } from './useComposerCommands';
+import { useIdeContext } from './ideContext';
 export function Composer({
   chat,
   fileContext,
+  sessionId,
   setDraft,
   setComposerMode,
   preparing = false,
@@ -26,9 +32,14 @@ export function Composer({
   details,
   onAction,
   onStatus,
+  commands: contextualCommands = [],
+  onCommand,
+  references = [],
+  setReferences,
 }: {
   chat: ComposerState;
   fileContext?: string;
+  sessionId?: string | null;
   setDraft: (text: string, expected?: string) => void;
   setComposerMode: (mode: ComposerMode) => void;
   preparing?: boolean;
@@ -39,12 +50,27 @@ export function Composer({
   details?: ReactNode;
   onAction: (action: SessionAction) => Promise<void>;
   onStatus: () => void;
+  commands?: readonly SlashCommand[];
+  onCommand?: SlashCommandHandler;
+  references?: ComposerReference[];
+  setReferences?: (references: ComposerReference[]) => void;
 }) {
   const { t } = useI18n();
   const input = useRef<HTMLTextAreaElement>(null);
   const area = useRef<HTMLDivElement>(null);
   const attachments = useAttachments(fileContext, area);
-  const completion = useFileCompletion(fileContext, chat.draft, input, setDraft);
+  const completion = useFileCompletion({
+    context: fileContext,
+    sessionId,
+    text: chat.draft,
+    input,
+    setDraft,
+    references,
+    setReferences,
+  });
+  const customPrompts = useCustomPrompts(chat.draft);
+  const ide = useIdeContext();
+  const memoriesAvailable = useMemoryCommand(sessionId, chat.draft.startsWith('/'));
   const hasMessage = !!chat.draft.trim() || attachments.files.length > 0;
   const composing = useRef(false);
   const pending = useRef(false);
@@ -52,9 +78,9 @@ export function Composer({
   const busy = operation !== null;
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<SettingsMenuName | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const [selected, setSelected] = useState(0);
-  const available = dismissed ? [] : suggestions(chat.draft);
   const ready = chat.ready;
   const settingDisabled = busy || preparing || Boolean(chat.turn) || !ready;
   const newGoal = chat.composerMode === 'goal' && (!chat.goal || chat.goal.status === 'complete');
@@ -94,38 +120,78 @@ export function Composer({
       await changeMode(chat, mode, onAction);
       setComposerMode(mode);
     });
-  const command = async (name: CommandName, argument = '') => {
-    if (name !== 'status' && settingDisabled) {
-      setError('Wait for the current operation before changing session settings.');
-      return;
-    }
-    if (name === 'status') onStatus();
-    else if (name === 'plan') await setMode(chat.composerMode === 'plan' ? 'code' : 'plan');
-    else if (name === 'goal') await setMode('goal');
-    else setMenu(name === 'permissions' ? 'permissions' : 'model');
-    setDraft(name === 'goal' ? argument : '', chat.draft);
-    setDismissed(true);
-  };
+  const slash = useComposerCommands({
+    chat,
+    contextualCommands,
+    customPrompts,
+    completion,
+    input,
+    setDraft,
+    onAction,
+    onStatus,
+    onCommand,
+    setMenu,
+    setFeedbackOpen,
+    onMemories: setMemoriesOpen,
+    memoriesAvailable,
+    setError,
+    execute,
+    perform,
+    setMode,
+    settingDisabled,
+    canSend,
+    ready,
+    busy,
+    preparing,
+    ownsSubmissionDraft,
+    references,
+    setReferences,
+    ide,
+  });
+  const available = slash.available;
   const submit = async () => {
     if (pending.current || preparing || attachments.pending || !hasMessage) return;
-    const parsed = commandInput(chat.draft);
+    const parsed = slash.parse(chat.draft);
     if (parsed) {
-      await command(parsed.name, parsed.argument);
+      await slash.run(parsed.name, parsed.argument);
+      return;
+    }
+    if (chat.draft.trimStart().startsWith('/prompts:')) {
+      setError(
+        customPrompts.loading
+          ? t('Custom prompts are still loading.')
+          : customPrompts.error || t('This custom prompt is no longer available.'),
+      );
       return;
     }
     if (!canSend) return;
     const paths = attachments.files;
-    const references = paths.map((path) => `@${path}`).join(' ');
-    const text = [chat.draft.trim(), references].filter(Boolean).join('\n\n');
+    const fileReferences = paths.map((path) => `@${path}`).join(' ');
+    const text = slash.annotate([chat.draft.trim(), fileReferences].filter(Boolean).join('\n\n'));
     await execute(
       async () => {
         if (newGoal) {
-          await onAction({ action: 'goal', goal: { action: 'set', objective: text, token_budget: null } });
+          await onAction({
+            action: 'goal',
+            goal: {
+              action: 'set',
+              objective: slash.annotate(
+                slash.objectiveWithReferences([chat.draft.trim(), fileReferences].filter(Boolean).join('\n\n')),
+              ),
+              token_budget: null,
+            },
+          });
           if (!ownsSubmissionDraft) setDraft('', chat.draft);
         } else {
-          await onAction(chat.turn ? { action: 'steer', turn: chat.turn, text } : { action: 'submit', text });
+          const messageReferences = references.length ? { references: structuredClone(references) } : {};
+          await onAction(
+            chat.turn
+              ? { action: 'steer', turn: chat.turn, text, ...messageReferences }
+              : { action: 'submit', text, ...messageReferences },
+          );
           if (paths.length && !ownsSubmissionDraft) setDraft('', chat.draft);
         }
+        if (!ownsSubmissionDraft) setReferences?.([]);
         attachments.remove(paths);
         input.current?.focus();
       },
@@ -212,11 +278,11 @@ export function Composer({
                 onMouseDown={(event) => event.preventDefault()}
                 onMouseEnter={() => setSelected(index)}
                 onClick={() => {
-                  void command(item.name).catch(() => {});
+                  void slash.run(item.name, '', true).catch(() => {});
                 }}
               >
                 <strong>/{item.name}</strong>
-                <span>{t(item.description)}</span>
+                <span>{t(item.description as Message)}</span>
               </button>
             ))}
           </div>
@@ -260,8 +326,8 @@ export function Composer({
             setDraft(event.target.value);
             completion.selection(event.currentTarget);
             completion.reset();
+            slash.reset();
             setSelected(0);
-            setDismissed(false);
           }}
           onCompositionStart={() => {
             composing.current = true;
@@ -284,12 +350,12 @@ export function Composer({
               if (reconnectingMessage) {
                 cancelMessage();
               }
-              setDismissed(true);
+              slash.dismiss();
               setError(null);
             } else if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               if (event.repeat) return;
-              const operation = available[selected] ? command(available[selected].name) : submit();
+              const operation = available[selected] ? slash.run(available[selected].name, '', true) : submit();
               void operation.catch(() => {});
             }
           }}
@@ -339,7 +405,7 @@ export function Composer({
                         : t('Send message')
                 }
                 disabled={
-                  busy || preparing || attachments.pending || !hasMessage || (!canSend && !commandInput(chat.draft))
+                  busy || preparing || attachments.pending || !hasMessage || (!canSend && !slash.parse(chat.draft))
                 }
                 onClick={() => {
                   void submit().catch(() => {});
@@ -352,7 +418,9 @@ export function Composer({
         </div>
       </div>
       {details}
-      <ErrorText message={attachments.error || completion.error || errorMessage || error} />
+      <ErrorText message={attachments.error || completion.error || errorMessage || error || customPrompts.error} />
+      {feedbackOpen && <FeedbackDialog sessionId={sessionId} onClose={() => setFeedbackOpen(false)} />}
+      {memoriesOpen && sessionId && <MemoryDialog sessionId={sessionId} onClose={() => setMemoriesOpen(false)} />}
     </div>
   );
 }

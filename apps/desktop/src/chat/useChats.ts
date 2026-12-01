@@ -148,6 +148,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
           messages: previous.messages,
           turns: { ...previous.turns, ...chat.turns },
           draft: previous.draft,
+          draftReferences: previous.draftReferences,
           edit: previous.edit && {
             ...previous.edit,
             busy: false,
@@ -206,6 +207,8 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         if (message && clientId)
           update(id, (chat) => ({
             ...chat,
+            draftReferences:
+              chat.edit?.clientId !== clientId && chat.draft.trim() === message.text ? undefined : chat.draftReferences,
             draft: chat.edit?.clientId !== clientId && chat.draft.trim() === message.text ? '' : chat.draft,
             messages: chat.messages.map((item) =>
               item.clientId === clientId
