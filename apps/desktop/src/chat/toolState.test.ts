@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { emptyTiming } from '../bridge/session';
 import type { HistoryPage, ToolItem } from '../bridge/types';
+import { reduceBatch } from './batch';
 import { mergeHistory } from './history';
 import { initialChat, reduceEvent } from './state';
 
@@ -92,4 +93,30 @@ it('keeps read metadata from the authoritative command record during live and hi
   expect(mergeHistory(live, page(finalCommand)).messages[0].tool?.read_files).toBeUndefined();
   const finalized = reduceEvent(live, { type: 'tool_changed', turn_id: 'turn', item: finalCommand });
   expect(mergeHistory(finalized, page(read)).messages[0].tool?.read_files).toBeUndefined();
+});
+
+it('merges a repeated subagent activity and the reopened copy by their scoped ID', () => {
+  const source = { session: 'thread', turn: 'turn', item: 'native-id', cursor: null };
+  const completion: ToolItem = {
+    ...tool,
+    id: 'parent/turn/child/completed',
+    kind: 'subAgentActivity',
+    title: 'Subagent · /root/reviewer',
+    status: 'completed',
+  };
+  const resolved = { ...completion, output_source: source };
+  const peer = { ...completion, id: 'parent/turn/helper/completed', title: 'Subagent · /root/helper' };
+  const retry = { ...completion, id: 'parent/next-turn/child/completed', status: 'interrupted' };
+  const state = reduceBatch(
+    chat(),
+    [completion, resolved, peer, completion, retry].map((item) => ({
+      type: 'tool_changed' as const,
+      turn_id: item === retry ? 'next-turn' : 'turn',
+      item,
+    })),
+  );
+  const history = mergeHistory(state, page(resolved));
+  expect(history.messages.map((message) => message.id)).toEqual([retry.id, resolved.id, peer.id]);
+  expect(history.messages.find((message) => message.id === resolved.id)?.tool?.output_source).toEqual(source);
+  expect(history.messages.find((message) => message.id === retry.id)?.tool?.status).toBe('interrupted');
 });

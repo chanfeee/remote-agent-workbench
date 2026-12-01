@@ -93,9 +93,10 @@ impl Codex {
     }
 }
 
-fn turn(value: &Value) -> HistoryTurn {
+fn turn(value: &Value, thread: &str) -> HistoryTurn {
+    let turn_id = text(value, "id");
     HistoryTurn {
-        id: text(value, "id"),
+        id: turn_id.clone(),
         status: text(value, "status"),
         timing: crate::status::timing(value),
         items_before: false,
@@ -105,13 +106,19 @@ fn turn(value: &Value) -> HistoryTurn {
             .flatten()
             .map(|item| {
                 let tool = crate::desktop::tool(item).map(|mut tool| {
-                    if tool.status.is_empty() && value["status"] == "completed" {
+                    if tool.status.is_empty()
+                        && tool.kind != "subagentWait"
+                        && value["status"] == "completed"
+                    {
                         tool.status = "completed".into();
                     }
+                    crate::tools::scope_subagent(item, &mut tool, thread, &turn_id, true);
                     tool
                 });
                 HistoryItem {
-                    id: text(item, "id"),
+                    id: tool
+                        .as_ref()
+                        .map_or_else(|| text(item, "id"), |tool| tool.id.clone()),
                     client_id: item["clientId"].as_str().map(str::to_owned),
                     sent_at: None,
                     phase: item["phase"].as_str().map(str::to_owned),
@@ -229,14 +236,20 @@ mod tests {
             };
             assert_eq!(live.status, expected);
             if method == "item/completed" {
-                let history = turn(&json!({"id":"turn","status":"completed","items":[item]}));
+                let history = turn(
+                    &json!({"id":"turn","status":"completed","items":[item]}),
+                    "thread",
+                );
                 assert_eq!(
                     serde_json::to_value(&history.items[0].tool)?,
                     serde_json::to_value(live)?
                 );
             }
         }
-        let history = turn(&json!({"id":"turn","status":"interrupted","items":[item]}));
+        let history = turn(
+            &json!({"id":"turn","status":"interrupted","items":[item]}),
+            "thread",
+        );
         assert!(
             history.items[0]
                 .tool
@@ -253,7 +266,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let item = json!({"type":"agentMessage","id":"question","text":"Choose a scope",
             "delivery":"async","questions":[{"title":"Which scope?","options":["Research","Implementation"]}]});
-        let history = turn(&json!({"id":"turn","items":[item]}));
+        let history = turn(&json!({"id":"turn","items":[item]}), "thread");
         let event = crate::events::public_event(&json!({"method":"item/completed",
             "params":{"turnId":"turn","item":item}}))
         .ok_or("expected projected event")?;

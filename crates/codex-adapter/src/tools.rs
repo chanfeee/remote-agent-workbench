@@ -1,6 +1,6 @@
 //! Presentation data shared by live tool notifications and native history.
-use remote_codex_core::desktop::{FileChange, ToolItem, ToolLink, ToolReadFile};
-use serde_json::Value;
+use remote_codex_core::desktop::{FileChange, ToolItem, ToolLink, ToolOutputSource, ToolReadFile};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub fn project(value: &Value) -> Option<ToolItem> {
@@ -92,6 +92,7 @@ pub fn project(value: &Value) -> Option<ToolItem> {
         }
         "webSearch" => web_search(value, &mut item),
         "collabAgentToolCall" => collab_agent(value, &mut item),
+        "subAgentActivity" => subagent_activity(value, &mut item)?,
         _ => return None,
     };
     item.input = (!input.trim().is_empty()).then_some(input);
@@ -118,7 +119,93 @@ fn read_files(actions: &Value) -> Vec<ToolReadFile> {
     files
 }
 
+pub(crate) fn scope_subagent(
+    value: &Value,
+    item: &mut ToolItem,
+    thread: &str,
+    turn: &str,
+    complete: bool,
+) {
+    if !matches!(item.kind.as_str(), "subAgentActivity" | "subagentWait")
+        || thread.is_empty()
+        || turn.is_empty()
+    {
+        return;
+    }
+    // Native tool IDs can recur. Reuse the scoped key for rows and output lookups.
+    item.id = subagent_key(value, thread, turn, &item.kind);
+    if item.kind == "subAgentActivity"
+        && item.status == "completed"
+        && complete
+        && !text(value, "agentPath").is_empty()
+    {
+        item.output_source = Some(ToolOutputSource {
+            session: thread.into(),
+            turn: turn.into(),
+            item: item.id.clone(),
+            cursor: None,
+        });
+    }
+}
+
+pub(crate) fn subagent_key(value: &Value, thread: &str, turn: &str, kind: &str) -> String {
+    format!(
+        "collaboration:{}",
+        json!([
+            thread,
+            turn,
+            kind,
+            value["id"],
+            value["kind"],
+            value["agentThreadId"],
+            value["agentPath"]
+        ])
+    )
+}
+
+fn subagent_activity(value: &Value, item: &mut ToolItem) -> Option<String> {
+    let child = text(value, "agentThreadId");
+    if item.id.is_empty() || child.is_empty() {
+        return None;
+    }
+    item.status = match text(value, "kind") {
+        status @ ("started" | "interacted" | "interrupted" | "completed") => status.into(),
+        _ => return None,
+    };
+    let path = text(value, "agentPath");
+    item.title = format!("Subagent · {}", if path.is_empty() { child } else { path });
+    Some(joined(
+        [
+            text(value, "model").into(),
+            text(value, "reasoningEffort").into(),
+        ],
+        " · ",
+    ))
+}
+
 fn collab_agent(value: &Value, item: &mut ToolItem) -> String {
+    // The v2 wait listens to the mailbox and does not name a receiving agent.
+    if text(value, "tool") == "wait"
+        && value["receiverThreadIds"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && value["agentsStates"]
+            .as_object()
+            .is_some_and(serde_json::Map::is_empty)
+    {
+        item.kind = "subagentWait".into();
+        item.title = "Wait for subagents".into();
+        item.output = match item.status.as_str() {
+            "inProgress" => "Waiting for a subagent update.",
+            "completed" => "This wait returned without an attached result.",
+            "interrupted" => "This wait was interrupted.",
+            "failed" => "This wait failed.",
+            _ => "No wait result was reported.",
+        }
+        .into();
+        return String::new();
+    }
+
     let action = match text(value, "tool") {
         "spawnAgent" => "Spawn",
         "sendInput" => "Send input",

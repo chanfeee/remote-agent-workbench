@@ -15,6 +15,8 @@ const kinds = {
   mcpToolCall: { icon: Plug, title: 'MCP tool' },
   dynamicToolCall: { icon: Wrench, title: 'Tool call' },
   collabAgentToolCall: { icon: Bot, title: 'Subagent' },
+  subAgentActivity: { icon: Bot, title: 'Subagent' },
+  subagentWait: { icon: Bot, title: 'Wait for subagents' },
   reasoning: { icon: Brain, title: 'Reasoning summary' },
 } as const;
 const statuses: Partial<Record<string, Message>> = {
@@ -26,6 +28,8 @@ const statuses: Partial<Record<string, Message>> = {
   canceled: 'Cancelled',
   interrupted: 'Interrupted',
   pending: 'Waiting',
+  started: 'Started',
+  interacted: 'Interacted',
 };
 
 export const ToolMessage = memo(function ToolMessage({
@@ -50,12 +54,22 @@ export const ToolMessage = memo(function ToolMessage({
       : reads?.length
         ? t('Read {count} files', { count: reads.length })
         : '';
-  const title =
+  const activityPrefix = 'Subagent · ';
+  let title =
     readTitle || (tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title));
-  const status = statuses[tool.status];
+  if (tool.kind === 'subAgentActivity' && tool.title.startsWith(activityPrefix)) {
+    title = `${t('Subagent')} · ${tool.title.slice(activityPrefix.length)}`;
+  }
+  const waitStatus: Partial<Record<string, Message>> = { inProgress: 'Waiting', completed: 'Wait ended' };
+  const status = (tool.kind === 'subagentWait' ? waitStatus[tool.status] : undefined) ?? statuses[tool.status];
   const Icon = readTitle ? FileText : kind.icon;
   const hasDetails = Boolean(
-    tool.input?.trim() || tool.output.trim() || tool.output_source || tool.links?.length || reads?.length,
+    tool.input?.trim() ||
+    tool.output.trim() ||
+    tool.output_source ||
+    tool.links?.length ||
+    reads?.length ||
+    (tool.kind === 'subAgentActivity' && tool.status === 'completed'),
   );
   const heading = (
     <>

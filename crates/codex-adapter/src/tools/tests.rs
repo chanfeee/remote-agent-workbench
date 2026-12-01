@@ -184,3 +184,44 @@ fn command_execution_projects_only_unambiguous_native_reads()
     assert!(serde_json::to_value(old)?.get("read_files").is_none());
     Ok(())
 }
+
+#[test]
+fn mailbox_wait_and_subagent_activity_do_not_conflate_tool_and_child_outcomes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let activity = |kind| {
+        project(&json!({"id":"call_1","type":"subAgentActivity","kind":kind,
+            "agentThreadId":"child","agentPath":"/root/reviewer","model":"gpt-6.2-sol",
+            "reasoningEffort":"medium"}))
+        .ok_or("activity missing")
+    };
+    let started = activity("started")?;
+    assert_eq!(started.title, "Subagent · /root/reviewer");
+    assert_eq!(started.status, "started");
+    assert_eq!(started.input.as_deref(), Some("gpt-6.2-sol · medium"));
+    assert_eq!(activity("interacted")?.status, "interacted");
+    assert_eq!(activity("interrupted")?.status, "interrupted");
+    assert!(activity("interrupted")?.output_source.is_none());
+    assert!(activity("unknown").is_err());
+
+    for (status, output) in [
+        ("inProgress", "Waiting for a subagent update."),
+        (
+            "completed",
+            "This wait returned without an attached result.",
+        ),
+        ("interrupted", "This wait was interrupted."),
+        ("failed", "This wait failed."),
+        ("", "No wait result was reported."),
+    ] {
+        let wait = project(
+            &json!({"id":"call_2","type":"collabAgentToolCall","tool":"wait",
+            "status":status,"senderThreadId":"thread","receiverThreadIds":[],"agentsStates":{}}),
+        )
+        .ok_or("wait missing")?;
+        assert_eq!(wait.kind, "subagentWait");
+        assert_eq!(wait.status, status);
+        assert_eq!(wait.output, output);
+        assert!(wait.input.is_none());
+    }
+    Ok(())
+}

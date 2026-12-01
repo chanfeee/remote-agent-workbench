@@ -155,7 +155,15 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
     if let Some(method @ ("item/started" | "item/completed")) = event["method"].as_str()
         && let Some(mut item) = crate::desktop::tool(&event["params"]["item"])
     {
-        if item.status.is_empty() {
+        let turn_id = text("/params/turnId");
+        crate::tools::scope_subagent(
+            &event["params"]["item"],
+            &mut item,
+            thread_id(event).unwrap_or_default(),
+            &turn_id,
+            method == "item/completed",
+        );
+        if item.status.is_empty() && item.kind != "subagentWait" {
             item.status = if method == "item/started" {
                 "inProgress"
             } else {
@@ -163,10 +171,7 @@ fn project(event: &Value, root: Option<&str>) -> Option<SessionEvent> {
             }
             .into();
         }
-        return Some(SessionEvent::ToolChanged {
-            item,
-            turn_id: text("/params/turnId"),
-        });
+        return Some(SessionEvent::ToolChanged { item, turn_id });
     }
     match event["method"].as_str()? {
         "error" if event.pointer("/params/willRetry").and_then(Value::as_bool) == Some(true) => {
