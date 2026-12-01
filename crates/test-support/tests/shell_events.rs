@@ -13,9 +13,9 @@ use tokio::sync::broadcast;
 #[tokio::test]
 #[ignore = "requires REMOTE_CODEX_TEST_BINARY and python3; isolated workspace and loopback model fixture"]
 async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> ProbeResult<()> {
-    let home = tempfile::tempdir()?;
+    let home = tempfile::tempdir_in("/tmp")?;
     let program = isolated_launch(home.path())?;
-    let workspace = tempfile::tempdir()?;
+    let workspace = tempfile::tempdir_in("/tmp")?;
     let workspace_path = workspace.path().canonicalize()?;
     let cwd = workspace_path
         .to_str()
@@ -26,7 +26,7 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
     std::fs::write(
         home.path().join("config.toml"),
         format!(
-            "model=\"fixture-model\"\nmodel_provider=\"fixture\"\n[model_providers.fixture]\nname=\"Shell event fixture\"\nbase_url={}\nwire_api=\"responses\"\nrequires_openai_auth=false\n[analytics]\nenabled=false\n",
+            "model=\"fixture-model\"\nmodel_provider=\"fixture\"\ncli_auth_credentials_store=\"file\"\n[model_providers.fixture]\nname=\"Shell event fixture\"\nbase_url={}\nwire_api=\"responses\"\nrequires_openai_auth=false\n[analytics]\nenabled=false\n",
             serde_json::to_string(&model.base_url)?
         ),
     )?;
@@ -51,7 +51,7 @@ async fn capture_raw_shell_and_apply_patch_events_in_a_non_git_workspace() -> Pr
             ),
             (
                 "Python shell write",
-                r#"python3 -c 'from pathlib import Path; name = f"computed-{6 * 7}.txt"; Path(name).write_text("computed content\n")'"#,
+                r#"python3 -I -c 'from pathlib import Path; name = f"computed-{6 * 7}.txt"; Path(name).write_text("computed content\n")'"#,
                 "computed-",
                 "computed-42.txt",
                 "computed content\n",
