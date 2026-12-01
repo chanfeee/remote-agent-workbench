@@ -91,6 +91,8 @@ export const chat = {
   'Loading output…': '正在加载输出…',
   'Retry loading output': '重新加载输出',
   Command: '命令',
+  'Read {file}': '读取 {file}',
+  'Read {count} files': '读取 {count} 个文件',
   'File changes': '文件更改',
   'Search the web': '网页搜索',
   'MCP tool': 'MCP 工具',

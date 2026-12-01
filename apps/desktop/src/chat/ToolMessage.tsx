@@ -1,5 +1,5 @@
 import { translate, useI18n, type Message } from '../i18n';
-import { Bot, Brain, ChevronRight, FileDiff, Globe, Plug, Terminal, Wrench } from 'lucide-react';
+import { Bot, Brain, ChevronRight, FileDiff, FileText, Globe, Plug, Terminal, Wrench } from 'lucide-react';
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
@@ -43,10 +43,20 @@ export const ToolMessage = memo(function ToolMessage({
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
-  const title = tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title);
+  const reads = tool.kind === 'commandExecution' && tool.changes.length === 0 ? tool.read_files : undefined;
+  const readTitle =
+    reads?.length === 1
+      ? t('Read {file}', { file: reads[0].name })
+      : reads?.length
+        ? t('Read {count} files', { count: reads.length })
+        : '';
+  const title =
+    readTitle || (tool.title.trim() && tool.title !== tool.kind ? translate(locale, tool.title) : t(kind.title));
   const status = statuses[tool.status];
-  const Icon = kind.icon;
-  const hasDetails = Boolean(tool.input?.trim() || tool.output.trim() || tool.output_source || tool.links?.length);
+  const Icon = readTitle ? FileText : kind.icon;
+  const hasDetails = Boolean(
+    tool.input?.trim() || tool.output.trim() || tool.output_source || tool.links?.length || reads?.length,
+  );
   const heading = (
     <>
       <Icon size={14} aria-hidden="true" />
@@ -86,6 +96,18 @@ export const ToolMessage = memo(function ToolMessage({
                 {tool.kind === 'commandExecution' ? t('Command') : tool.kind === 'webSearch' ? t('Query') : t('Input')}
               </h3>
               <pre>{tool.input}</pre>
+            </section>
+          )}
+          {!!reads?.length && (
+            <section>
+              <h3>{t('Files')}</h3>
+              <ul className="tool-read-files">
+                {reads.map(({ path }) => (
+                  <li key={path}>
+                    <code>{path}</code>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
           {!!tool.links?.length && (

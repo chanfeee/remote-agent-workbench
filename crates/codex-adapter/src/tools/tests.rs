@@ -125,3 +125,62 @@ fn execution_records_have_readable_input_results_and_errors()
     assert!(old.input.is_none() && old.links.is_empty());
     Ok(())
 }
+
+#[test]
+fn command_execution_projects_only_unambiguous_native_reads()
+-> Result<(), Box<dyn std::error::Error>> {
+    // The shell wrapper and action shape match a native app-server commandExecution notification.
+    let action = json!({"type":"read","command":"cat fixture.txt","name":"fixture.txt","path":"/workspace/fixture.txt"});
+    let second = json!({"type":"read","command":"sed -n '1p' another.txt","name":"another.txt","path":"/workspace/another.txt"});
+    let mut command = json!({
+        "type":"commandExecution", "id":"exec-fixture", "command":"/bin/zsh -lc 'cat fixture.txt'",
+        "cwd":"/workspace", "exitCode":1, "status":"failed", "aggregatedOutput":"fixture error\n",
+        "commandActions":[action.clone()]
+    });
+    let item = project(&command).ok_or("command missing")?;
+    assert_eq!(item.title, "/bin/zsh -lc 'cat fixture.txt'");
+    assert_eq!(item.kind, "commandExecution");
+    assert_eq!(item.status, "failed");
+    assert_eq!(item.output, "fixture error\n");
+    assert_eq!(
+        item.input.as_deref(),
+        Some("/bin/zsh -lc 'cat fixture.txt'\n\nDirectory: /workspace\nExit code: 1")
+    );
+    assert_eq!(
+        serde_json::to_value(item)?["read_files"],
+        json!([{"name":"fixture.txt","path":"/workspace/fixture.txt"}])
+    );
+
+    command["commandActions"] = json!([action.clone(), second, action.clone()]);
+    let item = project(&command).ok_or("command missing")?;
+    assert_eq!(
+        serde_json::to_value(item)?["read_files"],
+        json!([
+            {"name":"fixture.txt","path":"/workspace/fixture.txt"},
+            {"name":"another.txt","path":"/workspace/another.txt"}
+        ])
+    );
+
+    for actions in [
+        Value::Null,
+        json!([]),
+        json!([{"type":"read","name":"fixture.txt"}]),
+        json!([{"type":"read","name":"","path":"/workspace/fixture.txt"}]),
+        json!([{"type":"unknown","command":"cat fixture.txt"}]),
+        json!([action.clone(), {"type":"unknown","command":"touch another.txt"}]),
+        json!([action, {"type":"listFiles","command":"ls","path":"/workspace"}]),
+    ] {
+        command["commandActions"] = actions;
+        assert!(
+            serde_json::to_value(project(&command))?
+                .get("read_files")
+                .is_none()
+        );
+    }
+    let old: ToolItem = serde_json::from_value(json!({
+        "id":"old","kind":"commandExecution","title":"cat fixture.txt",
+        "status":"completed","output":"","changes":[]
+    }))?;
+    assert!(serde_json::to_value(old)?.get("read_files").is_none());
+    Ok(())
+}

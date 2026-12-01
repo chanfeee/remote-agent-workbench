@@ -52,6 +52,8 @@ pub struct ToolItem {
     pub id: String,
     pub kind: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_files: Vec<ToolReadFile>,
     pub output: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_source: Option<ToolOutputSource>,
@@ -61,6 +63,12 @@ pub struct ToolItem {
     pub input: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<ToolLink>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolReadFile {
+    pub name: String,
+    pub path: String,
 }
 
 /// Locates a persisted item within a bounded native history page.

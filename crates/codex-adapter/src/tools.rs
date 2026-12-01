@@ -1,6 +1,7 @@
 //! Presentation data shared by live tool notifications and native history.
-use remote_codex_core::desktop::{FileChange, ToolItem, ToolLink};
+use remote_codex_core::desktop::{FileChange, ToolItem, ToolLink, ToolReadFile};
 use serde_json::Value;
+use std::collections::HashSet;
 
 pub fn project(value: &Value) -> Option<ToolItem> {
     let kind = value["type"].as_str()?;
@@ -8,6 +9,7 @@ pub fn project(value: &Value) -> Option<ToolItem> {
         id: text(value, "id").into(),
         kind: kind.into(),
         title: String::new(),
+        read_files: Vec::new(),
         output: String::new(),
         output_source: None,
         status: text(value, "status").into(),
@@ -18,6 +20,7 @@ pub fn project(value: &Value) -> Option<ToolItem> {
     let input = match kind {
         "commandExecution" => {
             item.title = text(value, "command").into();
+            item.read_files = read_files(&value["commandActions"]);
             item.output = text(value, "aggregatedOutput").into();
             let mut input = item.title.clone();
             if let Some(cwd) = value["cwd"].as_str().filter(|s| !s.is_empty()) {
@@ -93,6 +96,26 @@ pub fn project(value: &Value) -> Option<ToolItem> {
     };
     item.input = (!input.trim().is_empty()).then_some(input);
     Some(item)
+}
+
+fn read_files(actions: &Value) -> Vec<ToolReadFile> {
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for action in array(actions) {
+        let name = text(action, "name");
+        let path = text(action, "path");
+        // A combined shell record is a read only when every native action identified a file.
+        if action["type"] != "read" || name.trim().is_empty() || path.trim().is_empty() {
+            return Vec::new();
+        }
+        if seen.insert(path) {
+            files.push(ToolReadFile {
+                name: name.into(),
+                path: path.into(),
+            });
+        }
+    }
+    files
 }
 
 fn collab_agent(value: &Value, item: &mut ToolItem) -> String {

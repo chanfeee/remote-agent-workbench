@@ -76,6 +76,12 @@ button.tool-heading:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.tool-read-files {
+  margin: 0;
+  padding-inline-start: 20px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
 .tool-links {
   list-style: none;
   padding: 0;

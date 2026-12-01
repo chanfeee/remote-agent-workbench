@@ -76,3 +76,20 @@ it('preserves streamed output across missing aggregates and accepts a final aggr
   });
   expect(state.messages[0].tool?.output).toBe('final');
 });
+
+it('keeps read metadata from the authoritative command record during live and history updates', () => {
+  const command = { ...tool, kind: 'commandExecution', title: 'cat fixture.txt' };
+  const read = { ...command, read_files: [{ name: 'fixture.txt', path: '/project/fixture.txt' }] };
+  const live = reduceEvent(chat(), { type: 'tool_changed', turn_id: 'turn', item: read });
+  expect(live.messages[0].tool?.read_files).toEqual(read.read_files);
+
+  const finalRead = { ...read, status: 'completed' };
+  const fromHistory = mergeHistory(chat(), page(finalRead));
+  expect(fromHistory.messages[0].tool?.read_files).toEqual(read.read_files);
+  expect(mergeHistory(fromHistory, page(command)).messages[0].tool?.read_files).toEqual(read.read_files);
+
+  const finalCommand = { ...command, status: 'completed' };
+  expect(mergeHistory(live, page(finalCommand)).messages[0].tool?.read_files).toBeUndefined();
+  const finalized = reduceEvent(live, { type: 'tool_changed', turn_id: 'turn', item: finalCommand });
+  expect(mergeHistory(finalized, page(read)).messages[0].tool?.read_files).toBeUndefined();
+});

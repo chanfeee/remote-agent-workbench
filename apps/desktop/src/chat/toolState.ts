@@ -20,6 +20,8 @@ export function mergeTool(previous: ToolItem | undefined, incoming: ToolItem): T
     output,
     output_source: current.output_source ?? (!output ? other.output_source : undefined),
     input: current.input ?? other.input,
+    // A newer command record can supersede a previously reported read.
+    read_files: current.read_files,
     links: current.links?.length ? current.links : other.links,
     changes: current.changes.length ? current.changes : other.changes,
   };

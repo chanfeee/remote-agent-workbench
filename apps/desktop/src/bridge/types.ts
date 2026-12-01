@@ -149,6 +149,7 @@ export interface ToolItem {
   id: string;
   kind: string;
   title: string;
+  read_files?: { name: string; path: string }[];
   output: string;
   output_source?: ToolOutputSource;
   status: string;
