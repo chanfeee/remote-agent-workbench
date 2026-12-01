@@ -1,7 +1,11 @@
 mod actor;
+mod changes;
 mod operations;
 mod policy;
 mod runtime;
+mod snapshot;
+
+pub(crate) use changes::{ShellWorkspace, WorkspaceWindows};
 
 use crate::{Result, config::Runtime, paths, storage::Store};
 use remote_codex_adapter::executor::Executor;
@@ -37,6 +41,7 @@ pub(crate) enum Input {
 
 pub(crate) struct Execution {
     pub(crate) runtime: remote_codex_protocol::ExecutionRuntime,
+    pub(crate) workspace: Option<std::path::PathBuf>,
     pub(crate) unrestricted: bool,
     sender: mpsc::Sender<Input>,
     pub(crate) changed: Notify,
@@ -78,6 +83,10 @@ impl Execution {
         let (sender, receiver) = mpsc::channel(64);
         let execution = Arc::new(Self {
             runtime: selected.clone(),
+            workspace: runtime
+                .shell_workspace
+                .as_ref()
+                .map(|workspace| workspace.root.clone()),
             unrestricted: runtime.unrestricted,
             sender,
             changed: Notify::new(),

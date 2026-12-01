@@ -47,6 +47,7 @@ impl Store {
         channel: &str,
         known: Option<&str>,
         value: &Value,
+        changes: Option<Value>,
     ) -> Result<()> {
         let mut tx = self
             .pool
@@ -72,7 +73,11 @@ impl Store {
                 update_job(&mut *tx, job, state, code).await?;
             }
         }
-        append_events(&mut tx, channel, std::slice::from_ref(value)).await?;
+        if let Some(changes) = changes {
+            append_events(&mut tx, channel, &[changes, value.clone()]).await?;
+        } else {
+            append_events(&mut tx, channel, std::slice::from_ref(value)).await?;
+        }
         tx.commit()
             .await
             .checked("STORAGE_ERROR", "cannot commit process exit")

@@ -27,6 +27,7 @@ pub struct Service {
     build_id: String,
     profiles: crate::profiles::Profiles,
     files: std::sync::Mutex<crate::files::Files>,
+    command_windows: Arc<crate::execution::WorkspaceWindows>,
     session_sync: std::sync::Mutex<crate::session_sync::SessionSync>,
 }
 impl Service {
@@ -34,6 +35,7 @@ impl Service {
         let store = Store::open(root).await?;
         Ok(Arc::new(Self {
             files: Default::default(),
+            command_windows: Default::default(),
             session_sync: Default::default(),
             profiles: crate::profiles::Profiles::new(store.clone()),
             store,
@@ -90,6 +92,16 @@ impl Service {
                     if matches!(operation, FileRequest::BeginWrite { .. }) {
                         service.check_accepting_work()?;
                     }
+                    let _file_write = match operation {
+                        FileRequest::CommitWrite { .. }
+                        | FileRequest::CreateDirectory { .. }
+                        | FileRequest::Rename { .. }
+                        | FileRequest::Remove { .. }
+                        | FileRequest::RemoveTree { .. } => std::fs::canonicalize(&workspace)
+                            .ok()
+                            .and_then(|path| service.command_windows.enter(&path)),
+                        _ => None,
+                    };
                     files.dispatch(&owner, &workspace, expected_root.as_ref(), &operation)
                 })
                 .await
@@ -116,6 +128,7 @@ impl Service {
                     remote_codex_protocol::COMMAND_APPROVAL_CAPABILITY.into(),
                     remote_codex_protocol::SESSION_PERMISSIONS_CAPABILITY.into(),
                     remote_codex_protocol::SANDBOXED_CHANNEL_CAPABILITY.into(),
+                    remote_codex_protocol::SHELL_CHANGES_CAPABILITY.into(),
                     remote_codex_protocol::IDLE_RETIREMENT_CAPABILITY.into(),
                     remote_codex_protocol::UPDATE_FENCE_CAPABILITY.into(),
                     remote_codex_protocol::CLUSTER_STORAGE_CAPABILITY.into(),
@@ -244,9 +257,26 @@ impl Service {
                 runtime: selected,
                 revision,
                 mcp,
+            }
+            | Request::OpenWorkspaceExecution {
+                channel,
+                runtime: selected,
+                revision,
+                mcp,
+                ..
             } => {
-                let require_sandbox =
-                    matches!(&call.request, Request::OpenSandboxedExecution { .. });
+                let (require_sandbox, workspace) = match &call.request {
+                    Request::OpenWorkspaceExecution {
+                        workspace,
+                        require_sandbox,
+                        ..
+                    } => (
+                        *require_sandbox,
+                        canonical_directory(workspace).await.ok().map(PathBuf::from),
+                    ),
+                    Request::OpenSandboxedExecution { .. } => (true, None),
+                    _ => (false, None),
+                };
                 uuid::Uuid::parse_str(channel)
                     .map_err(|_| Fault::new("INVALID_EXECUTION", "invalid execution identity"))?;
                 let mut executions = self.executions.lock().await;
@@ -261,6 +291,7 @@ impl Service {
                     }
                     if let Some(execution) = executions.get(channel) {
                         if execution.runtime != *selected
+                            || execution.workspace != workspace
                             || (require_sandbox && execution.unrestricted)
                         {
                             return Err(Fault::new(
@@ -296,6 +327,10 @@ impl Service {
                 }
                 runtime.unrestricted &= !require_sandbox;
                 runtime.mcp = mcp.clone();
+                runtime.shell_workspace = workspace.map(|root| crate::execution::ShellWorkspace {
+                    root,
+                    windows: self.command_windows.clone(),
+                });
                 let execution = Execution::start(
                     &self.root,
                     channel,

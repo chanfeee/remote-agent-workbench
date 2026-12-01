@@ -1,4 +1,4 @@
-use super::policy;
+use super::{changes::CommandWindow, policy};
 use crate::{
     Result,
     config::Runtime,
@@ -9,11 +9,13 @@ use remote_codex_protocol::{CommandApproval, Fault, SessionPermissions};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, atomic::AtomicBool};
 
 #[derive(Default)]
 pub(super) struct Operations {
     pending: HashMap<String, Pending>,
     jobs: HashMap<String, String>,
+    windows: HashMap<String, CommandWindow>,
     writable_handles: HashSet<String>,
 }
 
@@ -21,6 +23,8 @@ struct Pending {
     original: Value,
     job: Option<(String, String)>,
     handle: HandleAction,
+    // Keep other RAW commands from claiming files edited by this operation.
+    _file_write: Option<Arc<AtomicBool>>,
 }
 
 enum HandleAction {
@@ -117,6 +121,13 @@ impl Operations {
                     .or_insert_with(|| id.clone());
                 (process.to_owned(), id)
             });
+        if job_kind == Some("command")
+            && let Some((_, job_id)) = &job
+            && let Some(workspace) = &runtime.shell_workspace
+            && let Some(window) = CommandWindow::start(workspace, &message["params"]).await
+        {
+            self.windows.insert(job_id.clone(), window);
+        }
         let handle = match (method, handle) {
             (Some("fs/open"), _) => HandleAction::Open {
                 writable: policy::writable_open(&message["params"]),
@@ -130,6 +141,11 @@ impl Operations {
         if let Some(original) = original
             && method.is_some()
         {
+            let file_write = runtime
+                .shell_workspace
+                .as_ref()
+                .filter(|_| remote_codex_protocol::filesystem_write(&message))
+                .and_then(|workspace| workspace.windows.enter(&workspace.root));
             message["id"] = Value::String(operation.into());
             self.pending.insert(
                 operation.into(),
@@ -137,6 +153,7 @@ impl Operations {
                     original,
                     job,
                     handle,
+                    _file_write: file_write,
                 },
             );
         }
@@ -187,6 +204,7 @@ impl Operations {
                 }
                 if let Some((process, id)) = request.job {
                     if value.get("error").is_some() {
+                        self.windows.remove(&id);
                         if self.jobs.get(&process) == Some(&id) {
                             self.jobs.remove(&process);
                         }
@@ -196,12 +214,19 @@ impl Operations {
                 }
             }
             Some("process/exited") => {
-                let job = value
-                    .pointer("/params/processId")
-                    .and_then(Value::as_str)
-                    .and_then(|process| self.jobs.remove(process));
-                store.collect_exit(channel, job.as_deref(), &value).await?;
+                let process = value.pointer("/params/processId").and_then(Value::as_str);
+                let job = process.and_then(|process| self.jobs.remove(process));
+                let window = job.as_ref().and_then(|job| self.windows.remove(job));
+                let changes = match (window, process) {
+                    (Some(window), Some(process)) => window.finish(process).await,
+                    _ => None,
+                };
+                store
+                    .collect_exit(channel, job.as_deref(), &value, changes)
+                    .await?;
             }
+            // Only the service may emit the RAW-specific sideband notification.
+            Some("remoteCodex/shellChanges") => {}
             _ => {
                 store.append_event(channel, &value).await?;
             }

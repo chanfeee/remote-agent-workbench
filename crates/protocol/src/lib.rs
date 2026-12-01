@@ -20,6 +20,7 @@ pub const VERSION: u32 = 4;
 pub const MAX_FRAME: usize = 2 * 1024 * 1024;
 pub const BACKGROUND_JOBS_CAPABILITY: &str = "background-jobs-v1";
 pub const SANDBOXED_CHANNEL_CAPABILITY: &str = "sandboxed-execution-channel-v1";
+pub const SHELL_CHANGES_CAPABILITY: &str = "shell-file-changes-v1";
 
 #[derive(Serialize, Deserialize)]
 pub struct Call {
@@ -103,6 +104,15 @@ pub enum Request {
         runtime: ExecutionRuntime,
         revision: i64,
         mcp: Vec<ExecutionCommand>,
+    },
+    /// Limit optional command diff collection to the selected conversation workspace.
+    OpenWorkspaceExecution {
+        channel: String,
+        runtime: ExecutionRuntime,
+        revision: i64,
+        mcp: Vec<ExecutionCommand>,
+        workspace: String,
+        require_sandbox: bool,
     },
     AttachExecution {
         channel: String,
