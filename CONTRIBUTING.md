@@ -277,6 +277,11 @@ production workspaces as fixtures.
 
 ## Submitting changes
 
+- Open pull requests against `dev`. The `Check summary` job passes when workflow
+  lint, frontend, Rust, Linux deployment, macOS and Windows checks all pass.
+- Each push to `dev` generates a `Release preview` in the Actions run summary.
+  The manual `Release` workflow uses the same version and notes calculation for
+  the selected commit, then builds, signs and publishes the packages.
 - Discuss substantial changes in an issue first.
 - Keep changes focused and reuse existing module boundaries.
 - Describe the problem, resulting behavior and validation in the pull request.

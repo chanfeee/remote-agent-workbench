@@ -6,7 +6,7 @@
 <h1 align="center">RAW</h1>
 <p align="center"><strong>本地运行 Codex，远程执行命令。</strong></p>
 <p align="center">
-  <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="持续集成状态"></a>
+  <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=dev&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="持续集成状态"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="最新发行版"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="许可证"></a>
   <a href="#系统要求"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%2011%20x64-555555?style=flat" height="20" alt="支持 macOS ARM64 和 Windows 11 x64"></a>

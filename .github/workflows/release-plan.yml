@@ -1,0 +1,75 @@
+name: Release preview
+
+on:
+  push:
+    branches: [dev]
+  workflow_call:
+    inputs:
+      version:
+        description: Optional release tag override
+        required: false
+        type: string
+    outputs:
+      version:
+        description: Candidate release tag
+        value: ${{ jobs.plan.outputs.version }}
+      notes:
+        description: Release notes for the candidate
+        value: ${{ jobs.plan.outputs.notes }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.release-tag.outputs.version }}
+      notes: ${{ steps.changelog.outputs.content }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select release version strategy
+        id: release-options
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -z "$VERSION" ]]; then
+            echo 'args=--unreleased --bump' >> "$GITHUB_OUTPUT"
+          elif [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "args=--unreleased --tag $VERSION" >> "$GITHUB_OUTPUT"
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::Release version must have the form vMAJOR.MINOR.PATCH without leading zeros.'
+            exit 1
+          fi
+      - name: Calculate release version and notes
+        id: changelog
+        uses: orhun/git-cliff-action@3d96a18cc4ec17e9dc69ddcc424ccafaf1f78ce2 # v4
+        with:
+          version: v2.14.1
+          args: ${{ steps.release-options.outputs.args }}
+        env:
+          OUTPUT: ${{ runner.temp }}/release-notes.md
+      - name: Preview release and check tag availability
+        id: release-tag
+        env:
+          RELEASE_VERSION: ${{ steps.release-options.outputs.version || steps.changelog.outputs.version }}
+        run: |
+          if [[ -z "$RELEASE_VERSION" ]]; then
+            echo '::error::No release version was calculated.'
+            exit 1
+          fi
+          python3 .github/scripts/release-version.py "$RELEASE_VERSION"
+          {
+            printf '## Release preview for %s\n\n' "$RELEASE_VERSION"
+            cat "$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_VERSION"; then
+            echo "::error::Release tag $RELEASE_VERSION already exists."
+            exit 1
+          fi
+          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
