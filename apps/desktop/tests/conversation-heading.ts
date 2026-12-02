@@ -3,6 +3,7 @@ import { emptyStatus, emptyTiming } from '../src/bridge/session';
 import type { Catalog, HistoryPage, Preferences, SessionSnapshot } from '../src/bridge/types';
 import { invokeWindow } from './invoke';
 import { contextAt } from './interaction-controls';
+import { reloadRawWindow } from './e2e-startup';
 
 export async function conversationHeading() {
   const started = performance.now();
@@ -154,9 +155,7 @@ export async function conversationHeading() {
         },
       });
       mark('Reloading window with test preferences');
-      await browser.refresh();
-      mark('Waiting for main window after preferences reload');
-      await $('button=Settings').waitForDisplayed();
+      await reloadRawWindow('main');
     }
     mark('Checking empty conversation layout');
     expect(await browser.execute(() => document.querySelector('[aria-label="Conversation heading"]') === null)).toBe(
@@ -210,9 +209,7 @@ export async function conversationHeading() {
         (await invokeWindow<Preferences>('main', 'preferences', { value: null })).conversation_header_collapsed,
     );
     mark('Reloading window to verify persisted layout');
-    await browser.refresh();
-    mark('Waiting for main window after persistence reload');
-    await $('button=Settings').waitForDisplayed();
+    await reloadRawWindow('main');
     await install();
     mark('Reopening session and checking persisted layout');
     await $('[aria-label="Recent sessions"] button').click();
@@ -224,9 +221,7 @@ export async function conversationHeading() {
       mark('Restoring original preferences');
       await invokeWindow('main', 'preferences', { value: preferences });
       mark('Reloading restored preferences');
-      await browser.refresh();
-      mark('Waiting for main window after cleanup reload');
-      await $('button=Settings').waitForDisplayed();
+      await reloadRawWindow('main');
     } finally {
       mark('Restoring window dimensions');
       await browser.setWindowSize(size.width, size.height);

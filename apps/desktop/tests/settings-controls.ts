@@ -5,7 +5,14 @@ import type { AppPreferences } from '../src/bridge/preferences';
 import type { SessionSnapshot } from '../src/bridge/types';
 import { invokeWindow } from './invoke';
 import { draftConnection } from './draft-connection';
-import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
+import { reloadRawWindow } from './e2e-startup';
+import {
+  disposeTestWindow,
+  requestTestWindowClose,
+  switchToReadyWindow,
+  switchToTestWindow,
+  waitForWindows,
+} from './test-windows';
 export async function sharedAppearanceAndUsage() {
   const main = await browser.getWindowHandle();
   await waitForWindows(main);
@@ -30,7 +37,7 @@ export async function sharedAppearanceAndUsage() {
       async () => (await invokeWindow<AppPreferences>(label, 'app_preferences', { patch: null })).theme === 'dark',
     );
     await $('[role=dialog] button[aria-label=Close]').click();
-    await browser.switchToWindow(main);
+    await switchToTestWindow(main);
     await expect($('html')).toHaveAttribute('data-theme', 'dark');
     await $('button=Settings').click();
     await expect($('#setting-weekly_limit')).toHaveAttribute('data-state', 'unchecked');
@@ -41,8 +48,7 @@ export async function sharedAppearanceAndUsage() {
   } finally {
     await disposeTestWindow(main, label);
   }
-  await browser.refresh();
-  await $('button=Settings').waitForDisplayed();
+  await reloadRawWindow(main);
   await expect($('html')).toHaveAttribute('data-theme', 'dark');
   await $('button=Settings').click();
   await expect($('#setting-five_hour_limit')).toHaveAttribute('data-state', 'checked');

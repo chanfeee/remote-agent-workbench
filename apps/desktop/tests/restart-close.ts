@@ -1,5 +1,6 @@
 import { $, browser, expect } from '@wdio/globals';
 import { invokeWindow } from './invoke';
+import { reloadRawWindow } from './e2e-startup';
 import { disposeTestWindow, requestTestWindowClose, switchToReadyWindow, waitForWindows } from './test-windows';
 
 declare global {
@@ -107,7 +108,6 @@ export async function restartCloseGuards() {
     await invokeWindow(main, 'close_window', { cancel: true });
     await disposeTestWindow(main, fresh ?? other);
     await browser.execute(() => window.restartFixture?.restore());
-    await browser.refresh();
-    await $('button=Settings').waitForDisplayed();
+    await reloadRawWindow(main);
   }
 }

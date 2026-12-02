@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { browser } from '@wdio/globals';
 import { artifactPath } from './tests/e2e-artifacts';
-import { invokeWindow } from './tests/invoke';
+import { switchToTestWindow } from './tests/test-windows';
 
 const e2eDir = fileURLToPath(new URL('../../.artifacts/test/desktop-e2e/', import.meta.url));
 const runs = path.join(e2eDir, 'runs');
@@ -84,10 +84,7 @@ export const config = {
   },
   beforeTest: async () => {
     if (process.platform !== 'darwin') return;
-    // WebDriver selects a WebView without necessarily bringing its native window forward.
-    const label = await browser.getWindowHandle();
-    await invokeWindow(label, 'plugin:window|set_focus', { label });
-    await browser.waitUntil(() => browser.execute(() => !document.hidden));
+    await switchToTestWindow(await browser.getWindowHandle());
   },
   afterTest: async (test: { title: string }, _context: unknown, result: { passed: boolean }) => {
     if (result.passed) return;

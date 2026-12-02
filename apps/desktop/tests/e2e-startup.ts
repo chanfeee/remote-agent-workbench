@@ -1,10 +1,23 @@
 import { $, browser } from '@wdio/globals';
+import { withExecuteOptions } from '@wdio/tauri-service';
 
 export const waitForMainWindow = () => waitForRawWindow('main');
 
+export async function reloadRawWindow(label: string) {
+  // The refresh command can return while WKWebView still serves the old document.
+  await browser.tauri.execute(
+    () => {
+      document.documentElement.setAttribute('data-e2e-reloading', '');
+    },
+    withExecuteOptions({ windowLabel: label }),
+  );
+  await browser.refresh();
+  await waitForRawWindow(label);
+}
+
 export async function waitForRawWindow(label: string) {
   try {
-    await $('button=Settings').waitForDisplayed();
+    await $('//html[not(@data-e2e-reloading)]//aside//button[normalize-space()="Settings"]').waitForDisplayed();
   } catch (error) {
     const state = await browser
       .execute(() => {

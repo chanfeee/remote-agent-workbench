@@ -8,7 +8,7 @@ import { restartCloseGuards } from './restart-close';
 import { fullscreenTitlebar } from './fullscreen';
 import { conversationHeading } from './conversation-heading';
 import { invokeWindow } from './invoke';
-import { waitForMainWindow } from './e2e-startup';
+import { reloadRawWindow, waitForMainWindow } from './e2e-startup';
 import type { UpdateSnapshot } from '../src/bridge/updates';
 
 describe('RAW desktop', () => {
@@ -147,8 +147,7 @@ describe('RAW desktop', () => {
       }
     });
     expect(install).toBe('UPDATE_UNMANAGED');
-    await browser.refresh();
-    await $('button=Settings').waitForDisplayed();
+    await reloadRawWindow(label);
     const restored = await invokeWindow<UpdateSnapshot>(label, 'update_status');
     expect(restored).toMatchObject({ latest: snapshot.latest, last_checked: snapshot.last_checked, available: true });
   });
