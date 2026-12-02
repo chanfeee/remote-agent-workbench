@@ -20,6 +20,7 @@ use remote_codex_protocol::{
     Fault, MAX_SYNC_ROLLOUT, Request, SESSION_SYNC_CAPABILITY, SYNC_CHUNK, SyncChunk,
     SyncedSessionManifest, valid_sync_session_id,
 };
+use rollout::{ImportPolicy, LocalSnapshot};
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -84,13 +85,16 @@ impl SyncSession<'_> {
         offset: u64,
         expected_revision: Option<u64>,
     ) -> Result<SyncChunk> {
-        self.call(Request::ReadSyncChunk {
-            sync_dir: self.dir.clone(),
-            session_id: id.into(),
-            offset,
-            expected_revision,
-        })
-        .await
+        let chunk: SyncChunk = self
+            .call(Request::ReadSyncChunk {
+                sync_dir: self.dir.clone(),
+                session_id: id.into(),
+                offset,
+                expected_revision,
+            })
+            .await?;
+        validate_revision(&chunk.manifest, expected_revision)?;
+        Ok(chunk)
     }
 
     fn receipt(&self, id: &str) -> PathBuf {
@@ -202,19 +206,26 @@ impl SyncSession<'_> {
         &self,
         id: &str,
         conflict: Option<SyncPullConflict>,
+        expected_revision: Option<u64>,
     ) -> Result<Session> {
         validate_id(id)?;
         let _lease = Lease::acquire(&self.store.directory, id, false).await?;
-        match self.store.session_binding(id).await {
+        let local = match self.store.session_binding(id).await {
             Ok(binding) if binding.server_id != self.remote.server.id => {
                 return Err(ClientError::Argument(
                     "session is already bound to another server",
                 ));
             }
-            Ok(_) | Err(ClientError::NotFound) => {}
+            Ok(binding)
+                if binding.remote_identity == self.remote.identity.identity
+                    && Path::new(&binding.codex_home) == self.home =>
+            {
+                Some(binding.session)
+            }
+            Ok(_) | Err(ClientError::NotFound) => None,
             Err(error) => return Err(error),
-        }
-        let chunk = self.read(id, 0, None).await?;
+        };
+        let chunk = self.read(id, 0, expected_revision).await?;
         let manifest = chunk.manifest.clone();
         if manifest.session_id != id
             || manifest.rollout_bytes == 0
@@ -232,24 +243,28 @@ impl SyncSession<'_> {
         let receipt_path = self.receipt(id);
         let home = self.home.clone();
         let thread = id.to_owned();
-        let local_receipt = receipt_path.clone();
-        let remote_manifest = manifest.clone();
-        let local_unpublished = tokio::task::spawn_blocking(move || -> Result<bool> {
-            let Some(path) = rollout::find(&home, &thread)? else {
-                return Ok(false);
-            };
-            if rollout::matches_manifest(&path, &remote_manifest)? {
-                return Ok(false);
+        let policy = match conflict.unwrap_or_default() {
+            SyncPullConflict::Replace => ImportPolicy::Replace,
+            conflict => {
+                let local_receipt = receipt_path.clone();
+                let (snapshot, seen) = tokio::task::spawn_blocking(move || {
+                    Ok::<_, ClientError>((
+                        rollout::snapshot(&home, &thread)?,
+                        receipt::load(&local_receipt)?,
+                    ))
+                })
+                .await
+                .map_err(std::io::Error::other)??;
+                import_policy(
+                    local.as_ref(),
+                    snapshot,
+                    &manifest,
+                    seen.as_ref(),
+                    conflict,
+                    &self.store.directory,
+                )?
             }
-            match receipt::load(&local_receipt)? {
-                Some(seen) => Ok(!rollout::matches_sha256(&path, seen.sha256())?),
-                None => Ok(true),
-            }
-        })
-        .await
-        .map_err(std::io::Error::other)??;
-        let keep_backup = keep_local_backup(local_unpublished, conflict)?;
-        let backup_directory = keep_backup.then(|| self.store.directory.clone());
+        };
         let staged = self.download(&manifest, chunk).await?;
         let config = self.store.config_snapshot(&self.remote.server.id).await?;
         if sync_dir(&config.effective)? != self.dir {
@@ -274,7 +289,7 @@ impl SyncSession<'_> {
                 manifest,
                 staged,
                 &receipt_path,
-                backup_directory,
+                policy,
             )
             .await
         })
@@ -316,16 +331,49 @@ impl SyncSession<'_> {
     }
 }
 
-fn keep_local_backup(local_unpublished: bool, conflict: Option<SyncPullConflict>) -> Result<bool> {
-    match (local_unpublished, conflict.unwrap_or_default()) {
-        (true, SyncPullConflict::Reject) => Err(Fault::new(
-            "SYNC_LOCAL_CONFLICT",
-            "local session has unpublished changes; keep a local backup or explicitly replace it",
+fn import_policy(
+    local: Option<&Session>,
+    snapshot: Option<LocalSnapshot>,
+    manifest: &SyncedSessionManifest,
+    seen: Option<&receipt::Receipt>,
+    conflict: SyncPullConflict,
+    store_directory: &Path,
+) -> Result<ImportPolicy> {
+    let unpublished = snapshot.as_ref().is_some_and(|snapshot| {
+        matches!(
+            catalog::compare(local, snapshot, manifest, seen),
+            SessionSyncState::LocalOnly | SessionSyncState::Diverged
         )
-        .into()),
-        (true, SyncPullConflict::KeepLocalBackup) => Ok(true),
-        _ => Ok(false),
+    });
+    match conflict {
+        SyncPullConflict::Reject if unpublished => Err(local_conflict()),
+        SyncPullConflict::Reject => Ok(ImportPolicy::Reject(snapshot)),
+        SyncPullConflict::KeepLocalBackup => Ok(ImportPolicy::KeepLocalBackup {
+            expected: snapshot,
+            directory: store_directory.to_owned(),
+            unpublished,
+        }),
+        SyncPullConflict::Replace => Ok(ImportPolicy::Replace),
     }
+}
+
+fn local_conflict() -> ClientError {
+    Fault::new(
+        "SYNC_LOCAL_CONFLICT",
+        "local session has unpublished changes; keep a local backup or explicitly replace it",
+    )
+    .into()
+}
+
+fn validate_revision(manifest: &SyncedSessionManifest, expected: Option<u64>) -> Result<()> {
+    if expected.is_some_and(|expected| manifest.revision != expected) {
+        return Err(Fault::new(
+            "SYNC_REVISION_CONFLICT",
+            "synced session revision changed; reload before retrying",
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn validate_id(id: &str) -> Result<()> {

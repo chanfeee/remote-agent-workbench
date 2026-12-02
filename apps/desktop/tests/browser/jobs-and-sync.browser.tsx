@@ -279,7 +279,7 @@ it('backs up or confirms replacement for divergent sessions and syncs only safe 
   await expect.element(page.getByRole('status')).toHaveTextContent('Session imported on this machine.');
   expect(invoke).toHaveBeenCalledWith(
     'session_sync_pull',
-    expect.objectContaining({ sessionId: backupId, conflict: 'keep_local_backup' }),
+    expect.objectContaining({ sessionId: backupId, conflict: 'keep_local_backup', expectedRevision: 6 }),
   );
 
   await page.getByRole('button', { name: 'Replace local copy' }).nth(0).click();
@@ -290,7 +290,7 @@ it('backs up or confirms replacement for divergent sessions and syncs only safe 
   await expect.element(page.getByRole('status')).toHaveTextContent('Session imported on this machine.');
   expect(invoke).toHaveBeenCalledWith(
     'session_sync_pull',
-    expect.objectContaining({ sessionId: replaceId, conflict: 'replace' }),
+    expect.objectContaining({ sessionId: replaceId, conflict: 'replace', expectedRevision: 7 }),
   );
 
   await page.getByRole('button', { name: 'Sync all safe' }).click();

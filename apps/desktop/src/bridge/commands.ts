@@ -108,7 +108,7 @@ export interface Commands {
   session_sync_list: Command<Operation & { server: string; workspace: string | null }, SessionSyncEntry[]>;
   session_sync_push: Command<Operation & { server: string; sessionId: string }, SyncedSessionManifest>;
   session_sync_pull: Command<
-    Operation & { server: string; sessionId: string; conflict?: SessionSyncPullConflict },
+    Operation & { server: string; sessionId: string; conflict?: SessionSyncPullConflict; expectedRevision?: number },
     Session
   >;
   server_authentication: Command<

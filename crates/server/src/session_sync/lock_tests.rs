@@ -82,6 +82,43 @@ fn fallback_lock_reclaims_a_different_same_host_boot() -> TestResult {
 }
 
 #[test]
+fn fallback_lock_preserves_a_live_recovery_marker() -> TestResult {
+    let fixture = Fixture::new()?;
+    let dir = disk::root(Some(&fixture.dir))?;
+    let paths = disk::Paths::new("thread-1")?;
+    let host = crate::storage::recovery::host_id()?;
+    let boot = crate::storage::recovery::boot_id()?;
+    let stale = lock_owner(&host, &boot, exited_pid()?);
+    let live = serde_json::json!({
+        "host_id": host,
+        "boot_id": boot,
+        "pid": nix::unistd::getpid().as_raw(),
+        "started_at": 1,
+        "lease_id": "live-recovery",
+    });
+    install_directory_lock(&fixture, &stale)?;
+    let lock_dir = std::path::Path::new(&fixture.dir).join(".thread-1.sync.lock.d");
+    let first = lock_dir.join("reclaimer.json");
+    let successor = lock_dir.join("reclaimer-1.json");
+    for path in [&first, &successor] {
+        std::fs::write(path, serde_json::to_vec(&live)?)?;
+        let fault = paths
+            .lock_directory(&dir)
+            .err()
+            .ok_or("a live recovery marker should block concurrent reclamation")?;
+        assert_eq!(fault.code, "SYNC_BUSY");
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        assert_eq!(marker, live);
+        std::fs::write(path, serde_json::to_vec(&stale)?)?;
+    }
+    let lock = paths.lock_directory(&dir)?;
+    assert!(!first.exists());
+    assert!(!successor.exists());
+    drop(lock);
+    Ok(())
+}
+
+#[test]
 fn fallback_lock_preserves_cross_node_owner_and_reports_diagnostics() -> TestResult {
     let fixture = Fixture::new()?;
     let dir = disk::root(Some(&fixture.dir))?;

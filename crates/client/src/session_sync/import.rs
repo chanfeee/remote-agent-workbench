@@ -15,14 +15,13 @@ pub(super) async fn install(
     manifest: SyncedSessionManifest,
     staged: rollout::StagedRollout,
     receipt_path: &Path,
-    backup_directory: Option<PathBuf>,
+    policy: rollout::ImportPolicy,
 ) -> Result<Session> {
     let metadata = manifest.clone();
-    let rollback = tokio::task::spawn_blocking(move || {
-        rollout::import(&home, &metadata, staged, backup_directory.as_deref())
-    })
-    .await
-    .map_err(std::io::Error::other)??;
+    let rollback =
+        tokio::task::spawn_blocking(move || rollout::import(&home, &metadata, staged, policy))
+            .await
+            .map_err(std::io::Error::other)??;
     if let Err(error) = store.save_synced_session(&binding).await {
         tokio::task::spawn_blocking(move || rollback.rollback())
             .await

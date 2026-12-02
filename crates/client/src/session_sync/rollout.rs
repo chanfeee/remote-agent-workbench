@@ -1,3 +1,4 @@
+use super::local_conflict;
 use crate::{ClientError, Result, store::private_directory};
 use remote_codex_protocol::{MAX_SYNC_ROLLOUT, SyncedSessionManifest, valid_sync_session_id};
 use sha2::{Digest, Sha256};
@@ -111,17 +112,28 @@ pub(super) fn open_upload(path: &Path, id: &str) -> Result<(File, u64, String)> 
     Ok((file, size, sha256))
 }
 
-pub(super) fn matches_manifest(path: &Path, manifest: &SyncedSessionManifest) -> Result<bool> {
-    let file = File::open(path)?;
-    if file.metadata()?.len() != manifest.rollout_bytes || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
-    {
-        return Ok(false);
-    }
-    matches_sha256(path, &manifest.rollout_sha256)
+#[derive(PartialEq, Eq)]
+pub(super) struct LocalSnapshot {
+    path: PathBuf,
+    len: u64,
+    pub sha256: String,
 }
 
-pub(super) fn matches_sha256(path: &Path, expected_sha256: &str) -> Result<bool> {
-    Ok(digest(File::open(path)?)?.1 == expected_sha256)
+impl LocalSnapshot {
+    pub(super) fn read(path: PathBuf) -> Result<Self> {
+        let (len, sha256) = digest(File::open(&path)?)?;
+        Ok(Self { path, len, sha256 })
+    }
+
+    pub(super) fn matches_manifest(&self, manifest: &SyncedSessionManifest) -> bool {
+        self.len == manifest.rollout_bytes
+            && self.len <= MAX_SYNC_ROLLOUT
+            && self.sha256 == manifest.rollout_sha256
+    }
+}
+
+pub(super) fn snapshot(home: &Path, id: &str) -> Result<Option<LocalSnapshot>> {
+    find(home, id)?.map(LocalSnapshot::read).transpose()
 }
 
 fn digest(mut reader: impl Read) -> Result<(u64, String)> {
@@ -130,7 +142,7 @@ fn digest(mut reader: impl Read) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hash.finalize())))
 }
 
-pub(super) fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<PathBuf> {
+fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<()> {
     let directory = store_directory.join("session-sync").join("backups");
     private_directory(&directory)?;
     let timestamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
@@ -141,7 +153,7 @@ pub(super) fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<Pa
     backup
         .persist_noclobber(&destination)
         .map_err(|error| error.error)?;
-    Ok(destination)
+    Ok(())
 }
 
 pub(super) struct ImportRollback {
@@ -178,11 +190,21 @@ pub(super) struct StagedRollout {
     pub sha256: String,
 }
 
+pub(super) enum ImportPolicy {
+    Reject(Option<LocalSnapshot>),
+    KeepLocalBackup {
+        expected: Option<LocalSnapshot>,
+        directory: PathBuf,
+        unpublished: bool,
+    },
+    Replace,
+}
+
 pub(super) fn import(
     home: &Path,
     manifest: &SyncedSessionManifest,
     mut download: StagedRollout,
-    backup_directory: Option<&Path>,
+    policy: ImportPolicy,
 ) -> Result<ImportRollback> {
     let file = download.file.as_file_mut();
     file.rewind()?;
@@ -199,10 +221,10 @@ pub(super) fn import(
         ));
     }
 
-    let existing = find(home, &manifest.session_id)?;
-    if let (Some(previous), Some(directory)) = (&existing, backup_directory) {
-        backup(previous, directory, &manifest.session_id)?;
-    }
+    let existing = match &policy {
+        ImportPolicy::Reject(expected) => expected.as_ref().map(|snapshot| snapshot.path.clone()),
+        _ => find(home, &manifest.session_id)?,
+    };
     let sessions = home.join("sessions");
     let destination =
         if let Some(path) = existing.as_ref().filter(|path| path.starts_with(&sessions)) {
@@ -242,12 +264,19 @@ pub(super) fn import(
     let parent = destination
         .parent()
         .ok_or(ClientError::Argument("invalid rollout destination"))?;
-    let backup = if let Some(previous) = existing.as_ref() {
+    let rollback = if let Some(previous) = existing.as_ref() {
         let previous_parent = previous
             .parent()
             .ok_or(ClientError::Argument("invalid existing rollout path"))?;
+        let mut source = File::open(previous).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound && !matches!(policy, ImportPolicy::Replace) {
+                local_conflict()
+            } else {
+                error.into()
+            }
+        })?;
         let mut backup = tempfile::NamedTempFile::new_in(previous_parent)?;
-        io::copy(&mut File::open(previous)?, backup.as_file_mut())?;
+        io::copy(&mut source, backup.as_file_mut())?;
         backup.as_file().sync_all()?;
         Some(backup)
     } else {
@@ -258,6 +287,48 @@ pub(super) fn import(
     file.rewind()?;
     io::copy(file, staged.as_file_mut())?;
     staged.as_file().sync_all()?;
+    match policy {
+        ImportPolicy::Reject(expected) => {
+            let discovered = find(home, &manifest.session_id);
+            // Fingerprint the known path even when its changed header no longer
+            // identifies this session.
+            let live = existing.clone().map(LocalSnapshot::read).transpose();
+            let live = match live {
+                Err(ClientError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
+                    return Err(local_conflict());
+                }
+                result => result?,
+            };
+            if live != expected || discovered? != existing {
+                return Err(local_conflict());
+            }
+        }
+        ImportPolicy::KeepLocalBackup {
+            expected,
+            directory,
+            unpublished,
+        } => {
+            let live = snapshot(home, &manifest.session_id)?;
+            if live.as_ref().map(|snapshot| &snapshot.path) != existing.as_ref() {
+                return Err(local_conflict());
+            }
+            if let (Some(live_snapshot), Some(rollback)) = (&live, &rollback) {
+                // The rollback copy also provides the user backup. Confirm it
+                // contains the live bytes before using it for either purpose.
+                let (len, sha256) = digest(rollback.reopen()?)?;
+                if len != live_snapshot.len || sha256 != live_snapshot.sha256 {
+                    return Err(local_conflict());
+                }
+                if unpublished || live != expected {
+                    backup(rollback.path(), &directory, &manifest.session_id)?;
+                    if snapshot(home, &manifest.session_id)?.as_ref() != Some(live_snapshot) {
+                        return Err(local_conflict());
+                    }
+                }
+            }
+        }
+        ImportPolicy::Replace => {}
+    }
     if existing.as_ref() == Some(&destination) {
         staged.persist(&destination).map_err(|error| error.error)?;
     } else {
@@ -274,6 +345,6 @@ pub(super) fn import(
     Ok(ImportRollback {
         destination,
         previous: existing,
-        backup,
+        backup: rollback,
     })
 }

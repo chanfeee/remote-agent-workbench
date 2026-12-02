@@ -1,11 +1,13 @@
 use super::{SessionLock, open_dir_nofollow, regular_file};
 use crate::{Checked, Result};
-use cap_std::fs::{Dir, DirBuilder, DirBuilderExt, MetadataExt, OpenOptions, OpenOptionsExt};
+use cap_std::fs::{
+    Dir, DirBuilder, DirBuilderExt, File, Metadata, MetadataExt, OpenOptions, OpenOptionsExt,
+};
 use remote_codex_protocol::Fault;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const LOCK_OWNER: &str = "owner.json";
@@ -143,9 +145,13 @@ fn try_write_lease(dir: &Dir, name: &str, lease: &LockLease) -> io::Result<()> {
 }
 
 fn read_lease(dir: &Dir, name: &str) -> Result<Option<LockLease>> {
-    let Some(mut file) = regular_file(dir, name)? else {
+    let Some(file) = regular_file(dir, name)? else {
         return Ok(None);
     };
+    decode_lease(file)
+}
+
+fn decode_lease(mut file: File) -> Result<Option<LockLease>> {
     let mut bytes = Vec::new();
     Read::by_ref(&mut file)
         .take(4097)
@@ -155,6 +161,14 @@ fn read_lease(dir: &Dir, name: &str) -> Result<Option<LockLease>> {
         return Ok(None);
     }
     Ok(serde_json::from_slice(&bytes).ok())
+}
+
+fn age(metadata: &Metadata) -> Option<Duration> {
+    metadata
+        .modified()
+        .ok()
+        .map(cap_std::time::SystemTime::into_std)
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
 }
 
 fn lease_is_stale(lease: &LockLease, current: &LockLease) -> std::result::Result<bool, String> {
@@ -204,11 +218,7 @@ fn existing_lock(dir: &Dir, path: &str, current: &LockLease) -> Result<ExistingL
         .checked("SYNC_IO", "cannot inspect sync lock directory")?;
     let device = metadata.dev();
     let inode = metadata.ino();
-    let age = metadata
-        .modified()
-        .ok()
-        .map(cap_std::time::SystemTime::into_std)
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+    let age = age(&metadata);
     if let Some(owner) = read_lease(&lock_dir, LOCK_OWNER)? {
         return match lease_is_stale(&owner, current) {
             Ok(true) => Ok(ExistingLock::Stale {
@@ -258,9 +268,13 @@ fn reclaim_stale_lock(
     if metadata.dev() != device || metadata.ino() != inode {
         return Ok(false);
     }
-    if !acquire_reclaimer(&lock_dir, current)? {
+    let Some(marker) = acquire_reclaimer(&lock_dir, current)? else {
         return Ok(false);
-    }
+    };
+    let _reclaimer = RecoveryMarker {
+        dir: &lock_dir,
+        name: marker,
+    };
     let observed_owner = read_lease(&lock_dir, LOCK_OWNER)?;
     let same_owner = match (lease_id.as_deref(), observed_owner.as_ref()) {
         (Some(expected), Some(owner)) => {
@@ -270,9 +284,18 @@ fn reclaim_stale_lock(
         _ => false,
     };
     if !same_owner {
-        let _ = lock_dir.remove_file(LOCK_RECLAIMER);
         return Ok(false);
     }
+    for entry in lock_dir
+        .entries()
+        .checked("SYNC_IO", "cannot inspect stale sync lock contents")?
+    {
+        let entry = entry.checked("SYNC_IO", "cannot inspect stale sync lock contents")?;
+        if !entry.file_name().to_str().is_some_and(known_lock_entry) {
+            return Ok(false);
+        }
+    }
+    let tombstone = format!(".{path}.reclaimed-{}", uuid::Uuid::new_v4());
     let current_path = match open_dir_nofollow(parent, path.as_ref()) {
         Ok(current_path) => current_path,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
@@ -282,37 +305,8 @@ fn reclaim_stale_lock(
         .dir_metadata()
         .checked("SYNC_IO", "cannot verify stale sync lock")?;
     if current_metadata.dev() != device || current_metadata.ino() != inode {
-        let _ = lock_dir.remove_file(LOCK_RECLAIMER);
         return Ok(false);
     }
-    let entries = lock_dir
-        .entries()
-        .checked("SYNC_IO", "cannot inspect stale sync lock contents")?;
-    let mut files = Vec::new();
-    for entry in entries {
-        let entry = entry.checked("SYNC_IO", "cannot inspect stale sync lock contents")?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            let _ = lock_dir.remove_file(LOCK_RECLAIMER);
-            return Ok(false);
-        };
-        if known_lock_entry(name) {
-            files.push(name.to_owned());
-        } else {
-            let _ = lock_dir.remove_file(LOCK_RECLAIMER);
-            return Ok(false);
-        }
-    }
-    for name in files.iter().filter(|name| {
-        name.as_str() == LOCK_OWNER
-            || name.starts_with(&format!(".{LOCK_OWNER}-"))
-            || name.starts_with(&format!(".{LOCK_RECLAIMER}-"))
-    }) {
-        lock_dir
-            .remove_file(name)
-            .checked("SYNC_IO", "cannot remove stale sync lock metadata")?;
-    }
-    let tombstone = format!(".{path}.reclaimed-{}", uuid::Uuid::new_v4());
     parent
         .rename(path, parent, &tombstone)
         .checked("SYNC_IO", "cannot detach stale sync lock directory")?;
@@ -341,49 +335,72 @@ fn reclaim_stale_lock(
 fn known_lock_entry(name: &str) -> bool {
     name == LOCK_OWNER
         || name == LOCK_RECLAIMER
+        || name
+            .strip_prefix("reclaimer-")
+            .and_then(|suffix| suffix.strip_suffix(".json"))
+            .is_some_and(|generation| generation.parse::<u64>().is_ok())
         || (name.starts_with(&format!(".{LOCK_OWNER}-")) && name.ends_with(".tmp"))
         || (name.starts_with(&format!(".{LOCK_RECLAIMER}-")) && name.ends_with(".tmp"))
 }
 
-fn acquire_reclaimer(lock_dir: &Dir, current: &LockLease) -> Result<bool> {
-    match try_write_lease(lock_dir, LOCK_RECLAIMER, current) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            let reclaimer = read_lease(lock_dir, LOCK_RECLAIMER)?;
-            let stale = match reclaimer {
-                Some(reclaimer) => lease_is_stale(&reclaimer, current).is_ok_and(|stale| stale),
-                None => {
-                    file_age(lock_dir, LOCK_RECLAIMER)?.is_some_and(|age| age >= LOCK_CREATE_GRACE)
-                }
-            };
-            if !stale {
-                return Ok(false);
-            }
-            lock_dir
-                .remove_file(LOCK_RECLAIMER)
-                .checked("SYNC_IO", "cannot clear an abandoned sync recovery marker")?;
-            match try_write_lease(lock_dir, LOCK_RECLAIMER, current) {
-                Ok(()) => Ok(true),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-                Err(error) => Err(error).checked("SYNC_IO", "cannot claim sync recovery"),
-            }
-        }
-        Err(error) => Err(error).checked("SYNC_IO", "cannot claim sync recovery"),
+struct RecoveryMarker<'a> {
+    dir: &'a Dir,
+    name: String,
+}
+
+impl Drop for RecoveryMarker<'_> {
+    fn drop(&mut self) {
+        let _ = self.dir.remove_file(&self.name);
     }
 }
 
-fn file_age(dir: &Dir, name: &str) -> Result<Option<Duration>> {
-    let Some(file) = regular_file(dir, name)? else {
-        return Ok(None);
-    };
-    let age = file
-        .metadata()
-        .checked("SYNC_IO", "cannot inspect sync lock metadata")?
-        .modified()
-        .ok()
-        .map(cap_std::time::SystemTime::into_std)
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok());
-    Ok(age)
+fn acquire_reclaimer(lock_dir: &Dir, current: &LockLease) -> Result<Option<String>> {
+    let bytes =
+        serde_json::to_vec(current).checked("SYNC_IO", "cannot encode sync recovery lease")?;
+    let mut name = LOCK_RECLAIMER.to_owned();
+    for generation in 1_u64.. {
+        let started = Instant::now();
+        match lock_dir.open_with(
+            &name,
+            OpenOptions::new().write(true).create_new(true).mode(0o600),
+        ) {
+            Ok(mut file) => {
+                file.write_all(&bytes)
+                    .and_then(|()| file.sync_all())
+                    .checked("SYNC_IO", "cannot publish sync recovery lease")?;
+                // An unreadable marker can be superseded after the creation grace.
+                return Ok((started.elapsed() < LOCK_CREATE_GRACE).then_some(name));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error).checked("SYNC_IO", "cannot claim sync recovery"),
+        }
+        let Some(file) = regular_file(lock_dir, &name)? else {
+            return Ok(None);
+        };
+        let metadata = file
+            .metadata()
+            .checked("SYNC_IO", "cannot inspect sync recovery marker")?;
+        let stale = match decode_lease(file)? {
+            Some(lease) => lease_is_stale(&lease, current).is_ok_and(|stale| stale),
+            None => age(&metadata).is_some_and(|age| age >= LOCK_CREATE_GRACE),
+        };
+        if !stale {
+            return Ok(None);
+        }
+        let Some(file) = regular_file(lock_dir, &name)? else {
+            return Ok(None);
+        };
+        let observed = file
+            .metadata()
+            .checked("SYNC_IO", "cannot verify sync recovery marker")?;
+        if observed.dev() != metadata.dev() || observed.ino() != metadata.ino() {
+            return Ok(None);
+        }
+        // Keep stale markers until detachment. Unlinking a shared name after
+        // checking its inode would let a delayed contender remove a live marker.
+        name = format!("reclaimer-{generation}.json");
+    }
+    Ok(None)
 }
 
 fn busy_existing_lock(dir: &Dir, path: &str, current: &LockLease) -> Result<Fault> {

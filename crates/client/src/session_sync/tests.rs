@@ -95,7 +95,7 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
         metadata.clone(),
         stage(&home, NATIVE)?,
         &path,
-        None,
+        ImportPolicy::Reject(None),
     )
     .await?;
     let destination = home.join("sessions/2023/11/14/rollout-2023-11-14T22-13-20-thread-1.jsonl");
@@ -114,7 +114,7 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
     assert!(receipt::load(&path)?.is_some_and(|receipt| receipt.matches(&metadata)));
     let wrong = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"wrong\"}}\n";
     for manifest in [&metadata, &manifest(wrong)] {
-        let result = rollout::import(&home, manifest, stage(&home, wrong)?, None);
+        let result = rollout::import(&home, manifest, stage(&home, wrong)?, ImportPolicy::Replace);
         assert_eq!(
             result.as_ref().err().map(ClientError::code),
             Some("SYNC_INTEGRITY_MISMATCH")
@@ -135,7 +135,13 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     fs::create_dir(&home)?;
     let store = LocalStore::open(&temp.path().join("state")).await?;
     let first = manifest(DEVICE_A);
-    rollout::import(&home, &first, stage(&home, DEVICE_A)?, None)?.commit();
+    rollout::import(
+        &home,
+        &first,
+        stage(&home, DEVICE_A)?,
+        ImportPolicy::Reject(None),
+    )?
+    .commit();
     let path = rollout::find(&home, "thread-1")?.ok_or("local rollout was not installed")?;
     fs::write(&path, DEVICE_A_EDIT)?;
     let receipt_path = receipt::path(&store.directory, "server", None, &home, "thread-1");
@@ -146,44 +152,34 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     remote.source_installation = "device-b-installation".into();
     remote.synced_at = 20;
     let seen = receipt::load(&receipt_path)?.ok_or("shared receipt is missing")?;
-    let state = catalog::classify(
-        rollout::matches_manifest(&path, &remote)?,
-        seen.matches(&remote),
-        rollout::matches_sha256(&path, seen.sha256())?,
-    );
+    let snapshot = LocalSnapshot::read(path.clone())?;
+    let state = catalog::compare(None, &snapshot, &remote, Some(&seen));
     assert_eq!(state, SessionSyncState::Diverged);
     assert_eq!(serde_json::to_value(state)?, "diverged");
-    assert_eq!(
-        catalog::classify(false, true, false),
-        SessionSyncState::LocalOnly
-    );
-    assert_eq!(
-        catalog::classify(false, false, true),
-        SessionSyncState::RemoteNewer
-    );
-    assert_eq!(
-        catalog::classify(true, false, false),
-        SessionSyncState::Synced
-    );
 
-    let rejected = match keep_local_backup(true, None) {
-        Err(error) => error,
-        Ok(_) => return Err("default pull should reject local edits".into()),
-    };
-    assert_eq!(rejected.code(), "SYNC_LOCAL_CONFLICT");
+    let rejected = import_policy(
+        None,
+        Some(snapshot),
+        &remote,
+        Some(&seen),
+        SyncPullConflict::default(),
+        &store.directory,
+    );
+    assert_eq!(
+        rejected.as_ref().err().map(ClientError::code),
+        Some("SYNC_LOCAL_CONFLICT")
+    );
     assert_eq!(fs::read(&path)?, DEVICE_A_EDIT);
 
-    assert!(keep_local_backup(
-        true,
-        Some(SyncPullConflict::KeepLocalBackup)
-    )?);
-    rollout::import(
-        &home,
+    let keep_backup = import_policy(
+        None,
+        rollout::snapshot(&home, "thread-1")?,
         &remote,
-        stage(&home, DEVICE_B)?,
-        Some(&store.directory),
-    )?
-    .commit();
+        Some(&seen),
+        SyncPullConflict::KeepLocalBackup,
+        &store.directory,
+    )?;
+    rollout::import(&home, &remote, stage(&home, DEVICE_B)?, keep_backup)?.commit();
     assert_eq!(fs::read(&path)?, DEVICE_B);
     let backups = store.directory.join("session-sync/backups");
     let backup_files: Vec<_> = fs::read_dir(&backups)?.collect::<std::io::Result<_>>()?;
@@ -191,10 +187,115 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     assert_eq!(fs::read(backup_files[0].path())?, DEVICE_A_EDIT);
 
     fs::write(&path, DEVICE_A_EDIT)?;
-    assert!(!keep_local_backup(true, Some(SyncPullConflict::Replace))?);
-    rollout::import(&home, &remote, stage(&home, DEVICE_B)?, None)?.commit();
+    rollout::import(
+        &home,
+        &remote,
+        stage(&home, DEVICE_B)?,
+        ImportPolicy::Replace,
+    )?
+    .commit();
     assert_eq!(fs::read(&path)?, DEVICE_B);
     assert_eq!(fs::read_dir(backups)?.count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path();
+    let store = LocalStore::open(&home.join("state")).await?;
+    let server = store
+        .save_connection(&SshEndpoint::parse("dev", None)?, Some("dev"))
+        .await?;
+    let config = store.config_snapshot(&server.id).await?;
+    let first = manifest(DEVICE_A);
+    let receipt_path = receipt::path(&store.directory, &server.id, None, home, &first.session_id);
+    let bound = binding(home, &server.id, "identity", &config, &first)?;
+    install(
+        &store,
+        home.to_owned(),
+        bound,
+        first.clone(),
+        stage(home, DEVICE_A)?,
+        &receipt_path,
+        ImportPolicy::Reject(None),
+    )
+    .await?;
+    let mut bound = store.session_binding(&first.session_id).await?;
+    let snapshot = rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
+    let seen = receipt::load(&receipt_path)?.ok_or("missing sync receipt")?;
+    let mut remote = manifest(DEVICE_B);
+    remote.revision = 2;
+    assert_eq!(
+        catalog::compare(Some(&bound.session), &snapshot, &remote, Some(&seen)),
+        SessionSyncState::RemoteNewer
+    );
+    bound.session.title = "Local rename".into();
+    bound.session.archived = true;
+    store.save_session(&bound).await?;
+    let bound = store.session_binding(&first.session_id).await?;
+    assert!(snapshot.matches_manifest(&first));
+    assert_eq!(
+        catalog::compare(Some(&bound.session), &snapshot, &remote, Some(&seen)),
+        SessionSyncState::Diverged
+    );
+    let rejected = import_policy(
+        Some(&bound.session),
+        Some(snapshot),
+        &remote,
+        Some(&seen),
+        SyncPullConflict::default(),
+        &store.directory,
+    );
+    assert_eq!(
+        rejected.as_ref().err().map(ClientError::code),
+        Some("SYNC_LOCAL_CONFLICT")
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_import_preserves_rollout_edited_during_download() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path();
+    rollout::import(
+        home,
+        &manifest(DEVICE_A),
+        stage(home, DEVICE_A)?,
+        ImportPolicy::Reject(None),
+    )?
+    .commit();
+    let path = rollout::find(home, "thread-1")?.ok_or("missing local rollout")?;
+    let expected = rollout::snapshot(home, "thread-1")?;
+    fs::write(&path, DEVICE_A_EDIT)?;
+
+    let result = rollout::import(
+        home,
+        &manifest(DEVICE_B),
+        stage(home, DEVICE_B)?,
+        ImportPolicy::Reject(expected),
+    );
+    assert_eq!(
+        result.as_ref().err().map(ClientError::code),
+        Some("SYNC_LOCAL_CONFLICT")
+    );
+    assert_eq!(fs::read(path)?, DEVICE_A_EDIT);
+    Ok(())
+}
+
+#[test]
+fn pull_rejects_a_manifest_outside_the_confirmed_revision() -> TestResult {
+    let mut remote = manifest(DEVICE_B);
+    remote.revision = 2;
+    assert_eq!(
+        validate_revision(&remote, Some(1))
+            .as_ref()
+            .err()
+            .map(ClientError::code),
+        Some("SYNC_REVISION_CONFLICT")
+    );
+    validate_revision(&remote, Some(2))?;
+    validate_revision(&remote, None)?;
     Ok(())
 }
 
@@ -209,7 +310,13 @@ async fn failed_store_persistence_restores_the_previous_rollout() -> TestResult 
         .await?;
     let config = store.config_snapshot(&server.id).await?;
     let first = manifest(DEVICE_A);
-    rollout::import(&home, &first, stage(&home, DEVICE_A)?, None)?.commit();
+    rollout::import(
+        &home,
+        &first,
+        stage(&home, DEVICE_A)?,
+        ImportPolicy::Reject(None),
+    )?
+    .commit();
     let receipt_path = receipt::path(&store.directory, &server.id, None, &home, "thread-1");
     let mut bound = binding(
         &home,
@@ -226,7 +333,7 @@ async fn failed_store_persistence_restores_the_previous_rollout() -> TestResult 
         manifest(DEVICE_B),
         stage(&home, DEVICE_B)?,
         &receipt_path,
-        None,
+        ImportPolicy::Reject(rollout::snapshot(&home, "thread-1")?),
     )
     .await;
     assert!(result.is_err());

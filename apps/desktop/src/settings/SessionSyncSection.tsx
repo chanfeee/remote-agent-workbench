@@ -31,7 +31,11 @@ export function SessionSyncSection({ server }: { server: string }) {
     setMessageVars(vars);
   };
 
-  const run = async (action?: 'push' | 'pull', entry?: SessionSyncEntry, conflict?: SessionSyncPullConflict) => {
+  const run = async (
+    action?: 'push' | 'pull',
+    entry?: SessionSyncEntry,
+    pull?: { conflict: SessionSyncPullConflict; expectedRevision: number },
+  ) => {
     setBusy(true);
     setError('');
     setMessage(null);
@@ -43,7 +47,7 @@ export function SessionSyncSection({ server }: { server: string }) {
           await call('session_sync_push', args);
           status('Session pushed.');
         } else {
-          await call('session_sync_pull', { ...args, ...(conflict ? { conflict } : {}) });
+          await call('session_sync_pull', { ...args, ...pull });
           status('Session imported on this machine.');
         }
       }
@@ -111,7 +115,9 @@ export function SessionSyncSection({ server }: { server: string }) {
       choices: ['Replace local copy'],
       cancelLabel: 'Cancel',
     });
-    if (answer === 'Replace local copy') void run('pull', entry, 'replace');
+    if (answer === 'Replace local copy') {
+      void run('pull', entry, { conflict: 'replace', expectedRevision: manifest.revision });
+    }
   };
 
   return (
@@ -153,7 +159,18 @@ export function SessionSyncSection({ server }: { server: string }) {
             )}
             {entry.manifest && entry.state === 'diverged' && (
               <>
-                <button type="button" disabled={busy} onClick={() => void run('pull', entry, 'keep_local_backup')}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (entry.manifest) {
+                      void run('pull', entry, {
+                        conflict: 'keep_local_backup',
+                        expectedRevision: entry.manifest.revision,
+                      });
+                    }
+                  }}
+                >
                   {t('Back up local & import')}
                 </button>
                 <button type="button" disabled={busy} onClick={() => void replaceDiverged(entry)}>

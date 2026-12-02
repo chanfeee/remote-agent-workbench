@@ -43,9 +43,12 @@ impl SessionSyncService {
         server: &str,
         session_id: &str,
         conflict: Option<SyncPullConflict>,
+        expected_revision: Option<u64>,
     ) -> Result<Session> {
         let (remote, dir) = self.target(server).await?;
-        self.session(&remote, dir)?.pull(session_id, conflict).await
+        self.session(&remote, dir)?
+            .pull(session_id, conflict, expected_revision)
+            .await
     }
 
     fn session<'a>(&'a self, remote: &'a Remote, dir: Option<String>) -> Result<SyncSession<'a>> {

@@ -1,4 +1,5 @@
 use crate::{ClientError, Result, store::private_directory};
+use remote_codex_core::session::Session;
 use remote_codex_protocol::SyncedSessionManifest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -9,8 +10,17 @@ use std::{
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Receipt {
-    pub revision: u64,
+    revision: u64,
     sha256: String,
+    #[serde(default)]
+    metadata: Option<SyncedMetadata>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SyncedMetadata {
+    title: String,
+    archived: bool,
+    cwd: String,
 }
 
 impl Receipt {
@@ -18,8 +28,15 @@ impl Receipt {
         self.revision == manifest.revision && self.sha256 == manifest.rollout_sha256
     }
 
-    pub(super) fn sha256(&self) -> &str {
-        &self.sha256
+    pub(super) fn matches_local(&self, session: Option<&Session>, sha256: &str) -> bool {
+        self.sha256 == sha256
+            && self.metadata.as_ref().is_none_or(|metadata| {
+                session.is_some_and(|session| {
+                    metadata.title == session.title
+                        && metadata.archived == session.archived
+                        && metadata.cwd == session.cwd
+                })
+            })
     }
 }
 
@@ -52,6 +69,11 @@ pub(super) fn save(path: &Path, manifest: &SyncedSessionManifest) -> Result<()> 
         &Receipt {
             revision: manifest.revision,
             sha256: manifest.rollout_sha256.clone(),
+            metadata: Some(SyncedMetadata {
+                title: manifest.title.clone(),
+                archived: manifest.archived,
+                cwd: manifest.cwd.clone(),
+            }),
         },
     )?;
     file.as_file().sync_all()?;

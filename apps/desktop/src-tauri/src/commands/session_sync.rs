@@ -53,13 +53,14 @@ pub(crate) async fn session_sync_pull(
     server: String,
     session_id: String,
     conflict: Option<SyncPullConflict>,
+    expected_revision: Option<u64>,
 ) -> Result<Session> {
     let context = state.window(&window)?;
     let session = operation(&context, operation_id, async {
         Ok(context
             .client
             .session_sync()
-            .pull(&server, &session_id, conflict)
+            .pull(&server, &session_id, conflict, expected_revision)
             .await?)
     })
     .await?;

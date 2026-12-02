@@ -69,24 +69,9 @@ impl SyncSession<'_> {
                 let local = local.filter(|_| path.is_some());
                 let state = match (path, &manifest) {
                     (Some(path), Some(remote)) => {
-                        let matches_remote = rollout::matches_manifest(path, remote)?;
+                        let snapshot = rollout::LocalSnapshot::read(path.clone())?;
                         let receipt = receipt::load(&receipts[&id])?;
-                        let matches_seen_rollout = match &receipt {
-                            Some(seen) => rollout::matches_sha256(path, seen.sha256())?,
-                            None => false,
-                        };
-                        if matches_remote && local.is_none() {
-                            SessionSyncState::NotImported
-                        } else {
-                            classify(
-                                matches_remote
-                                    && local
-                                        .as_ref()
-                                        .is_some_and(|session| same_metadata(session, remote)),
-                                receipt.as_ref().is_some_and(|seen| seen.matches(remote)),
-                                matches_seen_rollout,
-                            )
-                        }
+                        compare(local.as_ref(), &snapshot, remote, receipt.as_ref())
                     }
                     (Some(_), None) => SessionSyncState::LocalOnly,
                     (None, Some(_)) => SessionSyncState::NotImported,
@@ -114,16 +99,22 @@ impl SyncSession<'_> {
     }
 }
 
-pub(super) fn classify(
-    matches_remote: bool,
-    receipt_matches_remote: bool,
-    local_matches_receipt: bool,
+pub(super) fn compare(
+    local: Option<&Session>,
+    snapshot: &rollout::LocalSnapshot,
+    remote: &SyncedSessionManifest,
+    receipt: Option<&receipt::Receipt>,
 ) -> SessionSyncState {
-    if matches_remote {
-        SessionSyncState::Synced
-    } else if receipt_matches_remote {
+    if snapshot.matches_manifest(remote) {
+        match local {
+            None => return SessionSyncState::NotImported,
+            Some(session) if same_metadata(session, remote) => return SessionSyncState::Synced,
+            Some(_) => {}
+        }
+    }
+    if receipt.is_some_and(|seen| seen.matches(remote)) {
         SessionSyncState::LocalOnly
-    } else if local_matches_receipt {
+    } else if receipt.is_some_and(|seen| seen.matches_local(local, &snapshot.sha256)) {
         SessionSyncState::RemoteNewer
     } else {
         SessionSyncState::Diverged
