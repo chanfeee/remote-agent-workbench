@@ -84,9 +84,9 @@ export async function startupWithoutConnection(
   await invoke('preferences', {
     value: { ...prefs, selected_workspace: ['desktop-test', remote], editor_visible: true, terminal_visible: true },
   });
-  await browser.refresh();
-  await browser.waitUntil(async () => (await $('footer').getText()).includes('No workspace selected'));
+  await reloadRawWindow(windowLabel);
   // The ready footer is the completion signal; background WebViews can suspend RAF.
+  await browser.waitUntil(async () => (await $('footer').getText()).includes('No workspace selected'));
   await expect($('.workspace-path')).toHaveText('No location selected');
   await expect($('[aria-label="Start working"]')).toBeDisplayed();
   await expect($('[aria-label="Recent sessions"]')).toBeDisplayed();

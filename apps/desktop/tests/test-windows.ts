@@ -19,6 +19,10 @@ export async function waitForWindows(...expected: string[]) {
 
 export async function switchToTestWindow(label: string) {
   await browser.switchToWindow(label);
+  await focusTestWindow(label);
+}
+
+async function focusTestWindow(label: string) {
   if (process.platform !== 'darwin') return;
   // Selecting the WebDriver context leaves the native window order unchanged.
   await invokeWindow(label, 'plugin:window|set_focus', { label });
@@ -47,5 +51,8 @@ export async function disposeTestWindow(main: string, label: string) {
     await browser.closeWindow();
     await waitForWindows(main);
   }
-  if ((await browser.getWindowHandle()) !== main) await switchToTestWindow(main);
+  if ((await browser.getWindowHandle()) !== main) {
+    await browser.switchToWindow(main);
+    await focusTestWindow(main).catch(() => {});
+  }
 }
