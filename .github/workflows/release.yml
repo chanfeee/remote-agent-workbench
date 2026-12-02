@@ -11,33 +11,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    uses: ./.github/workflows/release-plan.yml
+
   execution-service:
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
-      version: ${{ steps.changelog.outputs.version }}
-      notes: ${{ steps.changelog.outputs.content }}
+      version: ${{ needs.plan.outputs.version }}
+      notes: ${{ needs.plan.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Calculate release version and notes
-        id: changelog
-        uses: orhun/git-cliff-action@3d96a18cc4ec17e9dc69ddcc424ccafaf1f78ce2 # v4
-        with:
-          version: v2.14.1
-          args: --bump --unreleased
-        env:
-          OUTPUT: ${{ runner.temp }}/release-notes.md
-      - name: Check release tag
-        env:
-          RELEASE_VERSION: ${{ steps.changelog.outputs.version }}
-        run: |
-          if git show-ref --verify --quiet "refs/tags/$RELEASE_VERSION"; then
-            echo "::error::No unreleased changes since $RELEASE_VERSION."
-            exit 1
-          fi
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.98.1 --profile minimal
       - name: Cache Rust dependencies
@@ -46,7 +33,7 @@ jobs:
           cache-bin: false
       - name: Set release version
         env:
-          RELEASE_VERSION: ${{ steps.changelog.outputs.version }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
         run: python3 .github/scripts/release-version.py "$RELEASE_VERSION"
       - name: Build Linux execution service
         run: |

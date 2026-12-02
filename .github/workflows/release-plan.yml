@@ -1,0 +1,50 @@
+name: Release preview
+
+on:
+  push:
+    branches: [dev]
+  workflow_call:
+    outputs:
+      version:
+        description: Candidate release tag
+        value: ${{ jobs.plan.outputs.version }}
+      notes:
+        description: Release notes for the candidate
+        value: ${{ jobs.plan.outputs.notes }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.changelog.outputs.version }}
+      notes: ${{ steps.changelog.outputs.content }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Calculate release version and notes
+        id: changelog
+        uses: orhun/git-cliff-action@3d96a18cc4ec17e9dc69ddcc424ccafaf1f78ce2 # v4
+        with:
+          version: v2.14.1
+          args: --bump --unreleased
+        env:
+          OUTPUT: ${{ runner.temp }}/release-notes.md
+      - name: Preview release and check tag availability
+        env:
+          RELEASE_VERSION: ${{ steps.changelog.outputs.version }}
+        run: |
+          python3 .github/scripts/release-version.py "$RELEASE_VERSION"
+          {
+            printf '## Release preview for %s\n\n' "$RELEASE_VERSION"
+            cat "$RUNNER_TEMP/release-notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_VERSION"; then
+            echo "::error::Release tag $RELEASE_VERSION already exists."
+            exit 1
+          fi

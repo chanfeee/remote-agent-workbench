@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 <h1 align="center">RAW</h1>
 <p align="center"><strong>Local Codex. Remote execution.</strong></p>
 <p align="center">
-  <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
+  <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=dev&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="License"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64-555555?style=flat" height="20" alt="Platform: macOS ARM64"></a>

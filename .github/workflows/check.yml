@@ -16,18 +16,19 @@ concurrency:
 jobs:
   summary:
     name: Check summary
-    needs: [frontend, rust, linux-service-vm, macos, windows]
+    needs: [workflows, frontend, rust, linux-service-vm, macos, windows]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
       actions: read
+    env:
+      CHECK_RESULTS: ${{ toJSON(needs) }}
     steps:
       - name: Summarize check results
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          CHECK_RESULTS: ${{ toJSON(needs) }}
         run: |
           # Keep the reporter inline so it can run without checking out the PR.
           python3 - <<'PY'
@@ -37,6 +38,7 @@ jobs:
           import subprocess
 
           checks = {
+              "workflows": "Workflow lint",
               "frontend": "Frontend",
               "rust": "Rust",
               "linux-service-vm": "Linux VM",
@@ -119,6 +121,29 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
               summary.write("\n".join(lines) + "\n")
           PY
+
+      - name: Require all checks to succeed
+        run: jq -e 'all(.[]; .result == "success")' <<< "$CHECK_RESULTS"
+
+  workflows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate GitHub Actions workflows
+        working-directory: ${{ runner.temp }}
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  actionlint.tar.gz" | sha256sum --check
+          tar -xzf actionlint.tar.gz actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
 
   frontend:
     runs-on: ubuntu-24.04
