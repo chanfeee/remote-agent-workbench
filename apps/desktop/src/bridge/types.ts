@@ -300,7 +300,7 @@ export type AppEvent =
       next_name: string | null;
       endpoint_changed: boolean;
     }
-  | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' };
+  | { kind: 'catalog_changed' | 'updates_changed' | 'close_requested' | 'native_account_changed' };
 export interface Preferences {
   sidebar_width: number;
   editor_width: number;

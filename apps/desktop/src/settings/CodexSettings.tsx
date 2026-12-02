@@ -1,12 +1,17 @@
 import { ErrorText } from '../i18n/controls';
 import { useI18n } from '../i18n';
-import { useEffect, useState } from 'react';
-import { call, failure, openLink } from '../bridge/client';
-import type { NativeStatus, Preferences } from '../bridge/types';
-import { invalidateSessionDefaults } from '../chat/drafts/defaults';
+import { useState } from 'react';
+import { isAbsoluteLocalPath } from '../bridge/platform';
+import type { Preferences } from '../bridge/types';
 import { Disclosure } from '../ui/Disclosure';
 import { AccountUsagePanel } from '../usage/AccountUsagePanel';
-import { acceptNativeIdentity, invalidateNativeUsage, refreshNativeUsage } from '../usage/native';
+import {
+  cancelNativeLogin,
+  refreshNativeStatus,
+  selectNativeProgram,
+  startNativeLogin,
+  useNativeAccount,
+} from '../usage/native';
 export function CodexSettings({
   preferences,
   onPreferences,
@@ -15,50 +20,8 @@ export function CodexSettings({
   onPreferences: (value: Partial<Preferences>) => void;
 }) {
   const { t } = useI18n();
-  const [native, setNative] = useState<NativeStatus | null>(null);
+  const { status: native, login, loading, error, busy } = useNativeAccount();
   const [path, setPath] = useState(preferences.codex_program ?? '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [login, setLogin] = useState<string | null>(null);
-  const refresh = () => {
-    invalidateSessionDefaults();
-    return call('native_status')
-      .then((status) => {
-        acceptNativeIdentity(status);
-        setNative(status);
-        void refreshNativeUsage();
-        if (status.account.logged_in && login) {
-          invalidateNativeUsage();
-          void refreshNativeUsage(true);
-          setLogin(null);
-        }
-      })
-      .catch((error) => setError(failure(error).message));
-  };
-  useEffect(() => {
-    void refresh();
-  }, []);
-  useEffect(() => {
-    if (login) {
-      const timer = setInterval(() => void refresh(), 2000);
-      return () => clearInterval(timer);
-    }
-  }, [login]);
-  const signIn = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      invalidateNativeUsage();
-      const result = await call('native_login', { cancelId: null });
-      if (!result) throw new Error('Codex did not start login.');
-      setLogin(result.id);
-      await openLink(result.url);
-    } catch (error) {
-      setError(failure(error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <>
       <div className="settings-section">
@@ -73,19 +36,19 @@ export function CodexSettings({
           </>
         )}
         <div className="actions start">
-          <button disabled={busy} onClick={() => void signIn()}>
-            {t('Sign in with ChatGPT')}
+          {native !== null && !native.account.logged_in && !login && (
+            <button disabled={busy} onClick={() => void startNativeLogin()}>
+              {t('Sign in with ChatGPT')}
+            </button>
+          )}
+          <button aria-busy={loading} onClick={() => void refreshNativeStatus()}>
+            {t('Refresh status')}
           </button>
-          <button onClick={() => void refresh()}>{t('Refresh status')}</button>
         </div>
         {login && (
           <div className="login-wait">
             {t('Complete sign-in in your browser.')}
-            <button
-              onClick={() => {
-                void call('native_login', { cancelId: login }).finally(() => setLogin(null));
-              }}
-            >
+            <button disabled={busy} onClick={() => void cancelNativeLogin()}>
               {t('Cancel sign-in')}
             </button>
           </div>
@@ -114,21 +77,10 @@ export function CodexSettings({
             />
           </label>
           <button
-            disabled={!path.startsWith('/') || busy}
-            onClick={() => {
-              setBusy(true);
-              setError('');
-              void call('native_select', { path })
-                .then((status) => {
-                  invalidateNativeUsage();
-                  invalidateSessionDefaults();
-                  acceptNativeIdentity(status);
-                  void refreshNativeUsage(true);
-                  setNative(status);
-                  onPreferences({ codex_program: status.program });
-                })
-                .catch((error) => setError(failure(error).message))
-                .finally(() => setBusy(false));
+            disabled={!isAbsoluteLocalPath(path) || busy || Boolean(login)}
+            onClick={async () => {
+              const status = await selectNativeProgram(path);
+              if (status) onPreferences({ codex_program: status.program });
             }}
           >
             {t('Use this installation')}

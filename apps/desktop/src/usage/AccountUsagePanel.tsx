@@ -2,9 +2,10 @@ import { useI18n } from '../i18n';
 import { RotateCw } from 'lucide-react';
 import { IconButton } from '../ui/controls';
 import { Limits } from './Limits';
-import { refreshNativeUsage, useNativeUsage } from './native';
+import { refreshNativeUsage, useNativeAccount, useNativeUsage } from './native';
 export function AccountUsagePanel() {
   const { t } = useI18n();
+  const { status } = useNativeAccount();
   const state = useNativeUsage(true);
   return (
     <section className="settings-group account-usage">
@@ -24,7 +25,7 @@ export function AccountUsagePanel() {
         error={state.error}
         loading={state.loading}
         unavailable={
-          state.value?.availability === 'signed_out'
+          state.value?.availability === 'signed_out' && status?.account.logged_in === false
             ? 'Sign in with ChatGPT to view your usage limits.'
             : state.value?.availability === 'unsupported'
               ? 'This account or provider does not report subscription usage limits.'

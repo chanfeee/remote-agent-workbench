@@ -8,15 +8,41 @@ use remote_codex_core::desktop::{AccountStatus, ConfirmedSettings, McpStatus, Mo
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
 use std::path::Path;
+use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 pub struct NativeAccount {
     engine: Engine,
+    account_events: Option<JoinHandle<()>>,
 }
 impl NativeAccount {
     pub async fn open(program: &crate::program::Launch, home: &Path) -> Result<Self, Fault> {
         Ok(Self {
             engine: Engine::local(program, home).await?.0,
+            account_events: None,
         })
+    }
+    /// A successful login also changes the credentials loaded by other local app servers.
+    pub fn watch_account(&mut self, notify: impl Fn(bool) + Send + 'static) {
+        let mut events = self.engine.subscribe();
+        let task = tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(event) => match event["method"].as_str() {
+                        Some("account/updated") => notify(false),
+                        Some("account/login/completed") => {
+                            notify(event["params"]["success"] == true)
+                        }
+                        Some("remoteCodex/engineClosed") => break,
+                        _ => {}
+                    },
+                    Err(RecvError::Lagged(_)) => notify(false),
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+        if let Some(previous) = self.account_events.replace(task) {
+            previous.abort();
+        }
     }
     pub async fn status(&self) -> Result<AccountStatus, Fault> {
         let value = self
@@ -82,6 +108,9 @@ impl NativeAccount {
 }
 impl Drop for NativeAccount {
     fn drop(&mut self) {
+        if let Some(events) = self.account_events.take() {
+            events.abort();
+        }
         self.engine.stop();
     }
 }

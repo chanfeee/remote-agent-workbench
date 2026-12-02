@@ -53,6 +53,9 @@ impl NativeService {
     }
 }
 impl NativeHandle {
+    pub fn watch_account(&mut self, notify: impl Fn(bool) + Send + 'static) {
+        self.account.watch_account(notify);
+    }
     pub async fn mentions(&self) -> super::ComposerCatalog {
         self.account.mentions().await
     }

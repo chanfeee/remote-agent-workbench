@@ -77,6 +77,7 @@ pub(crate) enum Event {
         message: String,
     },
     CatalogChanged,
+    NativeAccountChanged,
     ServerInvalidated {
         server_id: String,
         server: String,
