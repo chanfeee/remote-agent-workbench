@@ -158,7 +158,7 @@ impl SshTransport {
         if self.closed.load(Ordering::Acquire) {
             return SshHealth::Unhealthy;
         }
-        let Backend::Native(handle) = &self.connection else {
+        let Backend::Native(handle) = &self.connection.0 else {
             // Direct channels have no shared handle to probe.
             return SshHealth::Busy;
         };
@@ -259,7 +259,7 @@ impl SshTransport {
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
-        let Backend::Native(handle) = &self.connection else {
+        let Backend::Native(handle) = &self.connection.0 else {
             return Err(ClientError::Argument(
                 "Native SSH terminal requires the native transport",
             ));

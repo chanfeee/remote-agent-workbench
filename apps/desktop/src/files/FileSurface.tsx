@@ -14,8 +14,13 @@ import { ResizeHandle } from '../ui/ResizeHandle';
 import { Download, RotateCw } from 'lucide-react';
 import { IconButton } from '../ui/controls';
 import './preview.css';
-const EditorSurface = lazy(() => import('./EditorSurface'));
-const ConflictModal = lazy(() => import('./EditorSurface').then((module) => ({ default: module.ConflictModal })));
+
+export function loadEditorSurface() {
+  return import('./EditorSurface');
+}
+
+const EditorSurface = lazy(loadEditorSurface);
+const ConflictModal = lazy(() => loadEditorSurface().then((module) => ({ default: module.ConflictModal })));
 const ImagePreview = lazy(() => import('./ImagePreview'));
 const NotebookPreview = lazy(() => import('./NotebookPreview'));
 const TablePreview = lazy(() => import('./TablePreview'));

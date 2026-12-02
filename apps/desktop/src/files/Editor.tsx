@@ -1,18 +1,18 @@
 import { ErrorText } from '../i18n/controls';
 import { useI18n } from '../i18n';
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 import type { MarkdownMode, PreviewView, EditorView } from '../bridge/editor';
 import { call, failure } from '../bridge/client';
 import { previewType } from './preview';
 import type { FileContext } from '../bridge/files';
 import { Empty } from '../ui/controls';
 import { EditorHeader } from './EditorHeader';
+import FileSurface from './FileSurface';
 import { EditorSkeleton } from './FileLoading';
 import { visibleIn } from './context';
 import type { FileTab } from './tabs';
 import type { FileChange, useFiles } from './useFiles';
 import { ChangeView } from './ChangeView';
-const FileSurface = lazy(() => import('./FileSurface'));
 type OpenFileTarget = ReturnType<typeof useFiles>['openTarget'];
 
 export default function EditorPane({
@@ -102,22 +102,20 @@ export default function EditorPane({
           </div>
         </Empty>
       ) : active?.status === 'ready' && context ? (
-        <Suspense fallback={<EditorSkeleton />}>
-          <FileSurface
-            key={active.key}
-            onMode={onMode}
-            onPreviewView={onPreviewView}
-            onOpenFile={(target) => onOpenFile(context, active.context, target)}
-            active={active}
-            onRetry={onRetry}
-            dark={dark}
-            onSave={onSave}
-            onChange={onChange}
-            onLocationRevealed={onLocationRevealed}
-            onDismissConflict={onDismissConflict}
-            onDiscardConflict={onDiscardConflict}
-          />
-        </Suspense>
+        <FileSurface
+          key={active.key}
+          onMode={onMode}
+          onPreviewView={onPreviewView}
+          onOpenFile={(target) => onOpenFile(context, active.context, target)}
+          active={active}
+          onRetry={onRetry}
+          dark={dark}
+          onSave={onSave}
+          onChange={onChange}
+          onLocationRevealed={onLocationRevealed}
+          onDismissConflict={onDismissConflict}
+          onDiscardConflict={onDiscardConflict}
+        />
       ) : null}
     </section>
   );

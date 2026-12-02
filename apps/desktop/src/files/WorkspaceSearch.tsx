@@ -1,9 +1,10 @@
 import { ErrorText } from '../i18n/controls';
 import { useI18n } from '../i18n';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { call } from '../bridge/client';
 import type { EditorLocation } from '../bridge/editor';
 import { Modal } from '../ui/controls';
+import { loadEditorSurface } from './FileSurface';
 import { useWorkspacePages } from './useWorkspacePages';
 
 export function WorkspaceSearch({
@@ -19,6 +20,10 @@ export function WorkspaceSearch({
   const [query, setQuery] = useState('');
   const [glob, setGlob] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  useEffect(() => {
+    // Load Monaco while the user searches so the first match can reveal immediately.
+    void loadEditorSurface().catch((error) => console.error('Could not preload the file editor', error));
+  }, []);
   const load = useCallback(
     async (cursor?: string) => {
       if (!query) return { items: [], next: null, truncated: false };
