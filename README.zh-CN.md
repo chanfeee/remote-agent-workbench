@@ -9,7 +9,7 @@
   <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="持续集成状态"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="最新发行版"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="许可证"></a>
-  <a href="#系统要求"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64-555555?style=flat" height="20" alt="支持平台：macOS ARM64"></a>
+  <a href="#系统要求"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%2011%20x64-555555?style=flat" height="20" alt="支持 macOS ARM64 和 Windows 11 x64"></a>
 </p>
 
 RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话接入远程开发环境。
@@ -26,7 +26,7 @@ RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话
 
 ## 功能
 
-版本详情见 [v0.9.0 更新日志](CHANGELOG.md#v090---2026-11-29)。
+版本详情见 [v0.9.1 更新日志](CHANGELOG.md#v091---2026-12-03)。
 
 - **工作区与会话。** 管理多台服务器上的工作区，在桌面应用中编辑已保存的服务器。支持置顶、搜索、分叉和导出会话。启用会话同步后，可原子推送或拉取会话历史，并将导入的会话重新关联到本地工作区。
 - **Codex 输入框。** 输入 `/` 查看当前会话可用的命令，输入 `$` 选择技能，输入 `@` 选择文件、代理、会话和已连接的资源。云会话、ChatGPT 历史和 Space 提及需要配置[桌面宿主](apps/desktop/COMPOSER_HOST.md)。
@@ -75,7 +75,7 @@ RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话
 
 | 组件 | 支持的环境 |
 | --- | --- |
-| 本地平台 | 搭载 Apple 芯片的 Mac（桌面应用要求 macOS 13 或更高版本） |
+| 本地平台 | 搭载 Apple 芯片的 Mac（桌面应用要求 macOS 13 或更高版本）或 Windows 11 x64 |
 | 远程服务器 | Linux x86_64，支持 SSH 访问，且用户主目录可写 |
 | Codex CLI | 已在本地安装 |
 
@@ -83,7 +83,7 @@ RAW 及其配套命令行工具 `remote-codex` 通过 SSH 将本地 Codex 会话
 
 前往 [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases) 下载最新发行版。
 
-v0.9 系列为搭载 Apple 芯片的 Mac 提供桌面应用和命令行工具。Windows 仍处于试验阶段。
+从 v0.9.1 起，桌面应用和命令行工具的官方安装包支持搭载 Apple 芯片的 Mac 和 Windows 11 x64。
 
 #### macOS 桌面应用
 
@@ -113,6 +113,12 @@ install -m 755 remote-codex "$HOME/.local/bin/remote-codex"
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+#### Windows 桌面应用和命令行工具
+
+下载 [Windows x64 桌面安装程序](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-app-windows-x64.exe)或 [Windows x64 命令行工具压缩包](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-cli-windows-x64.zip)。
+
+Windows 默认使用原生 `russh`。如需使用 Windows 内置的 OpenSSH 客户端（`ssh.exe`），请启用 Windows 的 OpenSSH 客户端可选功能，然后在服务器设置中选择 **Windows OpenSSH (ssh.exe)**，或设置 `ssh.windows_transport=openssh`。
 
 ### 从源码构建
 

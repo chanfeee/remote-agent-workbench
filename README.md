@@ -9,7 +9,7 @@ English | [简体中文](README.zh-CN.md)
   <a href="https://github.com/chanfeee/remote-agent-workbench/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/chanfeee/remote-agent-workbench/check.yml?branch=main&amp;event=push&amp;label=CI&amp;style=flat" height="20" alt="CI status"></a>
   <a href="https://github.com/chanfeee/remote-agent-workbench/releases/latest"><img src="https://img.shields.io/github/v/release/chanfeee/remote-agent-workbench?label=Release&amp;style=flat" height="20" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/chanfeee/remote-agent-workbench?label=License&amp;style=flat" height="20" alt="License"></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64-555555?style=flat" height="20" alt="Platform: macOS ARM64"></a>
+  <a href="#requirements"><img src="https://img.shields.io/badge/Platform-macOS%20ARM64%20%7C%20Windows%2011%20x64-555555?style=flat" height="20" alt="Platforms: macOS ARM64 and Windows 11 x64"></a>
 </p>
 
 RAW and the companion `remote-codex` CLI connect local Codex sessions
@@ -27,7 +27,7 @@ Saved servers and sessions are shared between the desktop application and CLI.
 
 ## Features
 
-See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
+See the [v0.9.1 changelog](CHANGELOG.md#v091---2026-12-03) for release details.
 
 - **Workspaces and sessions.** Manage workspaces across multiple servers and edit saved servers in Desktop. Pin, search, fork, and export conversations. Opt in to atomically push or pull session history and reconnect imported sessions to local workspaces.
 - **Codex composer.** Type `/` for commands available in the current chat, `$` for skills, or `@` to select files, agents, chats, and connected resources. Cloud chats, ChatGPT history, and Space references require a configured [desktop companion](apps/desktop/COMPOSER_HOST.md).
@@ -76,7 +76,7 @@ See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
 
 | Component | Supported environment |
 | --- | --- |
-| Local platform | macOS on Apple Silicon (macOS 13+ for the app) |
+| Local platform | macOS on Apple Silicon (macOS 13+ for the app) or Windows 11 x64 |
 | Remote server | Linux x86_64 with SSH access and a writable home directory |
 | Codex CLI | Installed locally |
 
@@ -84,7 +84,7 @@ See the [v0.9.0 changelog](CHANGELOG.md#v090---2026-11-29) for release details.
 
 Get the latest release from [GitHub Releases](https://github.com/chanfeee/remote-agent-workbench/releases).
 
-The v0.9 release series provides desktop and CLI downloads for Apple Silicon Macs. Windows remains experimental.
+Starting with v0.9.1, official desktop and CLI downloads support Apple Silicon Macs and Windows 11 x64.
 
 #### macOS desktop app
 
@@ -114,6 +114,12 @@ If `~/.local/bin` is not on PATH, add this line to `~/.zshrc` and open a new ter
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+#### Windows desktop app and CLI
+
+Download the [Windows x64 desktop installer](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-app-windows-x64.exe) or the [Windows x64 CLI archive](https://github.com/chanfeee/remote-agent-workbench/releases/latest/download/remote-codex-cli-windows-x64.zip).
+
+Windows uses native `russh` by default. To use the built-in Windows OpenSSH client (`ssh.exe`), enable the Windows OpenSSH Client optional feature and select **Windows OpenSSH (ssh.exe)** in the server settings or set `ssh.windows_transport=openssh`.
 
 ### Build from source
 

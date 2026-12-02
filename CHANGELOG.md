@@ -1,5 +1,28 @@
 # Changelog
 
+## [v0.9.1] - 2026-12-03
+
+The official desktop and CLI releases now cover Apple Silicon Macs and Windows 11 x64.
+
+### Features
+
+- Sync sessions across devices with a batch action for safe changes. Review divergent histories and back up the local copy before replacing it. Push and import recheck for conflicts when a session changes during sync.
+- Open Workspace Search results at the matching line and column, including in an already open editor. Git Changes shows the active workspace and any repository override, and detached worktree creation reports the destination, source, and commit.
+- Fold agent activity and consecutive commands into concise, expandable summaries in the style of ChatGPT. Load archived command output on demand, and keep final conclusions visible.
+- Open the Jobs drawer directly from a conversation with the list filtered to that session.
+
+### SSH & Desktop
+
+- Keep native `russh` as the default on Windows and offer per-server opt-in to the Windows OpenSSH client (`ssh.exe`) for SSH Agent, Kerberos, and advanced SSH configuration. Improve diagnostics for expired Kerberos tickets and reconnecting after renewal.
+- Hide the ChatGPT sign-in prompt after a successful login and synchronize account state across desktop windows.
+- Build and publish Windows 11 x64 installers, CLI archives, and updater assets through the release workflow. Improve Windows path and font handling and WebView2 chat scrolling and resizing.
+
+### Performance & Reliability
+
+- Recover stale session-sync fallback locks after a crash while protecting live locks during concurrent recovery.
+- Reduce peak memory during session sync, release oversized protocol buffers after use, and keep service updates responsive during active syncs.
+- Update chat history incrementally, defer split-diff work until it is needed, and offer compact diff layouts that scroll more smoothly.
+
 ## [v0.9.0] - 2026-11-29
 
 Desktop and CLI downloads are available for Apple Silicon Macs. Windows remains experimental.
