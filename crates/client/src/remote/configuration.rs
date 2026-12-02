@@ -136,6 +136,7 @@ async fn resolve(store: &LocalStore, snapshot: &ConfigSnapshot) -> Result<Remote
                 | ConfigKey::ServiceDataDir
                 | ConfigKey::SessionSyncEnabled
                 | ConfigKey::SessionSyncDir
+                | ConfigKey::WindowsSshTransport
         ) || (*key == ConfigKey::RemoteCodexPath
             && snapshot.effective.remote_codex_path().is_none())
         {

@@ -43,7 +43,10 @@ impl ServerService {
                 config: state.options.ssh_config.clone().or(access.ssh_config),
                 batch: !state.options.interactive,
                 credentials: None,
-            },
+                ..Default::default()
+            }
+            .for_server(&state.store, &record.id)
+            .await?,
             Some(password),
         )
         .await;

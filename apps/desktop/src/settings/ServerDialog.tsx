@@ -30,6 +30,8 @@ export function ServerDialog({
   const [name, setName] = useState(server?.name ?? '');
   const [address, setAddress] = useState(savedAddress);
   const [port, setPort] = useState(String(savedPort ?? ''));
+  const windows = /^Win/i.test(navigator.platform);
+  const [windowsSshTransport, setWindowsSshTransport] = useState<ServerSettings['windowsSshTransport']>('native');
   const [proxy, setProxy] = useState('');
   const [useProxy, setUseProxy] = useState(false);
   const [background, setBackground] = useState(true);
@@ -51,6 +53,7 @@ export function ServerDialog({
         .then((config) => {
           setConfig(config);
           const value = (key: string) => config.items.find((item) => item.key === key)?.value;
+          setWindowsSshTransport(value('ssh.windows_transport') === 'openssh' ? 'openssh' : 'native');
           setUseProxy(value('proxy.mode') === 'custom');
           setProxy(String(value('env.https_proxy') ?? ''));
           setBackground(value('background') !== false);
@@ -73,6 +76,7 @@ export function ServerDialog({
     setError('');
     const settings = serverSettingsChanges(
       {
+        windowsSshTransport,
         useProxy,
         proxy,
         background,
@@ -173,7 +177,9 @@ export function ServerDialog({
         </label>
         <div className="form-grid">
           <label className="field">
-            <span>{t('SSH address')}</span>
+            <span>
+              {t('SSH address')} <small>{t('Host alias or user@hostname')}</small>
+            </span>
             <input
               required
               value={address}
@@ -195,6 +201,24 @@ export function ServerDialog({
             />
           </label>
         </div>
+        {windows && (
+          <label className="field">
+            <span>{t('Windows SSH transport')}</span>
+            <select
+              value={windowsSshTransport}
+              onChange={(event) => setWindowsSshTransport(event.target.value === 'openssh' ? 'openssh' : 'native')}
+            >
+              <option value="native">{t('Native Windows SSH (default)')}</option>
+              <option value="openssh">{t('Windows OpenSSH (ssh.exe)')}</option>
+            </select>
+          </label>
+        )}
+        <ServerAuthentication
+          key={`${savedAddress}:${savedPort}`}
+          name={server?.name}
+          target={address.trim()}
+          mode={windows ? windowsSshTransport : 'unix'}
+        />
         <label className="field">
           <span>{t('Default execution mode')}</span>
           <select
@@ -298,7 +322,6 @@ export function ServerDialog({
             onChange={(event) => setRetryAttempts(event.target.value)}
           />
         </label>
-        {server && <ServerAuthentication key={`${savedAddress}:${server.endpoint.port}`} name={server.name} />}
         {server && (
           <div className="field">
             <p className="muted">

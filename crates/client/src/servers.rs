@@ -56,7 +56,10 @@ pub(crate) async fn ensure(
             batch: !interactive,
             credentials: use_saved_passwords
                 .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
-        },
+            ..Default::default()
+        }
+        .for_server(store, &record.id)
+        .await?,
         &record.endpoint,
     )
     .await?;
@@ -108,7 +111,10 @@ pub(crate) async fn add(
             credentials: request
                 .use_saved_passwords
                 .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
-        },
+            ..Default::default()
+        }
+        .for_server(store, &record.id)
+        .await?,
         request.password,
     )
     .await?;

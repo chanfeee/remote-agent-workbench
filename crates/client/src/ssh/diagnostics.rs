@@ -1,12 +1,84 @@
-#[cfg(any(unix, test))]
-pub(super) fn failure_message(status: i32, detail: &str) -> String {
+use crate::ClientError;
+use remote_codex_protocol::Fault;
+
+fn failure_message(status: i32, detail: &str) -> String {
     let summary = summarize(status, detail);
     truncate(&format!("SSH connection failed: {summary}"), 240)
 }
 
+pub(super) fn connection_error(status: i32, detail: &str) -> ClientError {
+    ssh_access_error(detail).unwrap_or_else(|| {
+        ClientError::RemoteFault("SSH_FAILED".into(), failure_message(status, detail), true)
+    })
+}
+
+pub(crate) fn ssh_access_error(detail: &str) -> Option<ClientError> {
+    let clean = strip_terminal_controls(detail);
+    if clean.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+        || clean.contains("Host key verification failed")
+    {
+        return Some(Fault::new(
+            "SSH_IDENTITY_REQUIRED",
+            "SSH host identity could not be verified. Verify the host key in local OpenSSH before retrying.",
+        ).into());
+    }
+    let lower = clean.to_ascii_lowercase();
+    let failure = auth_failure_detail(&clean);
+    let kerberos_only = lower.lines().any(|line| {
+        line.split_once("permission denied (")
+            .and_then(|(_, methods)| methods.split_once(')'))
+            .is_some_and(|(methods, _)| {
+                methods
+                    .split(',')
+                    .all(|method| matches!(method.trim(), "gssapi-with-mic" | "gssapi-keyex"))
+            })
+    });
+    let kerberos_credentials = [
+        "kerberos",
+        "gssapi",
+        "credentials cache",
+        "credential cache",
+        "credential ticket",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+        && [
+            "expired",
+            "no credential",
+            "no kerberos",
+            "not found",
+            "unavailable",
+        ]
+        .iter()
+        .any(|term| lower.contains(term));
+    // A local hook can print a kinit error before SSH attempts authentication.
+    if kerberos_only || (kerberos_credentials && (failure.is_some() || lower.contains("gssapi"))) {
+        let problem = if lower.contains("expired") {
+            "Kerberos credentials expired."
+        } else {
+            "Kerberos credentials could not authenticate this connection."
+        };
+        return Some(Fault::new(
+            "SSH_AUTH_REQUIRED",
+            &format!("SSH/Kerberos authentication failed. {problem} Renew your ticket with kinit or your Windows sign-in and retry."),
+        ).into());
+    }
+    failure.map(|detail| {
+        Fault::new(
+            "SSH_AUTH_REQUIRED",
+            &format!("SSH authentication is required to restore this connection ({detail})"),
+        )
+        .into()
+    })
+}
+
 pub(super) fn operation_error(status: i32, stderr: &[u8]) -> crate::ClientError {
-    let detail = strip_terminal_controls(&String::from_utf8_lossy(stderr));
-    if matches!(status, 75 | 255) || detail.trim().is_empty() {
+    let detail = String::from_utf8_lossy(stderr);
+    if status == 255 {
+        return ssh_access_error(&detail).unwrap_or(ClientError::Ssh(status));
+    }
+    let detail = strip_terminal_controls(&detail);
+    if status == 75 || detail.trim().is_empty() {
         return crate::ClientError::Ssh(status);
     }
     crate::ClientError::SshOperation(status, truncate(&summarize_lines(status, &detail), 180))
@@ -91,9 +163,7 @@ pub(crate) fn startup_fault_message(message: &str) -> String {
         .join("\n")
 }
 
-#[cfg(unix)]
-pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
-    let detail = strip_terminal_controls(detail);
+fn auth_failure_detail(detail: &str) -> Option<String> {
     let mut failures = Vec::new();
     for line in detail.lines() {
         let lower = line.to_ascii_lowercase();
@@ -116,7 +186,6 @@ pub(super) fn auth_failure_detail(detail: &str) -> Option<String> {
     (!failures.is_empty()).then(|| truncate(&failures.join(" "), 180))
 }
 
-#[cfg(any(unix, test))]
 fn summarize(status: i32, detail: &str) -> String {
     let detail = strip_terminal_controls(detail);
     let lower = detail

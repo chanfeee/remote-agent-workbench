@@ -249,9 +249,13 @@ Host kerberos-fixture
  IdentityFile none
 EOF
 
-kinit -k -t /tmp/client.keytab "$USER_NAME@$REALM" >/dev/null 2>&1 \
-    || fail 'FILE-cache ticket acquisition'
-klist -s || fail 'FILE-cache ticket validation'
+acquire_ticket() {
+    kinit -k -t /tmp/client.keytab "$USER_NAME@$REALM" >/dev/null 2>&1 \
+        || fail 'FILE-cache ticket acquisition'
+    klist -s || fail 'FILE-cache ticket validation'
+}
+
+acquire_ticket
 printf 'PASS isolated KDC ticket acquired into container FILE cache\n'
 
 if ! ssh -vv -nT -F "$SSH_CONFIG" kerberos-fixture \
@@ -298,16 +302,20 @@ ADD_ACCEPTS=$(accepted_count)
     || fail 'RAW server add did not create a new GSSAPI SSH connection'
 printf 'PASS RAW installation and service handshake used GSSAPI\n'
 
-check_list() {
-    output=$1
+raw_list() {
     "$CLI" --data-dir "$STATE" --ssh-config "$SSH_CONFIG" --name kerberos-fixture \
-        --json server list </dev/null > "$output" 2>/tmp/server-list.err \
+        --json server list </dev/null > "$1" 2>"$1.err" \
         || {
             printf 'CLI server list failed (exit %s)\n' "$?" >&2
-            cat "$output" /tmp/server-list.err >&2
+            cat "$1" "$1.err" >&2
             tail -n 30 /tmp/sshd.log >&2
             exit 1
         }
+}
+
+check_list() {
+    output=$1
+    raw_list "$output"
     assert_server_list "$output" kerberos-fixture \
         || fail 'RAW server list did not report a ready connection'
     IDENTITY_AFTER=$(service_identity "$STATE/state.sqlite3" kerberos-fixture) \
@@ -329,6 +337,42 @@ AFTER_SECOND=$(accepted_count)
 [ "$AFTER_SECOND" -gt "$BEFORE" ] \
     || fail 'second RAW reconnect did not create a fresh GSSAPI SSH connection'
 printf 'PASS second RAW reconnect reached ready service with unchanged identity\n'
+
+kdestroy || fail 'Kerberos FILE-cache ticket destruction'
+if klist -s; then
+    fail 'Kerberos credentials survived kdestroy'
+fi
+raw_list /tmp/server-list-no-ticket.json
+python3 - /tmp/server-list-no-ticket.json <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+result = json.loads(path.read_text(encoding='utf-8'))
+check = next(
+    (entry for entry in result.get('data', {}).get('refresh', [])
+     if entry['server'] == 'kerberos-fixture'),
+    None,
+)
+assert check and check['status'] == 'auth_required', result
+assert 'SSH/Kerberos authentication failed' in check['error'], check
+assert 'SERVICE_START_FAILED' not in check['error'], check
+stderr = path.with_suffix('.json.err').read_text(encoding='utf-8').lower()
+assert 'password:' not in stderr, stderr
+PY
+[ "$(accepted_count)" -eq "$AFTER_SECOND" ] \
+    || fail 'RAW authenticated without its Kerberos ticket'
+[ "$(service_identity "$STATE/state.sqlite3" kerberos-fixture)" = "$IDENTITY_BEFORE" ] \
+    || fail 'RAW lost its persisted service identity when authentication failed'
+printf 'PASS RAW reported SSH/Kerberos authentication failure after kdestroy without password fallback\n'
+
+acquire_ticket
+check_list /tmp/server-list-renewed.json
+AFTER_RENEWAL=$(accepted_count)
+[ "$AFTER_RENEWAL" -gt "$AFTER_SECOND" ] \
+    || fail 'RAW did not authenticate with the externally renewed ticket'
+printf 'PASS RAW reconnected after external kinit with unchanged service identity\n'
 
 DEV_PROFILE=$(python3 -c 'import json,os; print(json.loads(os.environ["RAW_DEV_ENV_JSON"])["REMOTE_CODEX_SSH_HOME"])')
 DEV_DATA_DIR=$(python3 -c 'import json,os; print(json.loads(os.environ["RAW_DEV_ENV_JSON"])["REMOTE_CODEX_DATA_DIR"])')
@@ -362,7 +406,7 @@ IDENTITY_DEV=$(service_identity "$DEV_DATA_DIR/state.sqlite3" dev) \
 [ "$IDENTITY_DEV" = "$IDENTITY_BEFORE" ] \
     || fail 'RAW Dev installed a different service identity'
 DEV_AFTER_ADD=$(accepted_count)
-[ "$DEV_AFTER_ADD" -gt "$AFTER_SECOND" ] \
+[ "$DEV_AFTER_ADD" -gt "$AFTER_RENEWAL" ] \
     || fail 'RAW Dev server add did not create a new GSSAPI SSH connection'
 printf 'PASS Dev environment / CLI add used the terminal alias and preserved service identity\n'
 

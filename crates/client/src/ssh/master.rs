@@ -170,27 +170,7 @@ fn map_auth_error(error: ClientError, saved_password_used: bool) -> ClientError 
 }
 
 fn classify(status: i32, detail: &str) -> ClientError {
-    if detail.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
-        || detail.contains("Host key verification failed")
-    {
-        Fault::new(
-            "SSH_IDENTITY_REQUIRED",
-            "SSH host identity could not be verified; review the saved host key before retrying",
-        )
-        .into()
-    } else if let Some(detail) = diagnostics::auth_failure_detail(detail) {
-        Fault::new(
-            "SSH_AUTH_REQUIRED",
-            &format!("SSH authentication is required to restore this connection ({detail})"),
-        )
-        .into()
-    } else {
-        ClientError::RemoteFault(
-            "SSH_FAILED".into(),
-            diagnostics::failure_message(status, detail),
-            true,
-        )
-    }
+    diagnostics::connection_error(status, detail)
 }
 
 #[cfg(test)]

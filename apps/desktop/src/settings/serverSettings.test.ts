@@ -3,6 +3,7 @@ import type { ConfigReport } from '../bridge/types';
 import { serverSettingsChanges, type ServerSettings } from './serverSettings';
 
 const current = {
+  windowsSshTransport: 'native',
   useProxy: true,
   proxy: 'http://https-proxy:7890',
   background: true,

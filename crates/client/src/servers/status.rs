@@ -33,7 +33,12 @@ pub(crate) async fn refresh(
                 let name = record.name.clone();
                 let server_id = record.id.clone();
                 let operation = async {
-                    if let Some(remote) = connections.cached_healthy(&server_id) {
+                    if let Some(remote) = connections.cached_healthy(&server_id)
+                        && remote
+                            .ssh
+                            .matches_server_transport(store, &server_id)
+                            .await?
+                    {
                         remote.probe().await?;
                         return Ok::<_, ClientError>(());
                     }

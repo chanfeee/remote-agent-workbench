@@ -290,6 +290,13 @@ async fn recover_cached(
     let Some(remote) = cached.as_ref() else {
         return Ok(None);
     };
+    if !remote
+        .ssh
+        .matches_server_transport(store, &remote.server.id)
+        .await?
+    {
+        return Ok(None);
+    }
     let Ok(hello) = remote.recover(false).await else {
         return Ok(None);
     };

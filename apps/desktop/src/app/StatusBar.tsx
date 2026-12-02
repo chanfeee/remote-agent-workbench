@@ -1,4 +1,4 @@
-import { useI18n } from '../i18n';
+import { useI18n, type Message } from '../i18n';
 import { ChevronUp, X } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import { useCallback, useState, useSyncExternalStore } from 'react';
@@ -18,6 +18,19 @@ const draftProgress = {
   settings: { label: 'Applying session settings…', tone: 'busy' },
   submitting: { label: 'Sending first message…', tone: 'busy' },
 } as const;
+
+function diagnosticLabel(detail: string, code?: string): Message | undefined {
+  if (detail.startsWith('SSH/Kerberos authentication failed.')) return 'SSH/Kerberos authentication failed';
+  if (
+    code === 'SSH_AUTH_REQUIRED' ||
+    code === 'SSH_SAVED_PASSWORD_REJECTED' ||
+    detail.startsWith('SSH authentication is required') ||
+    detail.startsWith('saved SSH password was rejected')
+  )
+    return 'SSH authentication failed';
+  if (code === 'SERVICE_START_FAILED' || detail.startsWith('Remote service startup failed.'))
+    return 'Remote service startup failed';
+}
 
 export function StatusBar({
   progress,
@@ -95,6 +108,14 @@ export function StatusBar({
               closed: chat?.closed,
               environment: chat?.environment,
             });
+  const environment = chat?.environment;
+  const diagnostic =
+    status.tone === 'attention' && status.detail
+      ? diagnosticLabel(
+          status.detail,
+          !openingPhase && !draftStatus && environment?.status === 'action_required' ? environment.code : undefined,
+        )
+      : undefined;
   return (
     <footer className={styles.bar} aria-label={t('Workspace status')} data-session-id={chat?.session.id}>
       <div className={styles.summary} role="status" aria-live="polite" aria-atomic="true" data-state={status.tone}>
@@ -103,7 +124,7 @@ export function StatusBar({
           className={status.tone === 'busy' ? 'pulse' : `status-dot ${status.tone === 'online' ? 'online' : ''}`}
         />
         <span className={styles.label} title={status.detail ?? status.label}>
-          {status.label}
+          {diagnostic ? t(diagnostic) : status.label}
         </span>
       </div>
       {transfer?.percent != null && !authenticating && (

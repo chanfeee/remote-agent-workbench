@@ -25,6 +25,7 @@ pub enum ValueKind {
     ServiceDataDir,
     Environment,
     ProxyMode,
+    WindowsSshTransport,
     Identity,
 }
 
@@ -101,6 +102,11 @@ impl ConfigKey {
                 ApplyPolicy::NextReconnect,
                 Some(ConfigValue::Text("auto".into())),
             ),
+            Self::WindowsSshTransport => (
+                ValueKind::WindowsSshTransport,
+                ApplyPolicy::NextReconnect,
+                Some(ConfigValue::Text("native".into())),
+            ),
             Self::SshHost | Self::SshUser | Self::SshPort => {
                 (ValueKind::Identity, ApplyPolicy::ReadOnly, None)
             }
@@ -114,7 +120,7 @@ impl ConfigKey {
     }
 }
 
-pub(crate) const DEFAULT_KEYS: [ConfigKey; 12] = [
+pub(crate) const DEFAULT_KEYS: [ConfigKey; 13] = [
     ConfigKey::Background,
     ConfigKey::DisconnectGraceSeconds,
     ConfigKey::ReconnectMaxAttempts,
@@ -127,4 +133,5 @@ pub(crate) const DEFAULT_KEYS: [ConfigKey; 12] = [
     ConfigKey::ServiceDataDir,
     ConfigKey::SessionSyncEnabled,
     ConfigKey::SessionSyncDir,
+    ConfigKey::WindowsSshTransport,
 ];

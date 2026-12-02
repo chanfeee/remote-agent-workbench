@@ -51,6 +51,9 @@ export const settings = {
   Restore: '恢复',
   'Verify SSH host': '验证 SSH 主机',
   'SSH authentication': 'SSH 身份验证',
+  'SSH authentication failed': 'SSH 身份验证失败',
+  'SSH/Kerberos authentication failed': 'SSH/Kerberos 身份验证失败',
+  'Remote service startup failed': '远程服务启动失败',
   'Unlock SSH key': '解锁 SSH 密钥',
   'SSH verification': 'SSH 验证',
   Password: '密码',
@@ -114,6 +117,18 @@ export const settings = {
   'Connect a remote execution environment over SSH.': '通过 SSH 连接远程执行环境。',
   development: '开发环境',
   'SSH address': 'SSH 地址',
+  'Host alias or user@hostname': '主机别名或 user@hostname',
+  'SSH target · {target}': 'SSH 目标 · {target}',
+  'Windows SSH transport': 'Windows SSH 连接方式',
+  'Native Windows SSH (default)': '原生 Windows SSH（默认）',
+  'Windows OpenSSH (ssh.exe)': 'Windows OpenSSH (ssh.exe)',
+  'Native Windows SSH uses local keys and IdentityFile. Choose Windows OpenSSH for SSH Agent, Kerberos, or advanced SSH configuration.':
+    '原生 Windows SSH 使用本地密钥和 IdentityFile。若需使用 SSH Agent、Kerberos 或高级 SSH 配置，请选择 Windows OpenSSH。',
+  'SSH keys, IdentityFile, SSH Agent, and Kerberos (GSSAPI) follow your local OpenSSH configuration.':
+    'SSH 密钥、IdentityFile、SSH Agent 和 Kerberos（GSSAPI）均遵循本地 OpenSSH 配置。',
+  'Run kinit locally to obtain or renew a Kerberos ticket.': '在本地运行 kinit 以获取或续期 Kerberos 票据。',
+  'Windows OpenSSH uses batch mode. Verify the host key in your terminal and use your local SSH Agent or Windows Kerberos credentials.':
+    'Windows OpenSSH 使用批处理模式。请在终端中验证主机密钥，并使用本地 SSH Agent 或 Windows Kerberos 凭据。',
   Port: '端口',
   'Default execution mode': '默认执行模式',
   Sandboxed: '沙盒模式',

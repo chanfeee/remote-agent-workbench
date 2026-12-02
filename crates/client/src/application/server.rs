@@ -288,7 +288,10 @@ impl ServerService {
                 batch: false,
                 credentials: (!state.options.disable_saved_ssh_passwords)
                     .then(|| crate::ssh::credentials::Credentials::saved(&state.store, &record.id)),
-            },
+                ..Default::default()
+            }
+            .for_server(&state.store, &record.id)
+            .await?,
             &record.endpoint,
         )
         .await?;

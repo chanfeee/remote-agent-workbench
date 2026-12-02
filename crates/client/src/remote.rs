@@ -48,7 +48,10 @@ impl Remote {
                 batch,
                 credentials: use_saved_passwords
                     .then(|| crate::ssh::credentials::Credentials::saved(store, &server.id)),
-            },
+                ..Default::default()
+            }
+            .for_server(store, &server.id)
+            .await?,
             &server.endpoint,
         )
         .await?;

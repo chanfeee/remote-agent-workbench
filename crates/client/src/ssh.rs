@@ -17,6 +17,7 @@ mod diagnostics;
 pub(crate) mod interaction;
 #[cfg(unix)]
 mod master;
+mod openssh;
 mod process;
 pub(crate) mod target;
 mod transfer;
@@ -25,7 +26,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub(crate) use diagnostics::{startup_fault_message, startup_stderr_summary};
+pub(crate) use diagnostics::{ssh_access_error, startup_fault_message, startup_stderr_summary};
 pub(crate) use process::{Reader, SshProcess, Writer};
 
 pub(crate) const SYNC_PATH: &str = include_str!("ssh/sync_path.sh");
@@ -51,7 +52,7 @@ pub(crate) struct SshTransport {
     #[cfg(unix)]
     master: tokio::sync::Mutex<master::Master>,
     #[cfg(windows)]
-    native: windows::Connection,
+    connection: windows::Connection,
 }
 
 #[derive(Clone, Default)]
@@ -60,6 +61,7 @@ pub(crate) struct ConnectOptions {
     pub(crate) config: Option<PathBuf>,
     pub(crate) batch: bool,
     pub(crate) credentials: Option<credentials::Credentials>,
+    pub(crate) windows_openssh: bool,
 }
 
 /// A nonblocking probe can be inconclusive while an SSH operation owns its handle.
@@ -71,6 +73,25 @@ pub(crate) enum SshHealth {
 }
 
 impl ConnectOptions {
+    pub(crate) async fn for_server(
+        mut self,
+        store: &crate::store::LocalStore,
+        server: &str,
+    ) -> Result<Self> {
+        if cfg!(windows) {
+            self.windows_openssh = store
+                .config_snapshot(server)
+                .await?
+                .effective
+                .windows_openssh();
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn uses_windows_openssh(&self) -> bool {
+        self.windows_openssh
+    }
+
     fn for_reconnect(&self, interactive: bool, silent: bool) -> Self {
         let mut options = self.clone();
         options.batch = !interactive;
@@ -84,6 +105,18 @@ impl ConnectOptions {
 }
 
 impl SshTransport {
+    pub(crate) async fn matches_server_transport(
+        &self,
+        store: &crate::store::LocalStore,
+        server: &str,
+    ) -> Result<bool> {
+        Ok(self.options.uses_windows_openssh()
+            == ConnectOptions::default()
+                .for_server(store, server)
+                .await?
+                .uses_windows_openssh())
+    }
+
     /// Cache reuse requires a positive health result; an inconclusive probe is not enough.
     pub(crate) fn healthy(&self) -> bool {
         self.health() == SshHealth::Healthy
@@ -184,56 +217,15 @@ fn ssh_command(
         .unwrap_or_else(|_| "ssh".into());
     #[cfg(not(test))]
     let program = "ssh";
-    let mut command = tokio::process::Command::new(program);
-    command.args([
-        "-T",
-        "-o",
-        "ConnectTimeout=15",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=4",
-        "-o",
-        "StrictHostKeyChecking=ask",
-        "-o",
-        "ForwardAgent=no",
-    ]);
-    let profile_ssh = profile.map(|home| home.join(".ssh"));
-    let config = options
-        .config
-        .clone()
-        .or_else(|| profile_ssh.as_ref().map(|ssh| ssh.join("config")));
-    if let Some(config) = config {
-        command.arg("-F").arg(config);
-    }
-    if let Some(ssh) = profile_ssh {
-        command
-            .args([
-                "-o",
-                "GlobalKnownHostsFile=none",
-                "-o",
-                "IdentityAgent=none",
-                "-o",
-                "IdentityFile=none",
-                "-o",
-                "AddKeysToAgent=no",
-            ])
-            .arg("-o")
-            .arg(format!(
-                "UserKnownHostsFile={}",
-                ssh.join("known_hosts").display()
-            ));
-        #[cfg(target_os = "macos")]
+    let mut command = openssh::command(
+        program.as_ref(),
+        options,
+        endpoint,
+        profile,
+        options.batch && options.credentials.is_none(),
+    );
+    if cfg!(target_os = "macos") && profile.is_some() {
         command.args(["-o", "IgnoreUnknown=UseKeychain", "-o", "UseKeychain=no"]);
-    }
-    if options.batch && options.credentials.is_none() {
-        command.args(["-o", "BatchMode=yes"]);
-    }
-    if let Some(port) = endpoint.port() {
-        command.arg("-p").arg(port.to_string());
-    }
-    if let Some(user) = endpoint.user() {
-        command.arg("-l").arg(user);
     }
     command
 }

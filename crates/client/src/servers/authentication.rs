@@ -18,6 +18,11 @@ pub(crate) async fn connect(
     let Some(password) = password else {
         return SshTransport::connect_with(options, &record.endpoint).await;
     };
+    if options.uses_windows_openssh() {
+        return Err(ClientError::Argument(
+            "Windows OpenSSH uses local SSH credentials. Select native Windows SSH to save a password.",
+        ));
+    }
     crate::credentials::validate_password(&password)?;
     let vault = NativeVault::new(&store.installation_id().await?);
     let permit = locking::write(&store.directory).await?;

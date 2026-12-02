@@ -157,6 +157,7 @@ impl ConfigService {
                     ConfigKey::ReconnectMaxAttempts
                         | ConfigKey::SessionSyncEnabled
                         | ConfigKey::SessionSyncDir
+                        | ConfigKey::WindowsSshTransport
                 ) && before.effective.get(key) != after.effective.get(key)
             });
         let retry_pending = !changed

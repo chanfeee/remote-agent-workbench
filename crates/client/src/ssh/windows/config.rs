@@ -60,7 +60,7 @@ impl Config {
                 )
             {
                 if active || matches!(name.as_str(), "match" | "include") {
-                    return Err(remote_codex_protocol::Fault::new("SSH_CONFIG_UNSUPPORTED", &format!("Windows SSH does not support the '{name}' directive. Use a basic Host configuration or a separate --ssh-config file.")).into());
+                    return Err(super::super::openssh::unsupported_windows_directive(&name));
                 }
                 continue;
             }

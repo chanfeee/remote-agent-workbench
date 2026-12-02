@@ -72,6 +72,10 @@ pub fn resolve(server: &ConfigLayer) -> Result<EffectiveConfig, ConfigError> {
 }
 
 impl EffectiveConfig {
+    pub fn windows_openssh(&self) -> bool {
+        matches!(self.get(&ConfigKey::WindowsSshTransport), Some(ConfigValue::Text(mode)) if mode == "openssh")
+    }
+
     /// Internal execution adapters may need credential references. UI adapters
     /// should use `view`/`list`, which never expose secret handles or values.
     pub fn get(&self, key: &ConfigKey) -> Option<&ConfigValue> {

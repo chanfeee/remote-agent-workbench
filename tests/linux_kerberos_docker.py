@@ -231,6 +231,8 @@ def main():
         "PASS RAW installation and service handshake used GSSAPI",
         "PASS first RAW reconnect reached ready service with unchanged identity",
         "PASS second RAW reconnect reached ready service with unchanged identity",
+        "PASS RAW reported SSH/Kerberos authentication failure after kdestroy without password fallback",
+        "PASS RAW reconnected after external kinit with unchanged service identity",
         "PASS Dev environment / CLI preserved isolated SSH and Kerberos environment",
         "PASS Dev environment / CLI add used the terminal alias and preserved service identity",
         "PASS Dev environment / CLI list reconnected with GSSAPI and unchanged identity",
@@ -246,9 +248,9 @@ def main():
         accepted = int(accept_line.split("=", 1)[1]) if accept_line else 0
     except ValueError:
         accepted = 0
-    if accepted < 7:
+    if accepted < 8:
         raise RuntimeError(
-            "container omitted evidence of seven fresh GSSAPI acceptances "
+            "container omitted evidence of eight fresh GSSAPI acceptances "
             f"(reported {accepted})"
         )
     if result.stderr:

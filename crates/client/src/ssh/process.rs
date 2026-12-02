@@ -25,7 +25,6 @@ impl SshProcess {
             .map_err(Into::into)
     }
 
-    #[cfg(unix)]
     pub(super) fn from_child(mut child: tokio::process::Child) -> Result<Self> {
         let stdin: Writer = Box::pin(child.stdin.take().ok_or(ClientError::RemoteResponse)?);
         let stdout: Reader = Box::pin(child.stdout.take().ok_or(ClientError::RemoteResponse)?);

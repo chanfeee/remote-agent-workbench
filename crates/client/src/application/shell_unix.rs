@@ -19,6 +19,7 @@ pub struct ShellHandle {
     _remote: Arc<Remote>,
 }
 
+#[cfg(unix)]
 pub(in crate::application) async fn open(
     remote: Arc<Remote>,
     path: &str,
@@ -26,16 +27,29 @@ pub(in crate::application) async fn open(
     rows: u16,
     workspace_lock: crate::workspace_lock::WorkspaceLock,
 ) -> Result<ShellHandle> {
-    let script = format!(
-        "cd -- {} && exec \"${{SHELL:-/bin/sh}}\" -l",
-        crate::ssh::quote(path)?
-    );
+    let script = super::remote_shell(path)?;
     let ssh = remote
         .ssh
         .command(&remote.server.endpoint, Some(&script), true);
+    open_command(remote, path, columns, rows, workspace_lock, ssh)
+}
+
+pub(super) fn open_command(
+    remote: Arc<Remote>,
+    path: &str,
+    columns: u16,
+    rows: u16,
+    workspace_lock: crate::workspace_lock::WorkspaceLock,
+    ssh: tokio::process::Command,
+) -> Result<ShellHandle> {
     let native = ssh.as_std();
     let mut command = CommandBuilder::new(native.get_program());
     command.args(native.get_args());
+    for (name, value) in native.get_envs() {
+        if let Some(value) = value {
+            command.env(name, value);
+        }
+    }
     command.env("TERM", "xterm-256color");
     let pair = portable_pty::native_pty_system()
         .openpty(size(columns, rows)?)

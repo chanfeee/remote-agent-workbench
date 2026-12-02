@@ -7,6 +7,7 @@ import type { AppEvent, ExtensionCatalog, McpConfig, NativeStatus, Preferences }
 import { CodexSettings } from '../../src/settings/CodexSettings';
 import { ExtensionsSettings } from '../../src/settings/ExtensionsSettings';
 import { ServerAuthentication } from '../../src/settings/ServerAuthentication';
+import { ServerDialog } from '../../src/settings/ServerDialog';
 import { SettingsDialog } from '../../src/settings/SettingsDialog';
 import { AccountUsagePanel } from '../../src/usage/AccountUsagePanel';
 import { invalidateNativeUsage, refreshNativeStatus } from '../../src/usage/native';
@@ -314,16 +315,47 @@ it('preserves pending login across tabs and reconciles completion ahead of an ol
   await expect.element(usageSignIn()).not.toBeInTheDocument();
 });
 
-it('shows SSH authentication settings only for a legacy saved password', async () => {
+it('keeps local SSH guidance visible after forgetting a saved password', async () => {
   invoke.mockResolvedValueOnce({ password_saved: true }).mockResolvedValueOnce({ password_saved: false });
-  render(<ServerAuthentication name={server.name} />);
+  render(<ServerAuthentication name={server.name} target="user@fixture-alias" mode="unix" />);
   const disclosure = page.getByText('SSH authentication', { exact: true });
   await disclosure.click();
   await expect.element(page.getByRole('textbox', { name: /^SSH key/ })).not.toBeInTheDocument();
   await expect.element(page.getByRole('button', { name: 'Verify and save key' })).not.toBeInTheDocument();
   await page.getByRole('button', { name: 'Forget saved password' }).click();
   await expect.element(disclosure).not.toBeInTheDocument();
+  await expect.element(page.getByText('SSH target · user@fixture-alias')).toBeVisible();
+  await expect.element(page.getByText('Run kinit locally to obtain or renew a Kerberos ticket.')).toBeVisible();
   expect(invoke.mock.calls.map(([, args]) => args?.change)).toEqual([null, { action: 'forget_password' }]);
+});
+
+it('passes the Windows OpenSSH opt-in when adding a server', async () => {
+  const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  try {
+    invoke.mockResolvedValue(undefined);
+    const onSaved = vi.fn();
+    render(<ServerDialog server={null} onClose={vi.fn()} onSaved={onSaved} />);
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Kerberos');
+    await page.getByRole('textbox', { name: /^SSH address/ }).fill('kerberos-alias');
+    const transport = page.getByRole('combobox', { name: 'Windows SSH transport' });
+    await expect.element(transport).toHaveValue('native');
+    await transport.selectOptions('openssh');
+    await expect.element(page.getByText('SSH target · kerberos-alias')).toBeVisible();
+    await expect.element(page.getByText(/^Windows OpenSSH uses batch mode/)).toBeVisible();
+    await page.getByRole('button', { name: 'Add server', exact: true }).click();
+    await expect.poll(() => onSaved.mock.calls.length).toBe(1);
+    expect(invoke).toHaveBeenCalledWith(
+      'server_save',
+      expect.objectContaining({
+        input: expect.objectContaining({
+          address: 'kerberos-alias',
+          settings: expect.arrayContaining([['ssh.windows_transport', 'openssh']]),
+        }),
+      }),
+    );
+  } finally {
+    platform.mockRestore();
+  }
 });
 
 it('refreshes mocked native usage limits and retains the last result on error', async () => {

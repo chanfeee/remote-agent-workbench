@@ -1,7 +1,7 @@
 use crate::{
     ClientError,
     connection::SshEndpoint,
-    ssh::{SshTransport, quote, startup_fault_message, startup_stderr_summary},
+    ssh::{SshTransport, quote, ssh_access_error, startup_fault_message, startup_stderr_summary},
 };
 use remote_codex_protocol::ServiceStart;
 
@@ -44,10 +44,12 @@ pub(crate) async fn ensure(
         ServiceStart::Waiting(activity) if activity.channels >= 0 && activity.jobs >= 0 => Ok(true),
         ServiceStart::Failed(mut fault) => {
             if fault.code == "SERVICE_ERROR" && fault.message == "remote service failed to start" {
-                fault.message.push_str(&format!(
-                    ". See {:?} on the SSH host",
+                fault.message = format!(
+                    "Remote service startup failed. See {:?} on the SSH host.",
                     format!("{root}/service.log")
-                ));
+                );
+            } else {
+                fault.message = format!("Remote service startup failed.\n{}", fault.message);
             }
             fault.message.push('\n');
             fault
@@ -70,10 +72,14 @@ fn startup_diagnostic(status: i32, stderr: &[u8]) -> String {
 
 fn decode(status: i32, stdout: &[u8], stderr: &[u8]) -> Result<ServiceStart, Error> {
     if status == 255 {
-        return Err(ClientError::Ssh(255).into());
+        let detail = String::from_utf8_lossy(stderr);
+        return Err(ssh_access_error(&detail)
+            .unwrap_or(ClientError::Ssh(status))
+            .into());
     }
     let mut result = serde_json::from_slice::<ServiceStart>(stdout).map_err(|parse| {
-        let mut diagnostic = startup_diagnostic(status, stderr);
+        let mut diagnostic = String::from("Remote service startup failed.\n");
+        diagnostic.push_str(&startup_diagnostic(status, stderr));
         diagnostic.push_str(&format!(
             "\nInvalid startup response ({} stdout bytes, line {}, column {}).",
             stdout.len(),
@@ -121,6 +127,21 @@ mod tests {
             decode(255, b"", b"Connection lost"),
             Err(Error::Other(ClientError::Ssh(255)))
         ));
+    }
+
+    #[test]
+    fn ssh_kerberos_failure_during_startup_is_an_authentication_fault() {
+        let result = decode(255, b"", b"fixture: Permission denied (gssapi-with-mic).");
+        let fault = result
+            .err()
+            .map(|error| ClientError::from(error).into_fault());
+        assert!(fault.is_some_and(|fault| {
+            fault.code == "SSH_AUTH_REQUIRED"
+                && fault
+                    .message
+                    .starts_with("SSH/Kerberos authentication failed.")
+                && fault.message.contains("kinit")
+        }));
     }
 
     #[test]

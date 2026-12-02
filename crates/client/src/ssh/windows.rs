@@ -2,17 +2,58 @@ mod authentication;
 pub(super) mod config;
 mod host_key;
 mod stream;
-use super::{ConnectOptions, SshHealth, SshProcess, SshTransport};
+use super::{ConnectOptions, SshHealth, SshProcess, SshTransport, diagnostics, openssh, ssh_home};
 use crate::{ClientError, Result, connection::SshEndpoint};
 use russh::client;
 use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use tokio::sync::Mutex;
 
 type Handle = client::Handle<host_key::Verifier>;
-pub(super) struct Connection(Mutex<Handle>);
+pub(super) struct Connection(Backend);
+
+enum Backend {
+    Native(Mutex<Handle>),
+    OpenSsh(PathBuf),
+}
+
+pub(super) fn openssh_program() -> Result<PathBuf> {
+    let system_root = std::env::var_os("SystemRoot");
+    openssh::installed_windows_client(system_root.as_deref().map(Path::new))
+}
+
+async fn probe_openssh(
+    program: &Path,
+    options: &ConnectOptions,
+    endpoint: &SshEndpoint,
+) -> Result<()> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(20),
+        openssh::windows_command(
+            program,
+            options,
+            endpoint,
+            ssh_home().as_deref(),
+            "true",
+            false,
+        )
+        .stdin(Stdio::null())
+        .output(),
+    )
+    .await
+    .map_err(|_| ClientError::Timeout)??;
+    if !output.status.success() {
+        return Err(diagnostics::connection_error(
+            output.status.code().unwrap_or(255),
+            &String::from_utf8_lossy(&output.stderr),
+        ));
+    }
+    Ok(())
+}
 
 pub(super) fn failure(error: impl std::fmt::Display) -> ClientError {
     remote_codex_protocol::Fault {
@@ -63,11 +104,17 @@ impl SshTransport {
         if options.interaction.is_none() {
             options.interaction = super::interaction::current();
         }
-        let handle = connect(&options, endpoint).await?;
+        let connection = if options.uses_windows_openssh() {
+            let program = openssh_program()?;
+            probe_openssh(&program, &options, endpoint).await?;
+            Backend::OpenSsh(program)
+        } else {
+            Backend::Native(Mutex::new(connect(&options, endpoint).await?))
+        };
         Ok(Self {
             options,
             closed: std::sync::atomic::AtomicBool::new(false),
-            native: Connection(Mutex::new(handle)),
+            connection: Connection(connection),
         })
     }
     pub(crate) async fn ensure_connected(
@@ -91,7 +138,13 @@ impl SshTransport {
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
-        let mut handle = self.native.0.lock().await;
+        let handle = match &self.connection.0 {
+            Backend::Native(handle) => handle,
+            Backend::OpenSsh(program) => {
+                return probe_openssh(program, &self.options, endpoint).await;
+            }
+        };
+        let mut handle = handle.lock().await;
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
@@ -105,7 +158,11 @@ impl SshTransport {
         if self.closed.load(Ordering::Acquire) {
             return SshHealth::Unhealthy;
         }
-        match self.native.0.try_lock() {
+        let Backend::Native(handle) = &self.connection else {
+            // Direct channels have no shared handle to probe.
+            return SshHealth::Busy;
+        };
+        match handle.try_lock() {
             Ok(handle) if !handle.is_closed() => SshHealth::Healthy,
             Ok(_) => SshHealth::Unhealthy,
             Err(_) => SshHealth::Busy,
@@ -116,34 +173,76 @@ impl SshTransport {
         if self.closed.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
-        self.native
-            .0
-            .into_inner()
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await
-            .map_err(failure)
+        if let Backend::Native(handle) = self.connection.0 {
+            handle
+                .into_inner()
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await
+                .map_err(failure)?;
+        }
+        Ok(())
     }
+
     pub(crate) async fn shutdown(&self) -> Result<()> {
         if self.closed.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
-        self.native
-            .0
-            .lock()
-            .await
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await
-            .map_err(failure)
+        if let Backend::Native(handle) = &self.connection.0 {
+            handle
+                .lock()
+                .await
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await
+                .map_err(failure)?;
+        }
+        Ok(())
     }
+
+    pub(crate) fn terminal_command(
+        &self,
+        endpoint: &SshEndpoint,
+        command: &str,
+    ) -> Result<Option<tokio::process::Command>> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(ClientError::Argument("SSH transport is closed"));
+        }
+        Ok(match &self.connection.0 {
+            Backend::Native(_) => None,
+            Backend::OpenSsh(program) => Some(openssh::windows_command(
+                program,
+                &self.options,
+                endpoint,
+                ssh_home().as_deref(),
+                command,
+                true,
+            )),
+        })
+    }
+
     pub(crate) async fn execute(
         &self,
-        _endpoint: &SshEndpoint,
+        endpoint: &SshEndpoint,
         command: &str,
     ) -> Result<SshProcess> {
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
-        let handle = self.native.0.lock().await;
+        let handle = match &self.connection.0 {
+            Backend::Native(handle) => handle,
+            Backend::OpenSsh(program) => {
+                let remote = format!("printf '\\000' || exit\n{command}");
+                let command = openssh::windows_command(
+                    program,
+                    &self.options,
+                    endpoint,
+                    ssh_home().as_deref(),
+                    &remote,
+                    false,
+                );
+                return openssh::open_channel(command).await;
+            }
+        };
+        let handle = handle.lock().await;
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
@@ -160,7 +259,12 @@ impl SshTransport {
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }
-        let handle = self.native.0.lock().await;
+        let Backend::Native(handle) = &self.connection else {
+            return Err(ClientError::Argument(
+                "Native SSH terminal requires the native transport",
+            ));
+        };
+        let handle = handle.lock().await;
         if self.closed.load(Ordering::Acquire) {
             return Err(ClientError::Argument("SSH transport is closed"));
         }

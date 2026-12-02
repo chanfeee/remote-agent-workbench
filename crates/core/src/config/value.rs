@@ -165,6 +165,10 @@ pub(crate) fn parse_value(key: &ConfigKey, raw: &str) -> Result<ConfigValue, Con
                 "expected inherit, custom or direct",
             )),
         },
+        ValueKind::WindowsSshTransport => match raw {
+            "native" | "openssh" => Ok(ConfigValue::Text(raw.into())),
+            _ => Err(ConfigError::InvalidValue("expected native or openssh")),
+        },
         ValueKind::Identity => Err(ConfigError::ReadOnlySetting),
     }
 }

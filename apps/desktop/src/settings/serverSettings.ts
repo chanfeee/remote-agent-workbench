@@ -1,6 +1,7 @@
 import type { ConfigReport } from '../bridge/types';
 
 export interface ServerSettings {
+  windowsSshTransport: 'native' | 'openssh';
   useProxy: boolean;
   proxy: string;
   background: boolean;
@@ -16,6 +17,9 @@ export interface ServerSettings {
 export function serverSettingsChanges(current: ServerSettings, saved: ConfigReport | null): [string, string][] {
   const value = (key: string) => saved?.items.find((item) => item.key === key)?.value;
   const changes: [string, string][] = [];
+  if (current.windowsSshTransport !== (value('ssh.windows_transport') ?? 'native')) {
+    changes.push(['ssh.windows_transport', current.windowsSshTransport]);
+  }
   if (
     !saved ||
     current.useProxy !== (value('proxy.mode') === 'custom') ||
