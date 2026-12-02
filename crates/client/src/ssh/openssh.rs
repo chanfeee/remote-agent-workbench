@@ -93,7 +93,7 @@ pub(super) fn windows_base_command(
         .kill_on_drop(true);
     // CREATE_NO_WINDOW keeps non-PTY subprocesses out of the Desktop UI.
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    remote_codex_platform::process::hide_console(command.as_std_mut());
     command
 }
 

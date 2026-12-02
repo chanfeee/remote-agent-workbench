@@ -1,47 +1,27 @@
-use crate::{ClientError, Result, remote::Remote};
+use super::{ShellEvent, dimensions};
+use crate::{ClientError, Result, workspace_lock::WorkspaceLock};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 use std::{
     io::{Read, Write},
-    sync::{Arc, Mutex},
+    sync::Mutex,
 };
 use tokio::sync::mpsc;
 
-use super::ShellEvent;
-
-pub struct ShellHandle {
-    workspace_lock: crate::workspace_lock::WorkspaceLock,
+pub(super) struct OpenSshShell {
+    workspace_lock: WorkspaceLock,
     master: Mutex<Box<dyn MasterPty + Send>>,
     input: Mutex<Box<dyn Write + Send>>,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     events: tokio::sync::Mutex<mpsc::Receiver<ShellEvent>>,
     closed: std::sync::atomic::AtomicBool,
-    path: String,
-    _remote: Arc<Remote>,
-}
-
-#[cfg(unix)]
-pub(in crate::application) async fn open(
-    remote: Arc<Remote>,
-    path: &str,
-    columns: u16,
-    rows: u16,
-    workspace_lock: crate::workspace_lock::WorkspaceLock,
-) -> Result<ShellHandle> {
-    let script = super::remote_shell(path)?;
-    let ssh = remote
-        .ssh
-        .command(&remote.server.endpoint, Some(&script), true);
-    open_command(remote, path, columns, rows, workspace_lock, ssh)
 }
 
 pub(super) fn open_command(
-    remote: Arc<Remote>,
-    path: &str,
+    ssh: tokio::process::Command,
     columns: u16,
     rows: u16,
-    workspace_lock: crate::workspace_lock::WorkspaceLock,
-    ssh: tokio::process::Command,
-) -> Result<ShellHandle> {
+    workspace_lock: WorkspaceLock,
+) -> Result<OpenSshShell> {
     let native = ssh.as_std();
     let mut command = CommandBuilder::new(native.get_program());
     command.args(native.get_args());
@@ -76,33 +56,25 @@ pub(super) fn open_command(
         }
         let _ = sender.blocking_send(ShellEvent::Closed { code: None });
     });
-    Ok(ShellHandle {
+    Ok(OpenSshShell {
         workspace_lock,
         master: Mutex::new(pair.master),
         input: Mutex::new(input),
         child: Mutex::new(child),
         events: tokio::sync::Mutex::new(events),
         closed: std::sync::atomic::AtomicBool::new(false),
-        path: path.into(),
-        _remote: remote,
     })
 }
 
-impl ShellHandle {
-    pub fn is_closed(&self) -> bool {
+impl OpenSshShell {
+    pub(super) fn is_closed(&self) -> bool {
         self.closed.load(std::sync::atomic::Ordering::Acquire)
     }
-    pub fn initial_path(&self) -> &str {
-        &self.path
-    }
-    pub fn server(&self) -> &str {
-        &self._remote.server.name
-    }
-    pub async fn next(&self) -> Option<ShellEvent> {
+    pub(super) async fn next(&self) -> Option<ShellEvent> {
         self.events.lock().await.recv().await
     }
-    pub fn write(&self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > 65536 || self.closed.load(std::sync::atomic::Ordering::Acquire) {
+    pub(super) fn write(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.len() > 65536 || self.is_closed() {
             return Err(ClientError::Argument(
                 "Terminal is closed or input is too large.",
             ));
@@ -112,14 +84,14 @@ impl ShellHandle {
         input.flush()?;
         Ok(())
     }
-    pub fn resize(&self, columns: u16, rows: u16) -> Result<()> {
+    pub(super) fn resize(&self, columns: u16, rows: u16) -> Result<()> {
         self.master
             .lock()
             .map_err(|_| ClientError::RemoteResponse)?
             .resize(size(columns, rows)?)
             .map_err(pty_error)
     }
-    pub fn close(&self) {
+    pub(super) fn close(&self) {
         if !self.closed.swap(true, std::sync::atomic::Ordering::AcqRel) {
             if let Ok(mut child) = self.child.lock() {
                 let _ = child.kill();
@@ -129,15 +101,13 @@ impl ShellHandle {
         }
     }
 }
-impl Drop for ShellHandle {
+impl Drop for OpenSshShell {
     fn drop(&mut self) {
         self.close();
     }
 }
 fn size(cols: u16, rows: u16) -> Result<PtySize> {
-    if !(2..=500).contains(&cols) || !(2..=300).contains(&rows) {
-        return Err(ClientError::Argument("Invalid terminal dimensions."));
-    }
+    dimensions(cols, rows)?;
     Ok(PtySize {
         rows,
         cols,
