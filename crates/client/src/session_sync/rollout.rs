@@ -1,4 +1,4 @@
-use crate::{ClientError, Result};
+use crate::{ClientError, Result, store::private_directory};
 use remote_codex_protocol::{MAX_SYNC_ROLLOUT, SyncedSessionManifest, valid_sync_session_id};
 use sha2::{Digest, Sha256};
 use std::{
@@ -112,18 +112,69 @@ pub(super) fn load(path: &Path, id: &str) -> Result<Vec<u8>> {
 }
 
 pub(super) fn matches_manifest(path: &Path, manifest: &SyncedSessionManifest) -> Result<bool> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     if file.metadata()?.len() != manifest.rollout_bytes || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
     {
         return Ok(false);
     }
-    let mut hash = Sha256::new();
-    let size = io::copy(&mut (&mut file).take(MAX_SYNC_ROLLOUT + 1), &mut hash)?;
-    Ok(size == manifest.rollout_bytes
-        && format!("{:x}", hash.finalize()) == manifest.rollout_sha256)
+    matches_sha256(path, &manifest.rollout_sha256)
 }
 
-pub(super) fn import(home: &Path, manifest: &SyncedSessionManifest, bytes: &[u8]) -> Result<()> {
+pub(super) fn matches_sha256(path: &Path, expected_sha256: &str) -> Result<bool> {
+    let mut hash = Sha256::new();
+    io::copy(&mut File::open(path)?, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()) == expected_sha256)
+}
+
+pub(super) fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<PathBuf> {
+    let directory = store_directory.join("session-sync").join("backups");
+    private_directory(&directory)?;
+    let timestamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
+    let destination = directory.join(format!("{id}-{timestamp}.jsonl"));
+    let mut backup = tempfile::NamedTempFile::new_in(&directory)?;
+    io::copy(&mut File::open(path)?, backup.as_file_mut())?;
+    backup.as_file().sync_all()?;
+    backup
+        .persist_noclobber(&destination)
+        .map_err(|error| error.error)?;
+    Ok(destination)
+}
+
+pub(super) struct ImportRollback {
+    destination: PathBuf,
+    previous: Option<PathBuf>,
+    backup: Option<tempfile::NamedTempFile>,
+}
+
+impl ImportRollback {
+    pub(super) fn commit(self) {
+        drop(self.backup);
+    }
+
+    pub(super) fn rollback(mut self) -> Result<()> {
+        match (self.previous.take(), self.backup.take()) {
+            (Some(previous), Some(backup)) if previous != self.destination => {
+                backup
+                    .persist_noclobber(&previous)
+                    .map_err(|error| error.error)?;
+                fs::remove_file(&self.destination)?;
+            }
+            (Some(previous), Some(backup)) => {
+                backup.persist(&previous).map_err(|error| error.error)?;
+            }
+            (None, None) => fs::remove_file(&self.destination)?,
+            _ => return Err(ClientError::Argument("invalid rollout rollback state")),
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn import(
+    home: &Path,
+    manifest: &SyncedSessionManifest,
+    bytes: &[u8],
+    backup_directory: Option<&Path>,
+) -> Result<ImportRollback> {
     if !valid_sync_session_id(&manifest.session_id)
         || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
         || bytes.len() as u64 != manifest.rollout_bytes
@@ -138,6 +189,9 @@ pub(super) fn import(home: &Path, manifest: &SyncedSessionManifest, bytes: &[u8]
     }
 
     let existing = find(home, &manifest.session_id)?;
+    if let (Some(previous), Some(directory)) = (&existing, backup_directory) {
+        backup(previous, directory, &manifest.session_id)?;
+    }
     let sessions = home.join("sessions");
     let destination =
         if let Some(path) = existing.as_ref().filter(|path| path.starts_with(&sessions)) {
@@ -177,6 +231,17 @@ pub(super) fn import(home: &Path, manifest: &SyncedSessionManifest, bytes: &[u8]
     let parent = destination
         .parent()
         .ok_or(ClientError::Argument("invalid rollout destination"))?;
+    let backup = if let Some(previous) = existing.as_ref() {
+        let previous_parent = previous
+            .parent()
+            .ok_or(ClientError::Argument("invalid existing rollout path"))?;
+        let mut backup = tempfile::NamedTempFile::new_in(previous_parent)?;
+        io::copy(&mut File::open(previous)?, backup.as_file_mut())?;
+        backup.as_file().sync_all()?;
+        Some(backup)
+    } else {
+        None
+    };
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
     staged.write_all(bytes)?;
     staged.as_file().sync_all()?;
@@ -186,9 +251,16 @@ pub(super) fn import(home: &Path, manifest: &SyncedSessionManifest, bytes: &[u8]
         staged
             .persist_noclobber(&destination)
             .map_err(|error| error.error)?;
-        if let Some(archived) = existing {
-            fs::remove_file(archived)?;
+        if let Some(previous) = existing.as_ref()
+            && let Err(error) = fs::remove_file(previous)
+        {
+            fs::remove_file(&destination)?;
+            return Err(error.into());
         }
     }
-    Ok(())
+    Ok(ImportRollback {
+        destination,
+        previous: existing,
+        backup,
+    })
 }

@@ -20,9 +20,18 @@ use remote_codex_protocol::{
     Fault, MAX_SYNC_ROLLOUT, Request, SESSION_SYNC_CAPABILITY, SYNC_CHUNK, SyncChunk,
     SyncedSessionManifest, valid_sync_session_id,
 };
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncPullConflict {
+    #[default]
+    Reject,
+    KeepLocalBackup,
+    Replace,
+}
 
 pub(crate) fn sync_dir(config: &EffectiveConfig) -> Result<Option<String>> {
     if config.get(&ConfigKey::SessionSyncEnabled) != Some(&ConfigValue::Boolean(true)) {
@@ -177,7 +186,11 @@ impl SyncSession<'_> {
         Ok(committed)
     }
 
-    pub(crate) async fn pull(&self, id: &str) -> Result<Session> {
+    pub(crate) async fn pull(
+        &self,
+        id: &str,
+        conflict: Option<SyncPullConflict>,
+    ) -> Result<Session> {
         validate_id(id)?;
         let _lease = Lease::acquire(&self.store.directory, id, false).await?;
         match self.store.session_binding(id).await {
@@ -204,6 +217,27 @@ impl SyncSession<'_> {
             Some(&manifest.cwd),
             false,
         )?;
+        let receipt_path = self.receipt(id);
+        let home = self.home.clone();
+        let thread = id.to_owned();
+        let local_receipt = receipt_path.clone();
+        let remote_manifest = manifest.clone();
+        let local_unpublished = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let Some(path) = rollout::find(&home, &thread)? else {
+                return Ok(false);
+            };
+            if rollout::matches_manifest(&path, &remote_manifest)? {
+                return Ok(false);
+            }
+            match receipt::load(&local_receipt)? {
+                Some(seen) => Ok(!rollout::matches_sha256(&path, seen.sha256())?),
+                None => Ok(true),
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        let keep_backup = keep_local_backup(local_unpublished, conflict)?;
+        let backup_directory = keep_backup.then(|| self.store.directory.clone());
         let mut bytes = Vec::with_capacity(manifest.rollout_bytes as usize);
         loop {
             let remaining = manifest.rollout_bytes - bytes.len() as u64;
@@ -224,7 +258,6 @@ impl SyncSession<'_> {
         if sync_dir(&config.effective)? != self.dir {
             return Err(ClientError::RevisionConflict);
         }
-        let receipt_path = self.receipt(id);
         let binding = binding(
             &self.home,
             &self.remote.server.id,
@@ -237,10 +270,31 @@ impl SyncSession<'_> {
         // Once publication starts, finish rebinding even if the caller closes.
         tokio::spawn(async move {
             let (_lease, _workspace) = (_lease, _workspace);
-            install(&store, home, binding, manifest, bytes, &receipt_path).await
+            install(
+                &store,
+                home,
+                binding,
+                manifest,
+                bytes,
+                &receipt_path,
+                backup_directory,
+            )
+            .await
         })
         .await
         .map_err(std::io::Error::other)?
+    }
+}
+
+fn keep_local_backup(local_unpublished: bool, conflict: Option<SyncPullConflict>) -> Result<bool> {
+    match (local_unpublished, conflict.unwrap_or_default()) {
+        (true, SyncPullConflict::Reject) => Err(Fault::new(
+            "SYNC_LOCAL_CONFLICT",
+            "local session has unpublished changes; keep a local backup or explicitly replace it",
+        )
+        .into()),
+        (true, SyncPullConflict::KeepLocalBackup) => Ok(true),
+        _ => Ok(false),
     }
 }
 

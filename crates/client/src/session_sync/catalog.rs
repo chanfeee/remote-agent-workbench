@@ -15,6 +15,7 @@ pub enum SessionSyncState {
     Synced,
     RemoteNewer,
     NotImported,
+    Diverged,
 }
 
 #[derive(Debug, Serialize)]
@@ -61,29 +62,30 @@ impl SyncSession<'_> {
             .collect();
         tokio::task::spawn_blocking(move || {
             let mut rows = Vec::new();
-            let ids: HashSet<&str> = entries
-                .iter()
-                .filter(|(_, (local, _))| local.is_some())
-                .map(|(id, _)| id.as_str())
-                .collect();
+            let ids: HashSet<&str> = entries.keys().map(String::as_str).collect();
             let paths = rollout::find_many(&home, &ids)?;
             for (id, (local, manifest)) in entries {
                 let path = paths.get(&id);
                 let local = local.filter(|_| path.is_some());
                 let state = match (path, &manifest) {
                     (Some(path), Some(remote)) => {
-                        if rollout::matches_manifest(path, remote)?
-                            && local
-                                .as_ref()
-                                .is_some_and(|session| same_metadata(session, remote))
-                        {
-                            SessionSyncState::Synced
-                        } else if receipt::load(&receipts[&id])?
-                            .is_some_and(|seen| seen.matches(remote))
-                        {
-                            SessionSyncState::LocalOnly
+                        let matches_remote = rollout::matches_manifest(path, remote)?;
+                        let receipt = receipt::load(&receipts[&id])?;
+                        let matches_seen_rollout = match &receipt {
+                            Some(seen) => rollout::matches_sha256(path, seen.sha256())?,
+                            None => false,
+                        };
+                        if matches_remote && local.is_none() {
+                            SessionSyncState::NotImported
                         } else {
-                            SessionSyncState::RemoteNewer
+                            classify(
+                                matches_remote
+                                    && local
+                                        .as_ref()
+                                        .is_some_and(|session| same_metadata(session, remote)),
+                                receipt.as_ref().is_some_and(|seen| seen.matches(remote)),
+                                matches_seen_rollout,
+                            )
                         }
                     }
                     (Some(_), None) => SessionSyncState::LocalOnly,
@@ -109,5 +111,21 @@ impl SyncSession<'_> {
         })
         .await
         .map_err(std::io::Error::other)?
+    }
+}
+
+pub(super) fn classify(
+    matches_remote: bool,
+    receipt_matches_remote: bool,
+    local_matches_receipt: bool,
+) -> SessionSyncState {
+    if matches_remote {
+        SessionSyncState::Synced
+    } else if receipt_matches_remote {
+        SessionSyncState::LocalOnly
+    } else if local_matches_receipt {
+        SessionSyncState::RemoteNewer
+    } else {
+        SessionSyncState::Diverged
     }
 }

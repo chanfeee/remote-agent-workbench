@@ -17,6 +17,10 @@ impl Receipt {
     pub(super) fn matches(&self, manifest: &SyncedSessionManifest) -> bool {
         self.revision == manifest.revision && self.sha256 == manifest.rollout_sha256
     }
+
+    pub(super) fn sha256(&self) -> &str {
+        &self.sha256
+    }
 }
 
 pub(super) fn path(root: &Path, server: &str, dir: Option<&str>, home: &Path, id: &str) -> PathBuf {

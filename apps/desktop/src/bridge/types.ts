@@ -81,8 +81,9 @@ export interface SessionSyncEntry {
   session_id: string;
   local: Session | null;
   manifest: SyncedSessionManifest | null;
-  state: 'local_only' | 'synced' | 'remote_newer' | 'not_imported';
+  state: 'local_only' | 'synced' | 'remote_newer' | 'not_imported' | 'diverged';
 }
+export type SessionSyncPullConflict = 'reject' | 'keep_local_backup' | 'replace';
 export interface Settings {
   mode: 'agent' | 'plan';
   model: string;

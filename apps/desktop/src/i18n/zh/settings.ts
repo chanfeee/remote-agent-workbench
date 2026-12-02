@@ -147,12 +147,24 @@ export const settings = {
   'Local changes': '本地有更改',
   Synced: '已同步',
   'Remote changes': '远程有更改',
+  'Local and remote changes': '本地和远程均有更改',
+  'Remote revision {revision} · synced at {syncedAt} · source device {device}':
+    '远程修订版 {revision} · 同步时间 {syncedAt} · 来源设备 {device}',
   'Available to import': '可导入',
   'Session pushed.': '会话已推送。',
   'Session imported on this machine.': '会话已导入此设备。',
+  'Synced {synced} sessions; skipped {conflicts} conflicts; failed {failed}.':
+    '已同步 {synced} 个会话；跳过 {conflicts} 个冲突；失败 {failed} 个。',
   'Load sessions': '加载会话',
   'Refresh sessions': '刷新会话',
+  'Sync all safe': '同步所有安全项',
   'Replace local copy': '替换本地副本',
+  'Back up local & import': '备份本地版本并导入',
+  'Replace divergent local session?': '替换有冲突的本地会话？',
+  'Replace local session with revision {revision} from device {device}, synced at {syncedAt}?':
+    '要用设备 {device} 于 {syncedAt} 同步的修订版 {revision} 替换本地会话吗？',
+  'local session has unpublished changes; keep a local backup or explicitly replace it':
+    '本地会话包含尚未同步的更改；请先备份本地版本，或明确选择替换。',
   'Import to this machine': '导入此设备',
   'Settings sections': '设置类别',
   'MCP workspace': 'MCP 工作区',

@@ -1,8 +1,23 @@
 use super::LocalStore;
 use crate::{ClientError, Result};
 use serde::Serialize;
-use sqlx::Row;
+use sqlx::{Row, Sqlite, Transaction};
 use std::path::PathBuf;
+
+pub(crate) async fn remember_workspace_in(
+    tx: &mut Transaction<'static, Sqlite>,
+    server: &str,
+    path: &str,
+) -> Result<()> {
+    if !path.starts_with('/') || path.chars().any(char::is_control) {
+        return Err(ClientError::Argument(
+            "workspace must be a remote absolute path",
+        ));
+    }
+    sqlx::query("INSERT INTO workspaces(server,path) VALUES(?,?) ON CONFLICT(server,path) DO UPDATE SET used_at=unixepoch()")
+        .bind(server).bind(path).execute(&mut **tx).await?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub(crate) struct ServerAccess {
@@ -42,14 +57,8 @@ impl LocalStore {
     }
 
     pub(crate) async fn remember_workspace(&self, server: &str, path: &str) -> Result<()> {
-        if !path.starts_with('/') || path.chars().any(char::is_control) {
-            return Err(ClientError::Argument(
-                "workspace must be a remote absolute path",
-            ));
-        }
         let mut tx = self.begin_write().await?;
-        sqlx::query("INSERT INTO workspaces(server,path) VALUES(?,?) ON CONFLICT(server,path) DO UPDATE SET used_at=unixepoch()")
-            .bind(server).bind(path).execute(&mut *tx).await?;
+        remember_workspace_in(&mut tx, server, path).await?;
         tx.commit().await?;
         Ok(())
     }

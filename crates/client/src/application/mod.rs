@@ -78,7 +78,7 @@ pub use remote_codex_core::session::{
 pub use server::{AddServer, ServerList, ServerService, ServerSummary, TrustedIdentity};
 pub use session::{OpenSession, PreparedSession, ProjectTrust, SessionService};
 pub use session_sync::{
-    SessionSyncEntry, SessionSyncService, SessionSyncState, SyncedSessionManifest,
+    SessionSyncEntry, SessionSyncService, SessionSyncState, SyncPullConflict, SyncedSessionManifest,
 };
 
 use crate::{Result, progress::PrepareEvent, store::LocalStore};

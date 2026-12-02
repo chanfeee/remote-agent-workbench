@@ -41,6 +41,7 @@ import type {
   SessionOpened,
   SessionSnapshot,
   SessionSyncEntry,
+  SessionSyncPullConflict,
   SyncedSessionManifest,
   TextFile,
   ToolOutputSource,
@@ -106,7 +107,10 @@ export interface Commands {
   server_config: Command<{ name: string; updates: [string, string][] | null; revision: number | null }, ConfigReport>;
   session_sync_list: Command<Operation & { server: string; workspace: string | null }, SessionSyncEntry[]>;
   session_sync_push: Command<Operation & { server: string; sessionId: string }, SyncedSessionManifest>;
-  session_sync_pull: Command<Operation & { server: string; sessionId: string }, Session>;
+  session_sync_pull: Command<
+    Operation & { server: string; sessionId: string; conflict?: SessionSyncPullConflict },
+    Session
+  >;
   server_authentication: Command<
     Operation & { name: string; change: AuthenticationChange | null },
     ServerAuthentication

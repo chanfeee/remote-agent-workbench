@@ -2,7 +2,9 @@ use crate::{
     error::Result,
     state::{AppState, operation},
 };
-use remote_codex_client::application::{Session, SessionSyncEntry, SyncedSessionManifest};
+use remote_codex_client::application::{
+    Session, SessionSyncEntry, SyncPullConflict, SyncedSessionManifest,
+};
 use tauri::{State, WebviewWindow};
 
 #[tauri::command]
@@ -50,13 +52,14 @@ pub(crate) async fn session_sync_pull(
     operation_id: String,
     server: String,
     session_id: String,
+    conflict: Option<SyncPullConflict>,
 ) -> Result<Session> {
     let context = state.window(&window)?;
     let session = operation(&context, operation_id, async {
         Ok(context
             .client
             .session_sync()
-            .pull(&server, &session_id)
+            .pull(&server, &session_id, conflict)
             .await?)
     })
     .await?;

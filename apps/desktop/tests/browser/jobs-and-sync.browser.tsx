@@ -214,3 +214,100 @@ it('loads session sync states and refreshes them after pushing and importing', a
     list,
   ]);
 });
+
+it('backs up or confirms replacement for divergent sessions and syncs only safe entries in a batch', async () => {
+  const local = opened.session;
+  const manifestFor = (sessionId: string, title: string, revision: number): SyncedSessionManifest => ({
+    session_id: sessionId,
+    title,
+    cwd: workspace.path,
+    created_at: 1,
+    updated_at: 2,
+    archived: false,
+    execution_mode: 'local',
+    codex_version: '0.9.0',
+    revision,
+    rollout_sha256: `hash-${revision}`,
+    rollout_bytes: 128,
+    source_installation: 'device-12345678-installation',
+    synced_at: 3,
+  });
+  const backupId = 'backup-diverged';
+  const replaceId = 'replace-diverged';
+  const skippedId = 'skip-diverged';
+  const backupLocal = { ...local, id: backupId, title: 'Backup local session' };
+  const replaceLocal = { ...local, id: replaceId, title: 'Replace local session' };
+  const skippedLocal = { ...local, id: skippedId, title: 'Skipped conflict session' };
+  const localOnly = { ...local, id: 'local-only', title: 'Safe local session' };
+  const notImported = manifestFor('remote-new', 'New remote session', 4);
+  const remoteNewer = manifestFor('remote-updated', 'Updated remote session', 5);
+  const backupManifest = manifestFor(backupId, backupLocal.title, 6);
+  const replaceManifest = manifestFor(replaceId, replaceLocal.title, 7);
+  const skippedManifest = manifestFor(skippedId, skippedLocal.title, 8);
+  let currentEntries: SessionSyncEntry[] = [
+    { session_id: localOnly.id, state: 'local_only', local: localOnly, manifest: null },
+    { session_id: backupId, state: 'diverged', local: backupLocal, manifest: backupManifest },
+    { session_id: replaceId, state: 'diverged', local: replaceLocal, manifest: replaceManifest },
+    { session_id: skippedId, state: 'diverged', local: skippedLocal, manifest: skippedManifest },
+    { session_id: notImported.session_id, state: 'not_imported', local: null, manifest: notImported },
+    { session_id: remoteNewer.session_id, state: 'remote_newer', local, manifest: remoteNewer },
+  ];
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'session_sync_list') return currentEntries;
+    if (command === 'session_sync_push') return notImported;
+    if (command === 'session_sync_pull') {
+      if (args && 'sessionId' in args) {
+        const conflict = 'conflict' in args ? args.conflict : undefined;
+        currentEntries = currentEntries.map((entry) =>
+          entry.session_id === args.sessionId && conflict !== 'reject' ? { ...entry, state: 'synced' as const } : entry,
+        );
+      }
+      return local;
+    }
+    throw new Error(`Unexpected sync command: ${command}`);
+  });
+
+  render(<SessionSyncSection server={server.name} />);
+  await page.getByText('Session sync', { exact: true }).click();
+  await page.getByRole('button', { name: 'Load sessions' }).click();
+  await expect.element(page.getByText(/Local and remote changes/).first()).toBeVisible();
+  await expect.element(page.getByText(/Remote revision 8/)).toBeVisible();
+  await expect.element(page.getByText(/synced at/).first()).toBeVisible();
+  await expect.element(page.getByText(/source device device-1/).first()).toBeVisible();
+
+  await page.getByRole('button', { name: 'Back up local & import' }).nth(0).click();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Session imported on this machine.');
+  expect(invoke).toHaveBeenCalledWith(
+    'session_sync_pull',
+    expect.objectContaining({ sessionId: backupId, conflict: 'keep_local_backup' }),
+  );
+
+  await page.getByRole('button', { name: 'Replace local copy' }).nth(0).click();
+  const confirmation = page.getByRole('dialog', { name: 'Replace divergent local session?' });
+  await expect.element(confirmation).toBeVisible();
+  await expect.element(page.getByText(/revision 7 from device device-1/)).toBeVisible();
+  await confirmation.getByRole('button', { name: 'Replace local copy' }).click();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Session imported on this machine.');
+  expect(invoke).toHaveBeenCalledWith(
+    'session_sync_pull',
+    expect.objectContaining({ sessionId: replaceId, conflict: 'replace' }),
+  );
+
+  await page.getByRole('button', { name: 'Sync all safe' }).click();
+  await expect.element(page.getByRole('status')).toHaveTextContent('Synced 3 sessions; skipped 1 conflicts; failed 0.');
+  expect(invoke).toHaveBeenCalledWith('session_sync_push', expect.objectContaining({ sessionId: localOnly.id }));
+  expect(invoke).toHaveBeenCalledWith(
+    'session_sync_pull',
+    expect.objectContaining({ sessionId: notImported.session_id, conflict: 'reject' }),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    'session_sync_pull',
+    expect.objectContaining({ sessionId: remoteNewer.session_id, conflict: 'reject' }),
+  );
+  expect(
+    invoke.mock.calls.some(
+      ([command, args]) =>
+        command === 'session_sync_pull' && args && 'sessionId' in args && args.sessionId === skippedId,
+    ),
+  ).toBe(false);
+});

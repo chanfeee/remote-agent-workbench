@@ -7,7 +7,7 @@ use crate::{
 };
 use std::sync::Arc;
 
-pub use crate::session_sync::{SessionSyncEntry, SessionSyncState};
+pub use crate::session_sync::{SessionSyncEntry, SessionSyncState, SyncPullConflict};
 pub use remote_codex_protocol::SyncedSessionManifest;
 
 pub struct SessionSyncService {
@@ -38,9 +38,14 @@ impl SessionSyncService {
         self.session(&remote, dir)?.push(session_id).await
     }
 
-    pub async fn pull(&self, server: &str, session_id: &str) -> Result<Session> {
+    pub async fn pull(
+        &self,
+        server: &str,
+        session_id: &str,
+        conflict: Option<SyncPullConflict>,
+    ) -> Result<Session> {
         let (remote, dir) = self.target(server).await?;
-        self.session(&remote, dir)?.pull(session_id).await
+        self.session(&remote, dir)?.pull(session_id, conflict).await
     }
 
     fn session<'a>(&'a self, remote: &'a Remote, dir: Option<String>) -> Result<SyncSession<'a>> {

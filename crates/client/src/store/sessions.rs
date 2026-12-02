@@ -1,8 +1,27 @@
-use super::LocalStore;
+use super::{LocalStore, servers::remember_workspace_in};
 use crate::{ClientError, Result};
 use remote_codex_core::session::SessionBinding;
+use sqlx::{Sqlite, Transaction};
 
 pub(crate) use remote_codex_core::session::CachedSession;
+
+async fn save_session_in(
+    tx: &mut Transaction<'static, Sqlite>,
+    binding: &SessionBinding,
+) -> Result<()> {
+    let updated = sqlx::query("INSERT INTO local_sessions(id,server,record) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=unixepoch() WHERE local_sessions.server=excluded.server")
+        .bind(&binding.session.id)
+        .bind(&binding.server_id)
+        .bind(serde_json::to_string(binding)?)
+        .execute(&mut **tx)
+        .await?;
+    if updated.rows_affected() != 1 {
+        return Err(ClientError::Argument(
+            "session is already bound to another server",
+        ));
+    }
+    Ok(())
+}
 
 impl LocalStore {
     /// A history reader refreshes display data without changing the live execution binding.
@@ -44,16 +63,19 @@ impl LocalStore {
 
     pub(crate) async fn save_session(&self, binding: &SessionBinding) -> Result<()> {
         let mut tx = self.begin_write().await?;
-        let updated = sqlx::query("INSERT INTO local_sessions(id,server,record) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET record=excluded.record,updated_at=unixepoch() WHERE local_sessions.server=excluded.server")
-            .bind(&binding.session.id).bind(&binding.server_id).bind(serde_json::to_string(binding)?).execute(&mut *tx).await?;
-        if updated.rows_affected() != 1 {
-            return Err(ClientError::Argument(
-                "session is already bound to another server",
-            ));
-        }
+        save_session_in(&mut tx, binding).await?;
         tx.commit().await?;
         Ok(())
     }
+
+    pub(crate) async fn save_synced_session(&self, binding: &SessionBinding) -> Result<()> {
+        let mut tx = self.begin_write().await?;
+        save_session_in(&mut tx, binding).await?;
+        remember_workspace_in(&mut tx, &binding.server_id, &binding.session.cwd).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub(crate) async fn session_binding(&self, id: &str) -> Result<SessionBinding> {
         let value: Option<String> =
             sqlx::query_scalar("SELECT record FROM local_sessions WHERE id=?")
