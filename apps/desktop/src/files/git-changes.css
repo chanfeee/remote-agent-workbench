@@ -45,12 +45,29 @@
   padding: 8px 10px;
 }
 
+.git-context-reset {
+  justify-self: start;
+  margin-top: 3px;
+}
+
+.git-context-repository {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.git-context-workspace {
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .git-patch-heading > .git-location {
   flex: 1;
 }
 
 .git-location strong,
-.git-location small {
+.git-location small,
+.git-context-workspace {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -99,7 +99,11 @@ export function Sidebar({
   const run = (task: Promise<unknown>) => void task.catch(app.report);
   return (
     <>
-      <aside className={styles.sidebar} style={{ width: p.sidebar_width }}>
+      <aside
+        className={styles.sidebar}
+        aria-label={t(showingGit ? 'Git Changes' : 'Workspaces and files')}
+        style={{ width: p.sidebar_width }}
+      >
         {gitChanges}
         <div
           className={styles.trees}

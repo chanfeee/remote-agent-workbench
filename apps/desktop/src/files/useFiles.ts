@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { call, failure, listen, operationId } from '../bridge/client';
 import { transferStore } from '../transfers/store';
 import { overlaps, remotePath, within } from './context';
+import type { EditorLocation } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import type { RemoteFileTarget } from './links';
 import { readFile } from './preview';
@@ -183,10 +184,10 @@ export function useFiles() {
     setDiff(null);
   }, []);
   const open = useCallback(
-    (context: string, path: string, server: string, root: string) => {
+    (context: string, path: string, server: string, root: string, location?: EditorLocation) => {
       const key = fileKey(server, root, path);
       select(context, key);
-      return store.open({ key, context, path, server, root });
+      return store.open({ key, context, path, server, root, location });
     },
     [select, store],
   );

@@ -29,6 +29,13 @@ pub(crate) fn add_worktree(
         ));
     }
 
+    // Pin the resolved commit so a concurrent change to the source HEAD cannot
+    // make the reported commit differ from the one Git checks out.
+    let head_commit = rev_parse(
+        &workspace,
+        &["--verify", "HEAD^{commit}"],
+        "Cannot resolve the source Git commit.",
+    )?;
     let hooks_path = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut command = command(&workspace);
     command
@@ -36,7 +43,7 @@ pub(crate) fn add_worktree(
         .arg(format!("core.hooksPath={hooks_path}"))
         .args(["worktree", "add", "--detach"])
         .arg(&destination)
-        .arg("HEAD");
+        .arg(&head_commit);
     let output = process::capture(
         &mut command,
         0,
@@ -75,6 +82,8 @@ pub(crate) fn add_worktree(
             .into_os_string()
             .into_string()
             .map_err(|_| Fault::unknown("Git created a worktree at a non-UTF-8 path."))?,
+        source_path: workspace.to_str().map(str::to_owned),
+        head_commit: Some(head_commit),
     })
 }
 
@@ -120,29 +129,17 @@ fn worktree_destination(parent: &str, name: &str) -> Result<PathBuf> {
 }
 
 fn repository_root(workspace: &Path) -> Result<PathBuf> {
-    let output = run(
-        command(workspace).args(["rev-parse", "--show-toplevel"]),
-        0,
-        4096,
-    )?
-    .filter(|output| output.status.is_some_and(|status| status.success()))
-    .ok_or_else(|| {
-        Fault::new(
-            "FILE_GIT_WORKTREE",
-            "Cannot resolve the Git repository root.",
-        )
-    })?;
-    let path = std::str::from_utf8(&output.bytes)
-        .checked(
-            "FILE_GIT_WORKTREE",
-            "Git returned an invalid repository path.",
-        )?
-        .strip_suffix('\n')
-        .unwrap_or_default();
-    std::fs::canonicalize(path).checked(
-        "FILE_GIT_WORKTREE",
-        "Cannot resolve the Git repository root.",
-    )
+    let message = "Cannot resolve the Git repository root.";
+    let path = rev_parse(workspace, &["--show-toplevel"], message)?;
+    std::fs::canonicalize(path).checked("FILE_GIT_WORKTREE", message)
+}
+
+fn rev_parse(workspace: &Path, args: &[&str], message: &str) -> Result<String> {
+    let output = run(command(workspace).arg("rev-parse").args(args), 0, 4096)?
+        .filter(|output| output.status.is_some_and(|status| status.success()))
+        .ok_or_else(|| Fault::new("FILE_GIT_WORKTREE", message))?;
+    let text = std::str::from_utf8(&output.bytes).checked("FILE_GIT_WORKTREE", message)?;
+    Ok(text.strip_suffix('\n').unwrap_or(text).to_owned())
 }
 
 #[cfg(test)]
@@ -243,6 +240,15 @@ mod tests {
         )?;
         let destination = parent.join("review-copy").canonicalize()?;
         assert_eq!(Path::new(&result.path), destination);
+        assert_eq!(
+            result.source_path.as_deref(),
+            repository.canonicalize()?.to_str()
+        );
+        assert_eq!(
+            result.head_commit.as_deref(),
+            Some(expected_head.trim_end())
+        );
+        assert_eq!(git_output(&destination, &["branch", "--show-current"])?, "");
         assert_eq!(
             git_output(&destination, &["rev-parse", "HEAD"])?,
             expected_head

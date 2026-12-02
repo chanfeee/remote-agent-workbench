@@ -27,6 +27,7 @@ export default function FileSurface({
   onSave,
   onRetry,
   onChange,
+  onLocationRevealed,
   onDismissConflict,
   onDiscardConflict,
   onMode,
@@ -38,6 +39,7 @@ export default function FileSurface({
   onSave: (key: string, resolve?: boolean) => void;
   onRetry: (key: string) => void;
   onChange: (key: string, text: string) => void;
+  onLocationRevealed?: (key: string) => void;
   onDismissConflict: (key: string) => void;
   onDiscardConflict: (key: string) => void;
   onMode: (key: string, mode: MarkdownMode, view?: EditorView) => void;
@@ -172,6 +174,7 @@ export default function FileSurface({
                   onSave={onSave}
                   onRetry={onRetry}
                   onChange={onChange}
+                  onLocationRevealed={onLocationRevealed}
                   onDismissConflict={onDismissConflict}
                   onDiscardConflict={onDiscardConflict}
                 />

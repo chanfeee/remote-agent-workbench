@@ -1,8 +1,8 @@
 import { currentLocale, displayText, type LocalizableText } from '../i18n';
 import { failure } from '../bridge/client';
 import type { TextFile } from '../bridge/types';
-import type { FileDocument, EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
-import type { FileContent, PreviewContent, TailContent } from './preview';
+import type { FileDocument, EditorLocation, EditorView, MarkdownMode, PreviewView } from '../bridge/editor';
+import { previewType, type FileContent, type PreviewContent, type TailContent } from './preview';
 import { movedPath, relativePath, remotePath, within } from './context';
 import { captureView } from './editorView';
 
@@ -13,6 +13,7 @@ interface FileIdentity {
   root: string;
   path: string;
   owners?: string[];
+  location?: EditorLocation;
   locationError?: LocalizableText;
   pendingMove?: string;
 }
@@ -56,7 +57,9 @@ export class FileTabs {
   private listeners = new Set<() => void>();
   private requests = new Map<symbol, { context: string; task: Promise<void>; controller: AbortController }>();
   private generations = new Map<string, symbol>();
-  constructor(private read: (context: string, path: string, signal: AbortSignal) => Promise<FileContent>) {}
+  constructor(
+    private read: (context: string, path: string, signal: AbortSignal, source?: boolean) => Promise<FileContent>,
+  ) {}
 
   snapshot = () => this.tabs;
   subscribe = (listener: () => void) => {
@@ -225,9 +228,19 @@ export class FileTabs {
   open = (file: FileIdentity): Promise<void> => {
     const existing = this.get(file.key);
     if (existing) {
-      if (file.owners?.some((owner) => !existing.owners?.includes(owner))) {
-        const owners = [...new Set([...(existing.owners ?? []), ...file.owners])];
-        this.publish(this.tabs.map((tab) => (tab === existing ? { ...tab, owners } : tab)));
+      if (file.location || file.owners?.some((owner) => !existing.owners?.includes(owner))) {
+        const next = {
+          ...existing,
+          ...(file.owners ? { owners: [...new Set([...(existing.owners ?? []), ...file.owners])] } : {}),
+          ...(file.location ? { location: file.location } : {}),
+          ...(file.location && isText(existing) && existing.mode !== 'split' ? { mode: 'edit' as const } : {}),
+        };
+        if (file.location && previewType(existing.path) && !isText(existing) && !existing.location) {
+          // A text search can match source files that normally open in a picture preview.
+          this.requests.get(this.generations.get(file.key)!)?.controller.abort();
+          return this.load(next);
+        }
+        this.publish(this.tabs.map((tab) => (tab === existing ? next : tab)));
       }
       return this.requests.get(this.generations.get(file.key)!)?.task ?? Promise.resolve();
     }
@@ -239,23 +252,34 @@ export class FileTabs {
       ? this.load(tab)
       : Promise.resolve();
   };
-  private load({ key, context, server, root, path, owners }: FileIdentity) {
+  private load({ key, context, server, root, path, owners, location }: FileIdentity) {
     const token = Symbol(key);
     const controller = new AbortController();
-    const file = { key, context, server, root, path, owners };
+    const file = { key, context, server, root, path, owners, location };
     this.generations.set(key, token);
     const settle = (tab: FileTab) => {
       this.requests.delete(token);
       if (this.generations.get(key) === token) {
         this.generations.delete(key);
-        this.publish(this.tabs.map((current) => (current.key === key ? { ...tab, owners: current.owners } : current)));
+        this.publish(
+          this.tabs.map((current) =>
+            current.key === key
+              ? {
+                  ...tab,
+                  owners: current.owners,
+                  location: current.location,
+                  ...(current.location && isText(tab) ? { mode: 'edit' as const } : {}),
+                }
+              : current,
+          ),
+        );
       } else {
         // A closed or moved tab may still retain its context until this read settles.
         this.publish();
       }
     };
     const task = Promise.resolve()
-      .then(() => this.read(context, path, controller.signal))
+      .then(() => this.read(context, path, controller.signal, Boolean(location)))
       .then(
         (content) =>
           settle(

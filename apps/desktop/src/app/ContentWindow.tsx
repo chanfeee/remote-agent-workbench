@@ -139,7 +139,7 @@ export function ContentWindow({
           <div className={styles.dragSpace} data-tauri-drag-region />
           <WorkspaceTools
             context={context}
-            onOpen={(scope, path) => run(files.open(scope.id, path, scope.server, scope.path))}
+            onOpen={(scope, path, location) => run(files.open(scope.id, path, scope.server, scope.path, location))}
           />
         </header>
         {app.error && (
@@ -164,6 +164,7 @@ export function ContentWindow({
             onRefresh={files.refresh}
             onSave={(key, resolve) => run(actions.save(key, resolve))}
             onChange={(key, text) => files.update(key, { text })}
+            onLocationRevealed={(key) => files.update(key, { location: undefined })}
             onMode={(key, mode, view) => files.update(key, { mode, ...(view ? { view } : {}) })}
             onPreviewView={files.setPreviewView}
             onOpenFile={files.openTarget}

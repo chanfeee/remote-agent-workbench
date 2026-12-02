@@ -5,6 +5,7 @@ import { IdeContextProvider } from '../chat/composer/ideContext';
 import { useLocalizedDialog } from '../i18n/controls';
 import { translate, useI18n } from '../i18n';
 import { modifierKey } from '../bridge/platform';
+import type { GitWorktreeResult } from '../bridge/files';
 import { Cable, ChevronDown, PanelLeft, Terminal as TerminalIcon, X } from 'lucide-react';
 import { Tooltip } from 'radix-ui';
 import { useState } from 'react';
@@ -21,7 +22,7 @@ import { WorkspaceTools } from '../files/WorkspaceTools';
 import { JobsButton } from '../jobs/JobsButton';
 import { WorkspaceDialog } from '../navigation/WorkspaceDialog';
 import { WorkspacePicker } from '../navigation/WorkspacePicker';
-import { WorktreeDialog } from '../navigation/WorktreeDialog';
+import { WorktreeDialog, WorktreeNotice, type WorktreeSource } from '../navigation/WorktreeDialog';
 import { Authentication } from '../settings/Authentication';
 import { ServerDialog } from '../settings/ServerDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
@@ -92,11 +93,8 @@ function WorkspaceApp({
   const nav = useNavigation(app, chats, dialog, files);
   const [serverDialog, setServerDialog] = useState<Server | 'new' | null>(null);
   const [workspaceDialog, setWorkspaceDialog] = useState<Server | null>(null);
-  const [worktreeDialog, setWorktreeDialog] = useState<{
-    sessionId: string;
-    server: string;
-    initialParent: string;
-  } | null>(null);
+  const [worktreeDialog, setWorktreeDialog] = useState<WorktreeSource | null>(null);
+  const [worktree, setWorktree] = useState<GitWorktreeResult | null>(null);
   const [settings, setSettings] = useState<'General' | 'MCP' | 'Updates' | 'Usage' | null>(null);
   const [jobsRequest, setJobsRequest] = useState<{ server: string; thread: string }>();
   const terminals = useTerminals({
@@ -247,9 +245,10 @@ function WorkspaceApp({
           <div className={styles.dragSpace} data-tauri-drag-region />
           <WorkspaceTools
             context={nav.fileContext}
-            onOpen={(context, path) => {
+            onOpen={(context, path, location) => {
+              git.closeDiff();
               app.changePreferences({ editor_visible: true });
-              run(files.open(context.id, path, context.server, context.path));
+              run(files.open(context.id, path, context.server, context.path, location));
             }}
           />
           {git.button}
@@ -294,6 +293,7 @@ function WorkspaceApp({
               </div>
             )}
             <ConfigurationSyncNotices servers={app.catalog.servers} config={app.configurationSync} />
+            <WorktreeNotice className={styles.banner} result={worktree} onDismiss={() => setWorktree(null)} />
             <div className={styles.content}>
               <div className={styles.chatColumn}>
                 {(nav.opening || nav.selected || nav.draftKey) && (
@@ -454,10 +454,9 @@ function WorkspaceApp({
             server={worktreeDialog.server}
             initialParent={worktreeDialog.initialParent}
             onClose={() => setWorktreeDialog(null)}
-            onCreated={({ path }) => {
-              const { server } = worktreeDialog;
-              setWorktreeDialog(null);
-              nav.newSession(server, path);
+            onCreated={(result) => {
+              setWorktree(result);
+              nav.newSession(worktreeDialog.server, result.path);
             }}
           />
         )}

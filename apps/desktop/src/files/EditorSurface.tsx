@@ -33,7 +33,7 @@ import 'monaco-editor/languages/definitions/xml/register.js';
 import 'monaco-editor/languages/definitions/yaml/register.js';
 import 'monaco-editor/languages/features/json/register.js';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { registerEditor } from './editorView';
+import { registerEditor, revealEditorLocation } from './editorView';
 import { useTransferLock } from '../transfers/store';
 import { Modal } from '../ui/controls';
 import { EditorSkeleton } from './FileLoading';
@@ -94,6 +94,7 @@ export default function EditorSurface({
   onSave,
   onRetry,
   onChange,
+  onLocationRevealed,
   onDismissConflict,
   onDiscardConflict,
 }: {
@@ -102,12 +103,18 @@ export default function EditorSurface({
   dark: boolean;
   onSave: (key: string, resolve?: boolean) => void;
   onChange: (key: string, text: string) => void;
+  onLocationRevealed?: (key: string) => void;
   onDismissConflict: (key: string) => void;
   onDiscardConflict: (key: string) => void;
 }) {
   const { locale, t } = useI18n();
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   useEffect(() => (editor ? registerEditor(active.key, editor, active.view) : undefined), [editor, active.key]);
+  useEffect(() => {
+    if (!editor || !active.location) return;
+    revealEditorLocation(editor, active.location);
+    onLocationRevealed?.(active.key);
+  }, [editor, active.key, active.location, onLocationRevealed]);
   const uploading = useTransferLock(active.server, active.root, active.path);
   const theme = dark ? 'remote-dark' : 'remote-light';
   return (

@@ -85,4 +85,6 @@ export interface GitDiffPage {
 }
 export interface GitWorktreeResult {
   path: string;
+  source_path?: string | null;
+  head_commit?: string | null;
 }

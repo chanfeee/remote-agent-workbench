@@ -210,6 +210,9 @@ export function useGitSidebar(
         context={gitContext}
         server={repository?.server.name}
         path={gitPath}
+        workspace={origin ?? undefined}
+        activeServer={originServer?.name}
+        override={Boolean(saved)}
         busy={
           repoBlocked || Boolean(nav.opening && !saved) || (saved && !borrowContext ? gitFiles.busy : nav.fileLoading)
         }
@@ -222,6 +225,7 @@ export function useGitSidebar(
             : undefined
         }
         onReconnect={saved && !borrowContext ? gitFiles.retry : nav.retryFiles}
+        onUseWorkspace={saved && originServer && originPath && !blocked.has(originServer.id) ? useCurrent : undefined}
         onClose={closeGit}
       />
     ) : undefined,

@@ -9,7 +9,7 @@ import { Empty } from '../ui/controls';
 import { EditorHeader } from './EditorHeader';
 import { EditorSkeleton } from './FileLoading';
 import { visibleIn } from './context';
-import { currentFilePath, type FileTab } from './tabs';
+import type { FileTab } from './tabs';
 import type { FileChange, useFiles } from './useFiles';
 import { ChangeView } from './ChangeView';
 const FileSurface = lazy(() => import('./FileSurface'));
@@ -26,6 +26,7 @@ export default function EditorPane({
   onSave,
   onRefresh,
   onChange,
+  onLocationRevealed,
   onHide,
   onRetry,
   onCloseDiff,
@@ -46,6 +47,7 @@ export default function EditorPane({
   onSave: (key: string, resolve?: boolean) => void;
   onRefresh?: () => void;
   onChange: (key: string, text: string) => void;
+  onLocationRevealed?: (key: string) => void;
   onHide: () => void;
   onRetry: (key: string) => void;
   onCloseDiff: () => void;
@@ -65,6 +67,7 @@ export default function EditorPane({
       <EditorHeader
         tabs={visible}
         active={active}
+        context={context}
         diff={diff}
         onSelect={onSelect}
         onClose={onClose}
@@ -74,11 +77,6 @@ export default function EditorPane({
         onCloseDiff={onCloseDiff}
         onWindow={onWindow}
       />
-      {!diff && active && (
-        <div className="editor-file-path" dir="ltr">
-          {currentFilePath(active)}
-        </div>
-      )}
       {diff ? (
         <ChangeView diff={diff.diff} source={diff.source ?? 'agent'} />
       ) : active?.status === 'loading' ? (
@@ -115,6 +113,7 @@ export default function EditorPane({
             dark={dark}
             onSave={onSave}
             onChange={onChange}
+            onLocationRevealed={onLocationRevealed}
             onDismissConflict={onDismissConflict}
             onDiscardConflict={onDiscardConflict}
           />

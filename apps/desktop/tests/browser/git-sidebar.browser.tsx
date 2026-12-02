@@ -135,6 +135,11 @@ it('chooses a nested Git repository and compares staged, unstaged, and untracked
   await page.getByRole('button', { name: 'Workspace Git Changes' }).click();
   const panel = page.getByRole('region', { name: 'Workspace Git Changes' });
   await expect.element(panel.getByText('Git is unavailable for this directory.')).toBeVisible();
+  const activeWorkspace = panel.getByText(`Active workspace · ${server.name} · ${workspace.path}`, { exact: true });
+  const override = panel.getByText('Git repository override', { exact: true });
+  const reset = panel.getByRole('button', { name: 'Use active workspace' });
+  await expect.element(activeWorkspace).toBeVisible();
+  await expect.element(override).not.toBeInTheDocument();
   const choose = async () => {
     await panel.getByRole('button', { name: 'Choose Git repository' }).click();
     return page.getByRole('dialog', { name: 'Choose Git repository · fixture' });
@@ -145,6 +150,9 @@ it('chooses a nested Git repository and compares staged, unstaged, and untracked
   await picker.getByRole('button', { name: 'nested' }).click();
   await picker.getByRole('button', { name: 'Use this repository' }).click();
   await expect.element(panel.getByText('topic', { exact: true })).toBeVisible();
+  await expect.element(activeWorkspace).toBeVisible();
+  await expect.element(override).toBeVisible();
+  await expect.element(panel.getByText(`${server.name} · ${nested}`, { exact: true })).toBeVisible();
   const staged = panel.getByRole('region', { name: 'Staged', exact: true });
   const working = panel.getByRole('region', { name: 'Working tree', exact: true });
   const untracked = panel.getByRole('region', { name: 'Untracked', exact: true });
@@ -220,6 +228,14 @@ it('chooses a nested Git repository and compares staged, unstaged, and untracked
     )
     .toBeDefined();
   await expect.element(panel).not.toBeInTheDocument();
+  await page.getByRole('button', { name: 'Workspace Git Changes' }).click();
+  await expect.element(panel.getByText(`${server.name} · ${other}`, { exact: true })).toBeVisible();
+  await reset.click();
+  await expect.element(panel.getByText('Git is unavailable for this directory.')).toBeVisible();
+  await expect.element(activeWorkspace).toBeVisible();
+  await expect.element(override).not.toBeInTheDocument();
+  await expect.element(reset).not.toBeInTheDocument();
+  expect(localStorage.getItem(gitRepositoryChoicesKey)).toBe('{}');
   await expect.poll(currentSession).toBe(opened.session.id);
 });
 

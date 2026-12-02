@@ -2,6 +2,7 @@ import { ErrorText } from '../i18n/controls';
 import { useI18n } from '../i18n';
 import { useCallback, useState } from 'react';
 import { call } from '../bridge/client';
+import type { EditorLocation } from '../bridge/editor';
 import { Modal } from '../ui/controls';
 import { useWorkspacePages } from './useWorkspacePages';
 
@@ -11,7 +12,7 @@ export function WorkspaceSearch({
   onClose,
 }: {
   context: string;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, location: EditorLocation) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -47,7 +48,7 @@ export function WorkspaceSearch({
       <ul className="workspace-results" aria-label={t('Text matches')} aria-busy={!!query && page.loading}>
         {page.items.map((match, index) => (
           <li key={index}>
-            <button onClick={() => onOpen(match.path)}>
+            <button onClick={() => onOpen(match.path, { line: match.line, column: match.column })}>
               <strong>
                 {match.path}:{match.line}:{match.column}
               </strong>

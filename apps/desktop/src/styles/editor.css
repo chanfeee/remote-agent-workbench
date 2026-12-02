@@ -22,22 +22,21 @@
   min-height: 24px;
 }
 .editor-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: var(--content-header-height) auto;
   align-items: center;
-  height: var(--content-header-height);
-  flex: 0 0 var(--content-header-height);
+  flex: none;
   min-width: 0;
-  gap: 4px;
-  padding: 0 6px;
   border-bottom: 1px solid var(--border);
   background: var(--canvas);
 }
 .editor-file-path {
-  flex: 0 0 auto;
+  grid-column: 1 / -1;
   max-height: 5em;
   overflow: auto;
   padding: 4px 12px;
-  border-bottom: 1px solid var(--border);
+  border-top: 1px solid var(--border);
   color: var(--muted);
   font-size: 12px;
   line-height: 1.4;
@@ -46,6 +45,14 @@
   -webkit-user-select: text;
   user-select: text;
 }
+.editor-external-root {
+  grid-column: 1 / -1;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 12px 4px;
+  overflow-wrap: anywhere;
+}
 .editor-tabs {
   display: flex;
   align-items: center;
@@ -53,6 +60,7 @@
   flex: 1;
   min-width: 0;
   height: 100%;
+  padding-left: 6px;
   overflow-x: auto;
 }
 .editor-tab {
@@ -90,10 +98,13 @@
   min-width: 20px;
 }
 .editor-actions {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   align-items: center;
   flex: none;
   gap: 2px;
+  padding: 0 6px 0 4px;
 }
 .editor-actions .icon-button,
 .diff-heading .icon-button {

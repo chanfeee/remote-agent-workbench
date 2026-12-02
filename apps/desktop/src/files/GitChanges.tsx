@@ -3,7 +3,7 @@ import { useI18n } from '../i18n';
 import { FolderOpen, GitBranch, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { call, failure } from '../bridge/client';
-import type { FileContext, GitStatusEntry, GitStatusReport } from '../bridge/files';
+import type { FileContext, GitStatusEntry, GitStatusReport, WorkspaceTarget } from '../bridge/files';
 import { IconButton } from '../ui/controls';
 import { ChangeView } from './ChangeView';
 import { useWorkspacePages } from './useWorkspacePages';
@@ -78,23 +78,31 @@ export function GitChanges({
   context,
   server,
   path,
+  workspace,
+  activeServer,
+  override,
   busy,
   connectionError,
   selected,
   onSelect,
   onChoose,
   onReconnect,
+  onUseWorkspace,
   onClose,
 }: {
   context: FileContext | null;
   server?: string;
   path?: string;
+  workspace?: WorkspaceTarget;
+  activeServer?: string;
+  override: boolean;
   busy: boolean;
   connectionError: string;
   selected: GitSelection | null;
   onSelect: (selection: GitSelection | null) => void;
   onChoose?: () => void;
   onReconnect: () => void;
+  onUseWorkspace?: () => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -103,6 +111,12 @@ export function GitChanges({
   const [error, setError] = useState('');
   const contextId = context?.id;
   const location = server && path ? `${server} · ${path}` : path;
+  const workspaceLabel = workspace
+    ? t('Active workspace · {server} · {path}', { server: workspace.server, path: workspace.path })
+    : activeServer
+      ? t('Active server · {server}', { server: activeServer })
+      : t('No active workspace');
+  const showRepository = location && (override || server !== workspace?.server || path !== workspace?.path);
   useEffect(() => {
     if (!contextId) return;
     let active = true;
@@ -143,17 +157,28 @@ export function GitChanges({
           <X size={16} />
         </IconButton>
       </header>
-      {location && (
-        <div className="git-location">
-          {report?.branch && (
-            <strong title={report.branch}>
-              <GitBranch size={13} />
-              {report.branch}
-            </strong>
-          )}
-          <small title={location}>{location}</small>
-        </div>
-      )}
+      <div className="git-location">
+        <span className="git-context-workspace" title={workspaceLabel}>
+          {workspaceLabel}
+        </span>
+        {showRepository && (
+          <div className="git-context-repository">
+            <span>{t(override ? 'Git repository override' : 'Git repository')}</span>
+            <small title={location}>{location}</small>
+          </div>
+        )}
+        {report?.branch && (
+          <strong title={report.branch}>
+            <GitBranch size={13} />
+            {report.branch}
+          </strong>
+        )}
+        {onUseWorkspace && (
+          <button className="git-context-reset" onClick={onUseWorkspace}>
+            {t('Use active workspace')}
+          </button>
+        )}
+      </div>
       <ErrorText message={connectionError || error} />
       {(connectionError || (path && !context && !busy)) && (
         <button className="git-retry" onClick={onReconnect}>

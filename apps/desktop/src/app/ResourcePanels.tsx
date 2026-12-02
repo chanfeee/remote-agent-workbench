@@ -96,6 +96,7 @@ export function EditorArea({ app, nav, files, fileActions }: Pick<Props, 'app' |
               onPreviewView={files.setPreviewView}
               onOpenFile={files.openTarget}
               onChange={(key, text) => files.update(key, { text })}
+              onLocationRevealed={(key) => files.update(key, { location: undefined })}
               onHide={() => app.changePreferences({ editor_visible: false })}
               onCloseDiff={() => files.setDiff(null)}
               onWindow={(key) => run(files.moveWindow(key))}

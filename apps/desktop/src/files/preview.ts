@@ -51,10 +51,15 @@ export function scientificPreview(path: string) {
 export const readTail = (context: string, path: string, endOffset: number | null = null) =>
   call('file_read_tail', { context, path, maxBytes: 256 * 1024, endOffset });
 
-export async function readFile(context: string, path: string, signal: AbortSignal): Promise<FileContent> {
+export async function readFile(
+  context: string,
+  path: string,
+  signal: AbortSignal,
+  source = false,
+): Promise<FileContent> {
   signal.throwIfAborted();
   const type = previewType(path);
-  if (type) return { preview: { ...type, data: await readPreview(context, path, signal) } };
+  if (type && !source) return { preview: { ...type, data: await readPreview(context, path, signal) } };
   try {
     return await call('file_read', { context, path });
   } catch (error) {

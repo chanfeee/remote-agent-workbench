@@ -182,6 +182,10 @@ pub struct GitDiffPage {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GitWorktreeResult {
     pub path: String,
+    #[serde(default)]
+    pub source_path: Option<String>,
+    #[serde(default)]
+    pub head_commit: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

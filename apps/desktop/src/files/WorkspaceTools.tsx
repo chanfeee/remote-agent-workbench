@@ -2,6 +2,7 @@ import { useI18n } from '../i18n';
 import { useEffect, useState } from 'react';
 import { FileSearch, Search } from 'lucide-react';
 import { modifierKey } from '../bridge/platform';
+import type { EditorLocation } from '../bridge/editor';
 import type { FileContext } from '../bridge/files';
 import { IconButton } from '../ui/controls';
 import { QuickOpen } from './QuickOpen';
@@ -13,7 +14,7 @@ export function WorkspaceTools({
   onOpen,
 }: {
   context: FileContext | null;
-  onOpen: (context: FileContext, path: string) => void;
+  onOpen: (context: FileContext, path: string, location?: EditorLocation) => void;
 }) {
   const { t } = useI18n();
   const [tool, setTool] = useState<'quick' | 'text' | null>(null);
@@ -32,8 +33,8 @@ export function WorkspaceTools({
     return () => document.removeEventListener('keydown', keyboard, true);
   }, [context]);
   const close = () => setTool(null);
-  const open = (path: string) => {
-    if (context) onOpen(context, path);
+  const open = (path: string, location?: EditorLocation) => {
+    if (context) onOpen(context, path, location);
     close();
   };
   const active = context && { context: context.id, onOpen: open, onClose: close };

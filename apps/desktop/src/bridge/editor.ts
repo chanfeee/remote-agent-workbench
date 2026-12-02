@@ -1,6 +1,8 @@
-export interface EditorView {
+export interface EditorLocation {
   line: number;
   column: number;
+}
+export interface EditorView extends EditorLocation {
   top: number;
   left: number;
 }

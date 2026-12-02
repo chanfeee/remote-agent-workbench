@@ -1,5 +1,5 @@
 import type { editor } from 'monaco-editor';
-import type { EditorView } from '../bridge/editor';
+import type { EditorLocation, EditorView } from '../bridge/editor';
 const editors = new Map<string, editor.IStandaloneCodeEditor>();
 export function captureView(key: string): EditorView | undefined {
   const editor = editors.get(key);
@@ -17,6 +17,23 @@ export function registerEditor(key: string, editor: editor.IStandaloneCodeEditor
   return () => {
     if (editors.get(key) === editor) editors.delete(key);
   };
+}
+
+export function revealEditorLocation(editor: editor.IStandaloneCodeEditor, location: EditorLocation) {
+  const model = editor.getModel();
+  if (!model) return;
+  const lineNumber = Math.min(location.line, model.getLineCount());
+  let column = 1;
+  let point = 1;
+  // Search columns count Unicode code points and Monaco columns count UTF-16 code units.
+  for (const character of model.getLineContent(lineNumber)) {
+    if (point++ === location.column) break;
+    column += character.length;
+  }
+  const position = { lineNumber, column };
+  editor.setPosition(position);
+  editor.revealPositionInCenter(position);
+  editor.focus();
 }
 
 export function selectedEditorText(key: string) {

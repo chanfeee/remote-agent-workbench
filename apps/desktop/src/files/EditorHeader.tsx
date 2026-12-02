@@ -1,15 +1,18 @@
 import { useI18n } from '../i18n';
+import type { FileContext } from '../bridge/files';
 import { modifierKey } from '../bridge/platform';
 import { ArrowLeft, Save, X, ExternalLink, RefreshCw } from 'lucide-react';
 import { RowMenu } from '../ui/RowMenu';
 import { useEffect, useRef } from 'react';
 import { IconButton } from '../ui/controls';
+import { remotePath, within } from './context';
 import { currentFilePath, isText, type FileTab } from './tabs';
 import type { FileChange } from './useFiles';
 
 export function EditorHeader({
   tabs: files,
   active,
+  context,
   diff,
   onSelect,
   onClose,
@@ -21,6 +24,7 @@ export function EditorHeader({
 }: {
   tabs: FileTab[];
   active?: FileTab;
+  context?: FileContext | null;
   diff: FileChange | null;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
@@ -31,6 +35,8 @@ export function EditorHeader({
   onWindow?: (key: string) => void;
 }) {
   const { t } = useI18n();
+  const path = active && currentFilePath(active);
+  const outsideWorkspace = active && context && !within(context.path, remotePath(active.root, active.path));
   const tabs = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const list = tabs.current;
@@ -127,6 +133,16 @@ export function EditorHeader({
           <X size={15} />
         </IconButton>
       </div>
+      {!diff && path && (
+        <div className="editor-file-path" dir="ltr">
+          {path}
+        </div>
+      )}
+      {!diff && active && outsideWorkspace && (
+        <div className="editor-external-root" dir="ltr">
+          {t('Outside workspace · {root}', { root: active.root })}
+        </div>
+      )}
     </header>
   );
 }

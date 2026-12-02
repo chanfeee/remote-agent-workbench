@@ -7,7 +7,9 @@ import { call } from '../../src/bridge/client';
 import type { FileContext } from '../../src/bridge/files';
 import type { ToolItem } from '../../src/bridge/types';
 import { ToolMessage } from '../../src/chat/ToolMessage';
+import { captureView } from '../../src/files/editorView';
 import { FileTree } from '../../src/files/FileTree';
+import { fileKey } from '../../src/files/tabs';
 import { useFileActions } from '../../src/files/useFileActions';
 import { useFiles } from '../../src/files/useFiles';
 import { WorkspaceTools } from '../../src/files/WorkspaceTools';
@@ -51,7 +53,7 @@ it('finds files by name through Quick Open and opens the chosen path', async () 
   await expect.element(result).toBeVisible();
   expect(invoke).toHaveBeenLastCalledWith('file_find', { context: context.id, query: 'main', cursor: undefined });
   await result.click();
-  expect(open).toHaveBeenCalledExactlyOnceWith(context, path);
+  expect(open).toHaveBeenCalledExactlyOnceWith(context, path, undefined);
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
@@ -79,7 +81,7 @@ it('opens Workspace Search from the shortcut and sends the query, glob and case 
     cursor: undefined,
   });
   await result.click();
-  expect(open).toHaveBeenCalledExactlyOnceWith(context, path);
+  expect(open).toHaveBeenCalledExactlyOnceWith(context, path, { line: 7, column: 4 });
   await expect.element(dialog).not.toBeInTheDocument();
 });
 
@@ -193,6 +195,12 @@ function mountFileWorkspace() {
     return (
       <div style={{ display: 'flex', height: 450 }}>
         <Tooltip.Provider>
+          <WorkspaceTools
+            context={context}
+            onOpen={(scope, path, location) =>
+              void files.open(scope.id, path, scope.server, scope.path, location).catch(report)
+            }
+          />
           <FileTree
             context={context.id}
             server={context.server}
@@ -235,6 +243,39 @@ function mountFileWorkspace() {
   render(<Fixture />);
   return report;
 }
+
+it('reveals and focuses the search location when opening and revisiting a file', async () => {
+  const path = 'src/main.rs';
+  const lines = Array.from({ length: 120 }, (_, index) => (index === 59 || index === 89 ? '😀 Needle' : 'other'));
+  invoke.mockImplementation(async (command) => {
+    if (command === 'file_list') return { entries: [], truncated: false };
+    if (command === 'file_read') return { path, text: lines.join('\n'), revision: 'r1' };
+    if (command === 'file_search') {
+      return {
+        matches: [60, 90].map((line) => ({ path, line, column: 3, text: lines[line - 1] })),
+        next_cursor: null,
+        truncated: false,
+      };
+    }
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  const report = mountFileWorkspace();
+  const editor = page.getByRole('textbox', { name: /^Editor content/ });
+  const position = () => captureView(fileKey(context.server, context.path, path));
+  for (const line of [60, 90]) {
+    await page.getByRole('button', { name: /^Workspace Search/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Workspace Search' });
+    await dialog.getByRole('textbox', { name: 'Search text' }).fill('Needle');
+    await dialog.getByRole('button', { name: new RegExp(`main\\.rs:${line}:3`) }).click();
+    await expect.poll(position).toMatchObject({ line, column: 4 });
+    await expect.element(editor).toHaveFocus();
+  }
+  expect(position()?.top).toBeGreaterThan(0);
+  expect(invoke.mock.calls.filter(([command]) => command === 'file_read')).toEqual([
+    ['file_read', { context: context.id, path }],
+  ]);
+  expect(report).not.toHaveBeenCalled();
+});
 
 it('requires explicit confirmation before recursively deleting a non-empty folder', async () => {
   const folder = entry('src');

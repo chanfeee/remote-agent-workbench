@@ -1,12 +1,18 @@
 import { ErrorText } from '../i18n/controls';
 import { useI18n, type LocalizableText } from '../i18n';
-import { ArrowUp, ChevronRight, Folder } from 'lucide-react';
+import { ArrowUp, ChevronRight, Folder, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { call, failure, operationId } from '../bridge/client';
 import type { GitWorktreeResult } from '../bridge/files';
 import type { DirectoryPage } from '../bridge/types';
-import { Modal } from '../ui/controls';
+import { IconButton, Modal } from '../ui/controls';
 import { useDirectoryBrowser } from './useDirectoryBrowser';
+
+export interface WorktreeSource {
+  sessionId: string;
+  server: string;
+  initialParent: string;
+}
 
 export function WorktreeDialog({
   sessionId,
@@ -14,10 +20,7 @@ export function WorktreeDialog({
   initialParent,
   onClose,
   onCreated,
-}: {
-  sessionId: string;
-  server: string;
-  initialParent: string;
+}: WorktreeSource & {
   onClose: () => void;
   onCreated: (worktree: GitWorktreeResult) => void;
 }) {
@@ -166,5 +169,35 @@ export function WorktreeDialog({
         </button>
       </div>
     </Modal>
+  );
+}
+
+export function WorktreeNotice({
+  result,
+  onDismiss,
+  className,
+}: {
+  result: GitWorktreeResult | null;
+  onDismiss: () => void;
+  className: string;
+}) {
+  const { t } = useI18n();
+  if (!result) return null;
+  const source = [result.source_path, result.head_commit].filter(Boolean).join(' · ');
+  return (
+    <div className={className} role="status">
+      <span>
+        {t('Detached worktree created at {path}', { path: result.path })}
+        {source && (
+          <>
+            <br />
+            {t('Source · {source}', { source })}
+          </>
+        )}
+      </span>
+      <IconButton label={t('Dismiss notice')} onClick={onDismiss}>
+        <X size={14} />
+      </IconButton>
+    </div>
   );
 }
