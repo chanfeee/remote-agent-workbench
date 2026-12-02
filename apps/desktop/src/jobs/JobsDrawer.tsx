@@ -10,19 +10,23 @@ import { jobStatus, useJobOutput, useJobs } from './useJobs';
 
 export function JobsDrawer({
   server,
+  thread,
   sessions,
   ask,
+  onClearThread,
   openSession,
   refreshCount,
 }: {
   server: string;
+  thread?: string;
   sessions: CachedSession[];
   ask: Ask;
+  onClearThread: () => void;
   openSession: (session: CachedSession) => void;
   refreshCount: () => void;
 }) {
   const { locale, t } = useI18n();
-  const list = useJobs(server);
+  const list = useJobs(server, thread);
   const [selected, setSelected] = useState<Job>();
   const [revision, setRevision] = useState(0);
   const filterId = useId();
@@ -66,6 +70,20 @@ export function JobsDrawer({
       ) : (
         <>
           <div className="jobs-toolbar">
+            {thread && (
+              <>
+                <span className="jobs-session-filter">
+                  {t('Showing jobs for {session}', {
+                    session:
+                      sessions.find((entry) => entry.server === server && entry.session.id === thread)?.session.title ??
+                      thread,
+                  })}
+                </span>
+                <button type="button" onClick={onClearThread}>
+                  {t('Show all jobs')}
+                </button>
+              </>
+            )}
             <label htmlFor={filterId}>{t('State')}</label>
             <select
               id={filterId}

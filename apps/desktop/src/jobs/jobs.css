@@ -38,6 +38,13 @@
   flex: 1;
   min-width: 0;
 }
+.jobs-session-filter {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .jobs-heading h2 {
   margin: 0 0 2px;
   font-size: 14px;

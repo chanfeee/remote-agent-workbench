@@ -94,6 +94,8 @@ beforeEach(() => {
         return opened;
       case 'session_history':
         return history;
+      case 'jobs_list':
+        return { jobs: [], next_cursor: null };
       case 'session_status':
         return opened.snapshot;
       case 'session_action': {
@@ -214,6 +216,30 @@ it('keeps the existing retry diagnostic instead of offering disconnect when atte
   await expect.element(footer.getByRole('button', { name: 'Disconnect session' })).not.toBeInTheDocument();
   await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
   expect(sessionActions).toEqual([]);
+});
+
+it('opens session jobs from a cross-node recovery alert', async () => {
+  await openSavedSession();
+  emitSession({
+    type: 'environment_changed',
+    state: {
+      status: 'action_required',
+      code: 'EXECUTION_ON_OTHER_NODE',
+      message:
+        'The execution belongs to a different cluster node. Check Jobs. Retry uses the configured SSH alias to reconnect to the original execution.',
+    },
+  });
+
+  const alert = page.getByRole('alert');
+  await expect.element(alert.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await alert.getByRole('button', { name: 'Open Jobs' }).click();
+
+  await expect.element(page.getByRole('heading', { name: 'Background Jobs' })).toBeVisible();
+  expect(bridge.invoke).toHaveBeenCalledWith('jobs_list', {
+    server: server.name,
+    state: undefined,
+    thread: opened.session.id,
+  });
 });
 
 it('blocks duplicate footer actions while pending and reports errors without changing the session', async () => {

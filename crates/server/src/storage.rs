@@ -2,7 +2,7 @@ mod configuration;
 mod execution;
 mod jobs;
 pub(crate) mod preflight;
-mod recovery;
+pub(crate) mod recovery;
 mod retention;
 
 pub(crate) use execution::{Dispatch, Operation};

@@ -5,6 +5,9 @@ use std::os::unix::fs::symlink;
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+#[path = "lock_tests.rs"]
+mod lock_tests;
+
 struct Fixture {
     _temp: tempfile::TempDir,
     dir: String,
@@ -196,8 +199,13 @@ fn directory_lock_is_exclusive_and_releases_on_drop() -> TestResult {
     let paths = disk::Paths::new("thread-1")?;
     let lock = paths.lock_directory(&dir)?;
     assert!(dir.symlink_metadata(".thread-1.sync.lock.d")?.is_dir());
+    assert!(
+        dir.symlink_metadata(".thread-1.sync.lock.d/owner.json")?
+            .is_file()
+    );
     assert_fault(paths.lock_directory(&dir), "SYNC_BUSY");
     drop(lock);
+    assert!(!dir.exists(".thread-1.sync.lock.d/owner.json"));
     let _lock = paths.lock_directory(&dir)?;
     Ok(())
 }

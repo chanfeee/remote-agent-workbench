@@ -1,7 +1,7 @@
 import { useI18n } from '../i18n';
 import { ListTodo } from 'lucide-react';
 import { Popover } from 'radix-ui';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CachedSession } from '../bridge/types';
 import type { Ask } from '../ui/useDialog';
 import { JobsDrawer } from './JobsDrawer';
@@ -13,22 +13,43 @@ export function JobsButton({
   sessions,
   ask,
   openSession,
+  openRequest,
+  onRequestClose,
 }: {
   server?: string;
   sessions: CachedSession[];
   ask: Ask;
   openSession: (session: CachedSession) => void;
+  openRequest?: { server: string; thread: string };
+  onRequestClose?: () => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState<{ server: string; thread?: string }>();
   const [revision, setRevision] = useState(0);
-  const count = useRunningJobCount(server, revision);
+  const activeServer = scope?.server ?? server;
+  const count = useRunningJobCount(activeServer, revision);
   const refreshCount = () => setRevision((v) => v + 1);
+  useEffect(() => {
+    if (!openRequest) return;
+    setScope({ server: openRequest.server, thread: openRequest.thread });
+    setOpen(true);
+    setRevision((v) => v + 1);
+  }, [openRequest]);
+  const close = () => {
+    setScope(undefined);
+    onRequestClose?.();
+    setOpen(false);
+  };
   return (
     <Popover.Root
       open={open}
       onOpenChange={(next) => {
         if (next) refreshCount();
+        else {
+          setScope(undefined);
+          onRequestClose?.();
+        }
         setOpen(next);
       }}
     >
@@ -36,16 +57,16 @@ export function JobsButton({
         <button
           type="button"
           className="jobs-trigger"
-          disabled={!server}
+          disabled={!activeServer}
           aria-label={count ? t('Background Jobs, {count} running', { count }) : t('Background Jobs')}
-          title={server ? t('Background Jobs') : t('Select a server to view background jobs')}
+          title={activeServer ? t('Background Jobs') : t('Select a server to view background jobs')}
         >
           <ListTodo size={13} />
           {t('Jobs')}
           {count > 0 && <span className="jobs-badge">{count}</span>}
         </button>
       </Popover.Trigger>
-      {server && (
+      {activeServer && (
         <Popover.Portal>
           <Popover.Content
             className="jobs-drawer"
@@ -57,11 +78,13 @@ export function JobsButton({
             onInteractOutside={(event) => event.preventDefault()}
           >
             <JobsDrawer
-              server={server}
+              server={activeServer}
+              thread={scope?.thread}
               sessions={sessions}
               ask={ask}
+              onClearThread={() => setScope((current) => (current ? { server: current.server } : current))}
               openSession={(session) => {
-                setOpen(false);
+                close();
                 openSession(session);
               }}
               refreshCount={refreshCount}

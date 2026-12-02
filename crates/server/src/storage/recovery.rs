@@ -3,7 +3,7 @@ use crate::{Checked, Result};
 use remote_codex_protocol::{ExecutionStatus, Fault};
 use sqlx::SqliteConnection;
 
-pub(super) fn boot_id() -> Result<String> {
+pub(crate) fn boot_id() -> Result<String> {
     #[cfg(target_os = "linux")]
     {
         let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -16,7 +16,7 @@ pub(super) fn boot_id() -> Result<String> {
     Ok(String::new())
 }
 
-pub(super) fn host_id() -> Result<String> {
+pub(crate) fn host_id() -> Result<String> {
     let hostname = nix::unistd::gethostname().checked("HOST_ID", "cannot identify host name")?;
     let hostname = hostname.to_string_lossy();
     let hostname = hostname.trim();

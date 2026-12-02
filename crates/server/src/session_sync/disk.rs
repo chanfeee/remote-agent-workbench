@@ -11,6 +11,7 @@ use rustix::{
     io::Errno,
 };
 use sha2::{Digest, Sha256};
+use std::time::{Duration, SystemTime};
 use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
@@ -18,6 +19,10 @@ use std::{
 };
 
 pub(super) const MAX_MANIFEST: u64 = 16 * 1024;
+#[path = "lock.rs"]
+mod lock;
+// Upload tokens expire after two minutes; leave a wide margin for old staged files.
+const STALE_STAGE_AGE: Duration = Duration::from_secs(10 * 60);
 
 pub(super) fn root(explicit: Option<&str>) -> Result<Arc<Dir>> {
     let invalid = || {
@@ -138,14 +143,7 @@ impl Paths {
     }
 
     pub(super) fn lock_directory<'a>(&self, dir: &'a Dir) -> Result<SessionLock<'a>> {
-        let path = format!("{}.d", self.lock);
-        let mut builder = DirBuilder::new();
-        builder.mode(0o700);
-        match dir.create_dir_with(&path, &builder) {
-            Ok(()) => Ok(SessionLock::Directory { dir, path }),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(sync_busy()),
-            Err(error) => Err(error).checked("SYNC_IO", "cannot reserve synced session"),
-        }
+        lock::lock_directory(dir, &self.lock)
     }
 }
 
@@ -162,6 +160,7 @@ impl Drop for SessionLock<'_> {
                 let _ = flock(file, FlockOperation::Unlock);
             }
             Self::Directory { dir, path } => {
+                let _ = dir.remove_file(format!("{path}/owner.json"));
                 let _ = dir.remove_dir(path);
             }
         }
@@ -252,6 +251,7 @@ pub(super) fn integrity() -> Fault {
 
 // Reconcile interrupted publishes while holding the lock used for publishing.
 pub(super) fn reconcile(dir: &Dir, paths: &Paths) -> Result<()> {
+    cleanup_stale_stages(dir)?;
     let Some(mut backup) = regular_file(dir, &paths.backup)? else {
         let manifest = paths.manifest(dir)?;
         let rollout = regular_file(dir, &paths.rollout)?;
@@ -278,6 +278,47 @@ pub(super) fn reconcile(dir: &Dir, paths: &Paths) -> Result<()> {
     Err(Fault::unknown(
         "an interrupted sync publish could not be recovered from the stored manifest",
     ))
+}
+
+fn cleanup_stale_stages(dir: &Dir) -> Result<()> {
+    let mut stale = Vec::new();
+    for entry in dir
+        .entries()
+        .checked("SYNC_IO", "cannot inspect staged session files")?
+    {
+        let entry = entry.checked("SYNC_IO", "cannot inspect staged session files")?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let is_stage = name
+            .strip_prefix(".sync-")
+            .and_then(|name| name.strip_suffix(".tmp"))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+        if !is_stage {
+            continue;
+        }
+        let Some(file) = regular_file(dir, name)? else {
+            continue;
+        };
+        let modified = file
+            .metadata()
+            .checked("SYNC_IO", "cannot inspect staged session file")?
+            .modified()
+            .map(cap_std::time::SystemTime::into_std)
+            .checked("SYNC_IO", "cannot read staged session modification time")?;
+        if SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age >= STALE_STAGE_AGE)
+        {
+            stale.push(name.to_owned());
+        }
+    }
+    for name in stale {
+        dir.remove_file(name)
+            .checked("SYNC_IO", "cannot remove an abandoned staged session file")?;
+    }
+    Ok(())
 }
 
 pub(super) fn publish(

@@ -14,6 +14,7 @@ export function SessionChat({
   onFreshPlan,
   onDiff,
   onOpenFile,
+  onOpenJobs,
   commands,
   onCommand,
   report,
@@ -28,6 +29,7 @@ export function SessionChat({
   onFreshPlan: (chat: ChatState, plan: Message) => Promise<void>;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (id: string, href: string) => Promise<void>;
+  onOpenJobs?: (server: string, thread: string) => void;
   commands?: readonly SlashCommand[];
   onCommand?: SlashCommandHandler;
   report: (error: unknown) => void;
@@ -79,6 +81,7 @@ export function SessionChat({
       }}
       onDiff={onDiff}
       onOpenFile={onOpenFile ? openFile : undefined}
+      onOpenJobs={onOpenJobs}
       commands={commands}
       onCommand={onCommand}
       report={report}

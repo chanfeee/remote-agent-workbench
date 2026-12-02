@@ -42,7 +42,6 @@ import { useWindowActions } from './useWindowActions';
 import { useGitSidebar } from './useGitSidebar';
 import { ContentWindow } from './ContentWindow';
 import { EditorSkeleton } from '../files/FileLoading';
-
 export default function App() {
   const { locale } = useI18n();
   const app = useApplication();
@@ -99,6 +98,7 @@ function WorkspaceApp({
     initialParent: string;
   } | null>(null);
   const [settings, setSettings] = useState<'General' | 'MCP' | 'Updates' | 'Usage' | null>(null);
+  const [jobsRequest, setJobsRequest] = useState<{ server: string; thread: string }>();
   const terminals = useTerminals({
     visible: app.preferences.terminal_visible,
     onVisibility: (terminal_visible) => app.changePreferences({ terminal_visible }),
@@ -128,15 +128,17 @@ function WorkspaceApp({
   const headingLabel = prefs.conversation_header_collapsed
     ? t('Show conversation title')
     : t('Hide conversation title');
-  app.closeHandler.current = () => {
-    void resources.closeWindow();
-  };
+  app.closeHandler.current = () => void resources.closeWindow();
   const run = (promise: Promise<unknown>) => {
     void promise.catch(app.report);
   };
   const newSession = () => {
     if (conversationTarget) nav.newSession(conversationTarget.server, conversationTarget.path);
     else setPicker('session');
+  };
+  const resumeSession = () => {
+    if (side.id) run(side.close());
+    else if (selected) run(nav.openSession(selected.server, selected.session.id, selected.session.cwd));
   };
   const composerCommands: SlashCommand[] = [
     ...hostActions.commands,
@@ -381,11 +383,8 @@ function WorkspaceApp({
                       nav.newSession(chat.server, chat.session.cwd, key);
                       if (action) await nav.submitDraft(key, action);
                     }}
-                    onResume={() => {
-                      if (side.id) run(side.close());
-                      else if (selected)
-                        run(nav.openSession(selected.server, selected.session.id, selected.session.cwd));
-                    }}
+                    onOpenJobs={(server, thread) => setJobsRequest({ server, thread })}
+                    onResume={resumeSession}
                     onDiff={(change) => {
                       git.closeDiff();
                       files.setDiff({ ...change, workspace: nav.workspace?.id });
@@ -406,6 +405,8 @@ function WorkspaceApp({
                   server={jobsServer}
                   sessions={app.catalog.sessions}
                   ask={dialog.ask}
+                  openRequest={jobsRequest}
+                  onRequestClose={() => setJobsRequest(undefined)}
                   openSession={({ server, session }) => run(nav.openSession(server, session.id, session.cwd))}
                 />
               }

@@ -3,7 +3,7 @@ import { call, failure } from '../bridge/client';
 import type { Job, JobsPage, JobOutputPage } from '../bridge/types';
 
 type Filter = 'running' | undefined;
-type PageRequest = { state: Filter; cursor?: string };
+type PageRequest = { state: Filter; thread?: string; cursor?: string };
 const emptyPage: JobsPage = { jobs: [], next_cursor: null };
 
 export function jobStatus(state: string) {
@@ -29,11 +29,18 @@ export function appendJobPage(previous: JobsPage, incoming: JobsPage): JobsPage 
   return { jobs: [...jobs.values()], next_cursor: incoming.next_cursor };
 }
 
-export function useJobs(server: string) {
-  const [request, setRequest] = useState<PageRequest>({ state: undefined });
+export function useJobs(server: string, thread?: string) {
+  const [request, setRequest] = useState<PageRequest>({ state: undefined, thread });
   const [result, setResult] = useState<{ request: PageRequest; page: JobsPage; error?: string }>();
-  const page = result && result.request.state === request.state ? result.page : emptyPage;
+  const page =
+    result && result.request.state === request.state && result.request.thread === request.thread
+      ? result.page
+      : emptyPage;
   const loading = request !== result?.request;
+
+  useEffect(() => {
+    setRequest((current) => (current.thread === thread ? current : { state: current.state, thread }));
+  }, [thread]);
 
   useEffect(() => {
     let active = true;
@@ -77,10 +84,10 @@ export function useJobs(server: string) {
     loading,
     error: loading ? undefined : result?.error,
     filter: request.state,
-    setFilter: (state: Filter) => setRequest({ state }),
-    refresh: () => setRequest({ state: request.state }),
+    setFilter: (state: Filter) => setRequest({ state, thread }),
+    refresh: () => setRequest({ state: request.state, thread }),
     loadMore: () => {
-      if (page.next_cursor) setRequest({ state: request.state, cursor: page.next_cursor });
+      if (page.next_cursor) setRequest({ state: request.state, thread, cursor: page.next_cursor });
     },
     updateJob,
   };

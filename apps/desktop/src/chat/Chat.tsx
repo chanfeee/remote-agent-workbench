@@ -29,6 +29,7 @@ export function Chat({
   onReloadEdit,
   onDiff,
   onOpenFile,
+  onOpenJobs,
   commands,
   onCommand,
   report,
@@ -44,6 +45,7 @@ export function Chat({
   onReloadEdit: () => Promise<void>;
   onDiff: (change: FileChange) => void;
   onOpenFile?: (href: string) => Promise<void>;
+  onOpenJobs?: (server: string, thread: string) => void;
   commands?: readonly SlashCommand[];
   onCommand?: SlashCommandHandler;
   report: (error: unknown) => void;
@@ -211,6 +213,9 @@ export function Chat({
           >
             {t('Retry')}
           </button>
+          {onOpenJobs && chat.environment.message.includes('Check Jobs') && (
+            <button onClick={() => onOpenJobs(chat.server, chat.session.id)}>{t('Open Jobs')}</button>
+          )}
         </div>
       )}
       {chat.closed ? (

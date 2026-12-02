@@ -14,6 +14,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::{FileExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 fn sidecar(database: &Path, suffix: &str) -> PathBuf {
@@ -36,15 +37,24 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
 pub(crate) fn guard_dotfile_journal(database: &Path) -> Result<()> {
     // With unix-dotfile, SQLite's own shared lock can mask a hot journal.
     let journal = sidecar(database, "-journal");
-    if metadata(&journal)?.is_some_and(|entry| entry.len() > 0)
-        && !metadata(&sidecar(database, ".lock"))?.is_some_and(|entry| entry.is_dir())
+    let lock_dir = sidecar(database, ".lock");
+    if let Some(journal_metadata) = metadata(&journal)?
+        && journal_metadata.len() > 0
     {
-        return Err(Fault::new(
-            "STORAGE_ERROR",
-            &format!(
-                "cannot open database with uncommitted rollback journal {journal:?} under dotfile locking; recover or checkpoint it before restarting"
-            ),
-        ));
+        let lock_metadata = metadata(&lock_dir)?;
+        if !lock_metadata.as_ref().is_some_and(|entry| entry.is_dir()) {
+            let lock_state = lock_metadata.as_ref().map_or_else(
+                || "is absent".to_owned(),
+                |entry| format!("exists but is not a directory ({})", describe_age(entry)),
+            );
+            return Err(Fault::new(
+                "STORAGE_ERROR",
+                &format!(
+                    "cannot open database with uncommitted rollback journal {journal:?} ({}); SQLite dotlock path {lock_dir:?} {lock_state}. Stop every service process using this database on all nodes, preserve a copy of both files, then perform SQLite rollback recovery on the copies with a compatible SQLite build and verify integrity before restoring them. Do not delete the journal or lock directory while any node may still be using the database.",
+                    describe_age(&journal_metadata)
+                ),
+            ));
+        }
     }
     Ok(())
 }
@@ -102,9 +112,23 @@ pub(super) fn dotlock_directory(database: &Path, error: &sqlx::Error) -> Option<
 
 pub(crate) fn dotlock_hint(database: &Path, error: &sqlx::Error) -> Option<String> {
     let lock_dir = dotlock_directory(database, error)?;
+    let age = fs::symlink_metadata(&lock_dir)
+        .ok()
+        .map(|metadata| describe_age(&metadata))
+        .unwrap_or_else(|| "modification time unavailable".into());
     Some(format!(
-        "; lock directory {lock_dir:?} exists; use rmdir only after confirming no process is using the database on any node"
+        "; SQLite dotlock directory {lock_dir:?} exists ({age}); identify and stop every database user on every node, then retry. Remove it with rmdir only after confirming all nodes are stopped and the directory is abandoned; never delete it automatically"
     ))
+}
+
+fn describe_age(metadata: &fs::Metadata) -> String {
+    match metadata.modified() {
+        Ok(modified) => match SystemTime::now().duration_since(modified) {
+            Ok(age) => format!("modified {modified:?}, {age:?} old"),
+            Err(_) => format!("modified {modified:?}, timestamp is in the future"),
+        },
+        Err(_) => "modification time unavailable".into(),
+    }
 }
 
 pub(crate) fn sqlite_fault(
@@ -231,13 +255,10 @@ mod tests {
         assert!(
             error
                 .message
-                .contains(&format!("lock directory {lock:?} exists"))
+                .contains(&format!("SQLite dotlock directory {lock:?} exists"))
         );
-        assert!(
-            error
-                .message
-                .contains("no process is using the database on any node")
-        );
+        assert!(error.message.contains("every database user on every node"));
+        assert!(error.message.contains("old"));
         assert!(lock.is_dir());
         Ok(())
     }

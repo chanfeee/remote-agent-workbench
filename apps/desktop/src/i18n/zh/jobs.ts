@@ -1,5 +1,6 @@
 export const jobs = {
   Jobs: '任务',
+  'Open Jobs': '打开任务',
   'Background Jobs': '后台任务',
   'Close background jobs': '关闭后台任务面板',
   State: '状态',
@@ -7,6 +8,8 @@ export const jobs = {
   'The server reached its output storage limit for this job.': '服务器上此任务的输出已达存储上限。',
   'Job output': '任务输出',
   'Background Jobs, {count} running': '后台任务，{count} 项正在运行',
+  'Showing jobs for {session}': '正在显示会话“{session}”的任务',
+  'Show all jobs': '显示全部任务',
   'Select a server to view background jobs': '选择服务器以查看后台任务',
   'Loading jobs…': '正在加载任务…',
   'No background jobs.': '没有后台任务。',
