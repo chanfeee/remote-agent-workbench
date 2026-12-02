@@ -5,6 +5,7 @@ import { call } from '../../src/bridge/client';
 import type { SessionAction } from '../../src/bridge/session';
 import { defaultAppPreferences } from '../../src/bridge/preferences';
 import type { ConfigReport, ToolItem } from '../../src/bridge/types';
+import { Conversation } from '../../src/chat/Conversation';
 import { SettingsMenu, type SettingsMenuName } from '../../src/chat/composer/SettingsMenu';
 import type { ComposerState } from '../../src/chat/composer/model';
 import { Questions } from '../../src/chat/Questions';
@@ -154,52 +155,53 @@ it('keeps collaboration activity, wait feedback and child results distinct in bo
     changes: [],
     ...item,
   });
+  const items = [
+    tool({}),
+    tool({ id: 'done', status: 'completed', output_source: source }),
+    tool({
+      id: 'unmatched',
+      title: 'Subagent · /root/helper',
+      status: 'completed',
+      output_source: { ...source, item: 'unmatched-native-completion' },
+    }),
+    tool({
+      id: 'wait',
+      kind: 'subagentWait',
+      title: 'Wait for subagents',
+      status: 'completed',
+      output: 'This wait returned without an attached result.',
+    }),
+  ];
   render(
-    <>
-      <ToolMessage tool={tool({})} onDiff={vi.fn()} report={vi.fn()} />
-      <ToolMessage
-        tool={tool({ id: 'done', status: 'completed', output_source: source })}
-        onDiff={vi.fn()}
-        report={vi.fn()}
-      />
-      <ToolMessage
-        tool={tool({
-          id: 'unmatched',
-          title: 'Subagent · /root/helper',
-          status: 'completed',
-          output_source: { ...source, item: 'unmatched-native-completion' },
-        })}
-        onDiff={vi.fn()}
-        report={vi.fn()}
-      />
-      <ToolMessage
-        tool={tool({
-          id: 'wait',
-          kind: 'subagentWait',
-          title: 'Wait for subagents',
-          status: 'completed',
-          output: 'This wait returned without an attached result.',
-        })}
-        onDiff={vi.fn()}
-        report={vi.fn()}
-      />
-    </>,
+    <Conversation
+      messages={items.map((tool) => ({ id: tool.id, role: 'assistant', turn: 'root', text: '', tool }))}
+      turns={{}}
+      onDiff={vi.fn()}
+      report={vi.fn()}
+    />,
   );
 
+  const activity = page.getByRole('button', { name: '4 subagent steps' });
+  await expect.element(activity).toHaveAttribute('aria-expanded', 'false');
+  await activity.click();
   await expect.element(page.getByText('Started', { exact: true })).toBeVisible();
   await expect.element(page.getByRole('button', { name: 'Wait for subagents Wait ended' })).toBeVisible();
   expect(invoke).not.toHaveBeenCalled();
   await page.getByRole('button', { name: 'Subagent · /root/reviewer Done' }).click();
+  expect(invoke).not.toHaveBeenCalled();
+  await page.getByRole('button', { name: 'View output' }).click();
   await expect.element(page.getByText('Child-only summary')).toBeVisible();
   expect(invoke).toHaveBeenCalledExactlyOnceWith('session_tool_output', { id: 'parent', source, offset: 0 });
 
   acceptPreferences({ ...defaultAppPreferences, language: 'zh-CN', revision: ++revision });
+  await expect.element(page.getByRole('button', { name: '4 个子代理步骤' })).toHaveAttribute('aria-expanded', 'true');
   await expect.element(page.getByRole('button', { name: '子代理 · /root/reviewer 已完成' })).toBeVisible();
   const wait = page.getByRole('button', { name: '等待子代理 等待已结束' });
   await wait.click();
   await expect.element(page.getByText('本次等待返回时未附带结果。', { exact: true })).toBeVisible();
   await expect.element(page.getByText('Child-only summary')).toBeVisible();
   await page.getByRole('button', { name: '子代理 · /root/helper 已完成' }).click();
+  await page.getByRole('button', { name: '查看输出' }).click();
   await expect.element(page.getByText('这条活动暂无可查看的子代理结果。')).toBeVisible();
 });
 

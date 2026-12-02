@@ -32,11 +32,10 @@ export async function shellCommandDiffs(invoke: Invoke, workspace: string): Prom
   const pythonFile = await linkFor('computed-42.txt');
   await expect(shellFile).toBeDisplayed();
   await expect(pythonFile).toBeDisplayed();
-  const command = $('.tool[data-kind="commandExecution"]');
-  await expect(command.$$('.diff-link')).toBeElementsArrayOfSize(2);
-  await expect(command.$('.tool-heading')).toHaveAttribute('aria-expanded', 'false');
-  await expect(command.$('.tool-changes')).toBeDisplayed();
-  const changes = command.$('.tool-changes');
+  const activity = $('.command-group:has(.tool-change-pills)');
+  await expect(activity.$$('.diff-link')).toBeElementsArrayOfSize(2);
+  await expect(activity.$('.tool-heading')).toHaveAttribute('aria-expanded', 'false');
+  const changes = activity.$('.tool-changes');
   await expect(changes.$('small')).toHaveText('Workspace changes during command');
 
   const openDiff = async (path: string, expected: string) => {

@@ -39,6 +39,8 @@ export const MessageView = memo(function MessageView({
   const { t } = useI18n();
   if (message.role === 'user' && message.clientId?.startsWith('question:'))
     return <QuestionResult text={message.text} />;
+  if (message.delivery === 'async' && message.questions?.length)
+    return <AsyncQuestions message={message} reply={questionReply} onAnswer={onAnswer} />;
   if (message.tool)
     return (
       <ToolMessage
@@ -50,8 +52,6 @@ export const MessageView = memo(function MessageView({
       />
     );
   if (editor) return <article className="message user editing-message">{editor}</article>;
-  if (message.delivery === 'async' && message.questions?.length)
-    return <AsyncQuestions message={message} reply={questionReply} onAnswer={onAnswer} />;
   return (
     <article data-message-id={message.id} className={`message ${message.role} ${message.plan ? 'plan-card' : ''}`}>
       <div className="message-body">

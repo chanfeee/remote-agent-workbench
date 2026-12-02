@@ -135,7 +135,8 @@ it('expands once with click or keyboard and keeps the original details during li
   render(<Fixture />);
   let group = page.getByRole('button', { name: '1 command Running' });
   await expect.element(group).toHaveAttribute('aria-expanded', 'false');
-  await expect.element(page.getByText('printf hello', { exact: true })).not.toBeInTheDocument();
+  await expect.element(group).toHaveAccessibleDescription('Running printf hello');
+  expect(document.querySelector('[data-tool-id="command"]')).toBeNull();
   await group.click();
   await expect.element(page.getByText('printf hello', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Stream output' }).click();
@@ -166,10 +167,8 @@ it('expands once with click or keyboard and keeps the original details during li
   await userEvent.keyboard(' ');
   await expect.element(group).toHaveAttribute('aria-expanded', 'false');
   await expect.element(page.getByText('failure output', { exact: true })).not.toBeInTheDocument();
-  const links = page.getByRole('button', { name: 'same.txt', exact: true });
-  await links.nth(0).click();
-  await links.nth(1).click();
-  expect(onDiff.mock.calls).toEqual([[{ ...patch, source: 'command' }], [{ ...secondPatch, source: 'command' }]]);
+  await page.getByRole('button', { name: 'same.txt', exact: true }).click();
+  expect(onDiff).toHaveBeenCalledExactlyOnceWith({ ...secondPatch, source: 'command' });
   (group.element() as HTMLButtonElement).focus();
   await userEvent.keyboard('{Enter}');
   await expect.element(group).toHaveAttribute('aria-expanded', 'true');

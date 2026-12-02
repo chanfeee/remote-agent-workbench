@@ -1,10 +1,11 @@
-import { translate, useI18n, type Message } from '../i18n';
+import { translate, useI18n, type Locale, type Message } from '../i18n';
 import { Bot, Brain, ChevronRight, FileDiff, FileText, Globe, Plug, Terminal, Wrench } from 'lucide-react';
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
 import { linkKind } from '../files/links';
 import type { FileChange } from '../files/useFiles';
+import { issueLabels, toolChanges } from './activitySummary';
 import { ToolOutput } from './ToolOutput';
 import { isRunningMcpTool, isWorkspaceRead } from './toolState';
 import './ToolMessage.css';
@@ -21,14 +22,23 @@ const kinds = {
   subagentWait: { icon: Bot, title: 'Wait for subagents' },
   reasoning: { icon: Brain, title: 'Reasoning summary' },
 } as const;
+const toolKind = (kind: string) =>
+  kinds[kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
+const namedTool = (tool: ToolItem) => (tool.title.trim() && tool.title !== tool.kind ? tool.title : '');
+
+export function toolLabel(tool: ToolItem, locale: Locale) {
+  if (isWorkspaceRead(tool)) return translate(locale, 'Read workspace file');
+  const activityPrefix = 'Subagent · ';
+  if (tool.kind === 'subAgentActivity' && tool.title.startsWith(activityPrefix)) {
+    return `${translate(locale, 'Subagent')} · ${tool.title.slice(activityPrefix.length)}`;
+  }
+  return translate(locale, namedTool(tool) || toolKind(tool.kind).title);
+}
+
 const statuses: Partial<Record<string, Message>> = {
   inProgress: 'Running',
   completed: 'Done',
-  failed: 'Failed',
-  declined: 'Declined',
-  cancelled: 'Cancelled',
-  canceled: 'Cancelled',
-  interrupted: 'Interrupted',
+  ...issueLabels,
   pending: 'Waiting',
   started: 'Started',
   interacted: 'Interacted',
@@ -57,7 +67,7 @@ export const ToolMessage = memo(function ToolMessage({
   const [outputSelected, setOutputSelected] = useState(() => Boolean(tool.output_source) && !requestArchivedOutput);
   const outputOnRequest = Boolean(tool.output_source) && requestArchivedOutput;
   const outputId = outputOnRequest ? `${id}-output` : undefined;
-  const kind = kinds[tool.kind as keyof typeof kinds] ?? { icon: Wrench, title: 'Tool activity' as const };
+  const kind = toolKind(tool.kind);
   const command = tool.kind === 'commandExecution';
   const reads = command && tool.changes.length === 0 ? tool.read_files : undefined;
   const readTitle =
@@ -66,23 +76,17 @@ export const ToolMessage = memo(function ToolMessage({
       : reads?.length
         ? t('Read {count} files', { count: reads.length })
         : '';
-  const activityPrefix = 'Subagent · ';
-  const namedTool = tool.title.trim() && tool.title !== tool.kind ? tool.title : '';
-  const input = tool.input || (inline && command && namedTool !== kind.title ? namedTool : '');
-  let title = readTitle || (namedTool ? translate(locale, namedTool) : t(kind.title));
+  const name = namedTool(tool);
+  const input = tool.input || (inline && command && name !== kind.title ? name : '');
+  let title = readTitle || toolLabel(tool, locale);
   if (inline && command && !readTitle) {
     title = t('Command');
   } else if (inline && tool.kind === 'webSearch' && tool.input && tool.title.startsWith('Search the web · ')) {
     title = t(kind.title);
-  } else if (inline && isWorkspaceRead(tool)) {
-    title = t('Read workspace file');
-  }
-  if (tool.kind === 'subAgentActivity' && tool.title.startsWith(activityPrefix)) {
-    title = `${t('Subagent')} · ${tool.title.slice(activityPrefix.length)}`;
   }
   const waitStatus: Partial<Record<string, Message>> = { inProgress: 'Waiting', completed: 'Wait ended' };
   const status = (tool.kind === 'subagentWait' ? waitStatus[tool.status] : undefined) ?? statuses[tool.status];
-  const Icon = readTitle ? FileText : kind.icon;
+  const Icon = readTitle || isWorkspaceRead(tool) ? FileText : kind.icon;
   const hasDetails = Boolean(
     input?.trim() ||
     tool.output.trim() ||
@@ -208,7 +212,7 @@ export const ToolMessage = memo(function ToolMessage({
           )}
         </div>
       )}
-      {!inline && !!tool.changes.length && <ToolChanges tool={tool} onDiff={onDiff} />}
+      {!!tool.changes.length && <ToolChanges changes={toolChanges(tool)} onDiff={onDiff} />}
     </div>
   );
 });
@@ -221,16 +225,28 @@ export function ToolProgress({ text }: { text: string }) {
   );
 }
 
-export function ToolChanges({ tool, onDiff }: { tool: ToolItem; onDiff: (change: FileChange) => void }) {
+export function ToolChanges({
+  changes,
+  onDiff,
+  pills = false,
+}: {
+  changes: readonly FileChange[];
+  onDiff: (change: FileChange) => void;
+  pills?: boolean;
+}) {
   const { t } = useI18n();
   return (
-    <div className="tool-changes" role="group" aria-label={t('File changes')}>
-      {tool.kind === 'commandExecution' && <small>{t('Workspace changes during command')}</small>}
-      {tool.changes.map((change) => {
-        const open = () => onDiff(tool.kind === 'commandExecution' ? { ...change, source: 'command' } : change);
+    <div
+      className={pills ? 'tool-changes tool-change-pills' : 'tool-changes'}
+      role="group"
+      aria-label={t('File changes')}
+    >
+      {changes.every((change) => change.source === 'command') && <small>{t('Workspace changes during command')}</small>}
+      {changes.map((change) => {
+        const open = () => onDiff(change);
         return (
           <RowMenu key={change.path} items={[{ label: t('View changes'), action: open }]}>
-            <button className="diff-link" onClick={open}>
+            <button className="diff-link" type="button" title={pills ? change.path : undefined} onClick={open}>
               <FileDiff size={14} aria-hidden="true" />
               <span>{change.path}</span>
             </button>

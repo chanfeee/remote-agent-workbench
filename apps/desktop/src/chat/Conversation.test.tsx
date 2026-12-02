@@ -2,6 +2,7 @@ import { Tooltip } from 'radix-ui';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { emptyTiming, type TurnState } from '../bridge/session';
+import type { ToolItem } from '../bridge/types';
 import { Conversation } from './Conversation';
 import type { Message } from './state';
 
@@ -124,4 +125,91 @@ it('folds restored tool activity by visible order and keeps legacy and current t
   expect(html).toContain('/review');
   expect(html).not.toContain('printf');
   expect(html).not.toContain('output-');
+});
+
+it('folds mixed work above the final answer and surfaces the failed step and latest diff while collapsed', () => {
+  const turn: TurnState = { id: 'turn', status: 'completed', timing: emptyTiming() };
+  const work = (id: string, kind: string, fields: Partial<ToolItem> = {}): Message => ({
+    id,
+    turn: turn.id,
+    role: 'assistant',
+    text: '',
+    tool: {
+      id,
+      kind,
+      title: id,
+      status: 'completed',
+      output: 'Details hidden while collapsed',
+      changes: [],
+      ...fields,
+    },
+  });
+  const html = renderToStaticMarkup(
+    <Tooltip.Provider>
+      <Conversation
+        messages={[
+          work('command', 'commandExecution', { changes: [{ path: 'main.rs', diff: 'Earlier diff' }] }),
+          work('read', 'mcpToolCall', { title: 'raw_agent_workspace · read_workspace_file' }),
+          work('reasoning', 'reasoning'),
+          work('mcp', 'mcpToolCall', { title: 'docs · search', status: 'failed' }),
+          work('edit', 'fileChange', { changes: [{ path: 'main.rs', diff: 'Latest diff' }] }),
+          work('subagent', 'collabAgentToolCall', { title: 'Ask reviewer', status: 'inProgress' }),
+          {
+            id: 'answer',
+            turn: turn.id,
+            role: 'assistant',
+            phase: 'final_answer',
+            text: '**Final conclusion**',
+            complete: true,
+          },
+        ]}
+        turns={{ [turn.id]: turn }}
+        onDiff={() => {}}
+        report={() => {}}
+      />
+    </Tooltip.Provider>,
+  );
+
+  expect(html.match(/class="tool command-group"/g)).toHaveLength(1);
+  expect(html).toContain('1 command · 1 file read · 1 edit · 1 tool call · 1 subagent step · 1 reasoning step');
+  expect(html).toContain('title="docs · search"');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).not.toContain('data-tool-id');
+  expect(html).not.toContain('Details hidden while collapsed');
+  expect(html).not.toContain('Ask reviewer');
+  expect(html).toContain('data-settled="true"');
+  expect(html.match(/class="diff-link"/g)).toHaveLength(1);
+  expect(html).toContain('<span>main.rs</span>');
+  expect(html).toContain('<strong>Final conclusion</strong>');
+  expect(html.indexOf('main.rs')).toBeLessThan(html.indexOf('Final conclusion'));
+});
+
+it('keeps a pending async prompt visible between activity cards', () => {
+  const step = (id: string): Message => ({
+    id,
+    turn: 'turn',
+    role: 'assistant',
+    text: '',
+    tool: { id, kind: 'reasoning', title: 'Reasoning summary', status: 'completed', output: '', changes: [] },
+  });
+  const html = renderToStaticMarkup(
+    <Conversation
+      messages={[
+        step('first'),
+        {
+          ...step('prompt'),
+          delivery: 'async',
+          questions: [{ title: 'Choose a scope', options: ['All files'] }],
+        },
+        step('last'),
+      ]}
+      turns={{}}
+      onAnswer={async () => {}}
+      onDiff={() => {}}
+      report={() => {}}
+    />,
+  );
+  expect(html.match(/class="tool command-group"/g)).toHaveLength(2);
+  expect(html).toContain('Your input is needed');
+  expect(html).toContain('Choose a scope');
 });

@@ -6,9 +6,10 @@ import { call, openLink } from '../../src/bridge/client';
 import { emptyTiming, type SessionAction } from '../../src/bridge/session';
 import type { SessionSnapshot, ToolItem } from '../../src/bridge/types';
 import { Chat } from '../../src/chat/Chat';
+import { Conversation } from '../../src/chat/Conversation';
 import { ConversationLoading } from '../../src/chat/ConversationLoading';
 import { Questions } from '../../src/chat/Questions';
-import { initialChat, type ChatState, type ChatUpdate } from '../../src/chat/state';
+import { initialChat, type ChatState, type ChatUpdate, type Message } from '../../src/chat/state';
 import { ToolMessage } from '../../src/chat/ToolMessage';
 import { render } from './render';
 import '../../src/styles/chat.css';
@@ -343,4 +344,106 @@ it('opens the mocked MCP authorization URL and submits the user acknowledgement'
     request: 'mcp-auth',
     answer: { action: 'accept', values: {} },
   });
+});
+
+it('keeps mixed work compact and preserves disclosure through live updates and restored history', async () => {
+  const turn = 'mixed';
+  const change = { path: 'src/main.rs', diff: 'Latest edit' };
+  const archived = { session: 'session', turn, item: 'command', cursor: null };
+  const step = (id: string, kind: string, fields: Partial<ToolItem> = {}): Message => ({
+    id,
+    turn,
+    role: 'assistant',
+    text: '',
+    tool: { id, kind, title: id, status: 'completed', output: '', changes: [], ...fields },
+  });
+  const initial = [
+    step('command', 'commandExecution', { title: 'printf hello', output_source: archived }),
+    step('reasoning', 'reasoning', {
+      title: 'Reasoning summary',
+      output_source: { ...archived, item: 'reasoning' },
+    }),
+    step('mcp', 'mcpToolCall', { title: 'docs · search', status: 'inProgress' }),
+    step('edit', 'fileChange', { changes: [change] }),
+    step('reviewer', 'subAgentActivity', {
+      title: 'Subagent · /root/reviewer',
+      input: 'Review the fixture',
+      status: 'started',
+    }),
+  ];
+  const read = step('read', 'commandExecution', { read_files: [{ name: 'main.rs', path: '/project/src/main.rs' }] });
+  const onDiff = vi.fn();
+  const onOpenFile = vi.fn(noop);
+  invoke.mockResolvedValue({ text: 'Command result', next_offset: null });
+
+  function Fixture() {
+    const [messages, setMessages] = useState(initial);
+    return (
+      <>
+        <button onClick={() => setMessages([read, ...messages])}>Prepend history</button>
+        <button
+          onClick={() =>
+            setMessages([
+              ...messages.map((message) =>
+                message.id === 'mcp'
+                  ? step('mcp', 'mcpToolCall', { title: 'docs · search', status: 'failed' })
+                  : message,
+              ),
+              step('next', 'dynamicToolCall', { title: 'fixture · next' }),
+            ])
+          }
+        >
+          Append step
+        </button>
+        <Conversation
+          messages={messages}
+          turns={{}}
+          activeTurn={turn}
+          mcpProgress={new Map([['mcp', 'Searching documents']])}
+          onDiff={onDiff}
+          onOpenFile={onOpenFile}
+          report={vi.fn()}
+        />
+      </>
+    );
+  }
+  render(<Fixture />);
+  const group = page.getByRole('button', { name: /^1 command.*1 tool call.*Running/ });
+  await expect.element(group).toHaveAttribute('aria-expanded', 'false');
+  await expect.element(group).toHaveAccessibleDescription('Running docs · search');
+  await expect.element(page.getByRole('status')).toHaveTextContent('Searching documents');
+  await page.getByRole('button', { name: change.path }).click();
+  expect(onDiff).toHaveBeenCalledExactlyOnceWith(change);
+  expect(invoke).not.toHaveBeenCalled();
+
+  await group.click();
+  await page.getByRole('button', { name: 'Prepend history' }).click();
+  await expect.element(group).toHaveAttribute('aria-expanded', 'true');
+  await page.getByRole('link', { name: '/project/src/main.rs' }).click();
+  expect(onOpenFile).toHaveBeenCalledExactlyOnceWith('/project/src/main.rs');
+  const items = document.querySelectorAll('.command-group-items [data-tool-id]');
+  expect([...items].map((item) => item.getAttribute('data-tool-id'))).toEqual([
+    'read',
+    'command',
+    'reasoning',
+    'mcp',
+    'edit',
+    'reviewer',
+  ]);
+  expect([...items].every((item) => item.getAttribute('data-tool-id') === item.getAttribute('data-message-id'))).toBe(
+    true,
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  await page.getByRole('button', { name: 'View output' }).click();
+  await expect.element(page.getByText('Command result', { exact: true })).toBeVisible();
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('session_tool_output', { id: 'session', source: archived, offset: 0 });
+
+  await group.click();
+  await page.getByRole('button', { name: 'Append step' }).click();
+  const failed = page.getByRole('button', { name: /^1 command.*1 file read.*2 tool calls.*Failed/ });
+  await expect.element(failed).toHaveAttribute('aria-expanded', 'false');
+  await expect.element(failed).toHaveAccessibleDescription('Failed docs · search');
+  await expect.element(page.getByText('Searching documents', { exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole('button', { name: change.path })).toBeVisible();
+  await expect.element(page.getByText('Command result', { exact: true })).not.toBeInTheDocument();
 });

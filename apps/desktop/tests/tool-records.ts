@@ -7,15 +7,16 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
   await browser.setWindowSize(1440, 900);
   await $('button=Fixture tools').click();
   await historicalOutput();
+  const activity = $('.command-group > .tool-heading');
   const row = (id: string) => $(`[data-tool-id="${id}"]`);
   await expect(row('empty').$('.tool-title')).toHaveText('Reasoning summary');
   await expect(row('empty').$('button')).not.toExist();
   await expect(row('empty').$('.tool-chevron')).not.toExist();
   const rightEdges = await browser.execute(() =>
-    [...document.querySelectorAll('.tool-status')].map((e) => e.getBoundingClientRect().right),
+    [...document.querySelectorAll('.command-group-items .tool-status')].map((e) => e.getBoundingClientRect().right),
   );
   expect(Math.max(...rightEdges) - Math.min(...rightEdges)).toBeLessThanOrEqual(1);
-  for (const id of ['search', 'mcp', 'reasoning']) {
+  for (const id of ['mcp', 'reasoning']) {
     const heading = row(id).$('.tool-heading');
     await expect(heading).toHaveAttribute('aria-expanded', 'false');
     await heading.click();
@@ -26,17 +27,15 @@ export async function toolRecords(setTheme: (theme: 'light' | 'dark') => Promise
     await heading.click();
     await expect(row(id).$('.tool-details')).not.toExist();
   }
-  const command = row('command').$('.tool-heading');
-  await command.click();
   await $('button=Finish tool output').click();
-  await expect(command).toHaveAttribute('aria-expanded', 'true');
+  await expect(activity).toHaveAttribute('aria-expanded', 'true');
   await expect(row('command')).toHaveText(expect.stringContaining('Finished successfully.'));
   await expect(row('command')).toHaveText(expect.stringContaining('Exit code: 0'));
   await expect(row('command').$('.tool-status')).toHaveText('Done');
   await edgeScrollbar('[data-tool-id="command"] section:last-child pre', 'y');
-  await command.click();
+  await activity.click();
   await sidebarDiff(setTheme);
-  await row('search').$('.tool-heading').click();
+  await activity.click();
   // Observe the existing external-link IPC boundary without launching a browser.
   await browser.execute(() => {
     const original = window.fetch;
@@ -97,7 +96,7 @@ async function sidebarDiff(setTheme: (theme: 'light' | 'dark') => Promise<unknow
   }
   await $('button.diff-link=src/other.rs').click();
   await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('other.rs'));
-  await contextAt('[data-tool-id="patch"] .diff-link');
+  await contextAt('.tool-change-pills .diff-link');
   await expect($('[role="menuitem"]=Open in New Window')).not.toExist();
   await $('[role="menuitem"]=View changes').click();
   await expect(sidebar.$('.diff-heading')).toHaveText(expect.stringContaining('main.rs'));
@@ -151,7 +150,10 @@ async function historicalOutput() {
   const row = $('[data-tool-id="history-output"]');
   try {
     expect(await offsets()).toEqual([]);
+    await $('.command-group > .tool-heading').click();
     await row.$('.tool-heading').click();
+    expect(await offsets()).toEqual([]);
+    await row.$('button=View output').click();
     await expect(row.$('[role="status"]')).toHaveText('Loading output…');
     await expect(row.$('pre')).toHaveText('第一段🙂\n'.repeat(80).trim());
     await $('button=Repage tool output').click();
@@ -178,11 +180,11 @@ async function historicalOutput() {
     await row.$('.tool-heading').click();
     const reasoning = $('[data-tool-id="history-reasoning"]');
     await reasoning.$('.tool-heading').click();
+    await reasoning.$('button=View output').click();
     await expect(reasoning.$('strong')).toHaveText('Reasoning');
     expect(await offsets()).toEqual([0, 100, 100, 0, 0]);
     await browser.execute(() => {
-      const view = document.querySelector<HTMLElement>('[aria-label="Tool records"]')!;
-      view.scrollTop = view.scrollHeight;
+      document.querySelector('[data-tool-id="history-reasoning"] .tool-reasoning')!.scrollIntoView({ block: 'end' });
     });
     await expect(reasoning.$('.tool-reasoning')).toHaveText(expect.stringContaining('完整结果'));
     expect(await offsets()).toEqual([0, 100, 100, 0, 0, 100]);

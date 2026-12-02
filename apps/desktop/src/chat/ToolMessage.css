@@ -140,8 +140,77 @@ button.tool-heading:hover {
   color: var(--text);
 }
 
+.command-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.command-group[data-settled]:not(:has(> .tool-heading[aria-expanded='true'])) {
+  border-color: transparent;
+}
+.command-group > .tool-heading .tool-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.command-group-preview {
+  margin: 0 8px 5px 29px;
+}
+.command-preview {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.5;
+}
+.command-preview[data-status]:not([data-status='inProgress']) > span:first-child {
+  color: var(--danger);
+}
+.tool-change-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 29px;
+}
+.tool-change-pills small {
+  flex-basis: 100%;
+}
+.tool-change-pills > [data-context-menu] {
+  min-width: 0;
+  max-width: 100%;
+}
+.tool-change-pills .diff-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.tool-change-pills .diff-link:hover {
+  background: var(--hover);
+}
+.tool-change-pills .diff-link span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .command-group-items {
-  padding-inline-start: 14px;
+  margin: 0 8px 7px 14px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--border);
+}
+.command-group-items > .tool > .tool-heading {
+  position: relative;
+}
+.command-group-items > .tool > .tool-heading::before {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: -9px;
+  width: 9px;
+  border-block-start: 1px solid var(--border);
+  content: '';
 }
 .command-group-status {
   display: flex;

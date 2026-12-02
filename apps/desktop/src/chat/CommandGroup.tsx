@@ -1,30 +1,16 @@
-import { ChevronRight, Terminal } from 'lucide-react';
+import { ChevronRight, ListTree } from 'lucide-react';
 import { memo, useId } from 'react';
 import type { ToolItem } from '../bridge/types';
 import type { FileChange } from '../files/useFiles';
 import { useI18n } from '../i18n';
-import { ToolChanges, ToolMessage, ToolProgress } from './ToolMessage';
+import { activityTitle, issueLabels, latestChanges, sameActivityCounts, type ActivitySummary } from './activitySummary';
+import { toolLabel, ToolChanges, ToolMessage, ToolProgress } from './ToolMessage';
 import { isWorkspaceRead } from './toolState';
-
-export function commandActivity(tool: ToolItem | undefined) {
-  if (!tool) return;
-  if (tool.kind === 'commandExecution') {
-    if (tool.changes.length) return 'command';
-    if (tool.read_files?.length) return 'read';
-    return 'command';
-  }
-  if (tool.kind === 'webSearch') return 'web';
-  if (isWorkspaceRead(tool)) return 'read';
-}
-
-export type CommandActivity = NonNullable<ReturnType<typeof commandActivity>>;
 
 type CommandGroupProps = {
   tools: ToolItem[];
-  changes?: ToolItem[];
-  runningMcpTools?: ToolItem[];
-  counts: Record<CommandActivity, number>;
-  statuses: ReadonlySet<string>;
+  summary: ActivitySummary;
+  settled: boolean;
   mcpProgress?: ReadonlyMap<string, string>;
   turn: string | null;
   anchor: string;
@@ -40,11 +26,18 @@ function sameItems<T>(a?: readonly T[], b?: readonly T[]) {
   return a === b || (a?.length === b?.length && !!a?.every((item, index) => item === b?.[index]));
 }
 
+function sameOperation(a?: ToolItem, b?: ToolItem) {
+  return a === b || (a?.kind === b?.kind && a?.title === b?.title && a?.status === b?.status);
+}
+
 function sameGroup(previous: CommandGroupProps, next: CommandGroupProps) {
   // A collapsed group depends on its summary, actionable files and live progress.
   // Its command output only matters if the user has opened it.
+  const a = previous.summary;
+  const b = next.summary;
   return (
     previous.expanded === next.expanded &&
+    previous.settled === next.settled &&
     previous.turn === next.turn &&
     previous.anchor === next.anchor &&
     previous.onToggle === next.onToggle &&
@@ -52,24 +45,22 @@ function sameGroup(previous: CommandGroupProps, next: CommandGroupProps) {
     previous.onOpenFile === next.onOpenFile &&
     previous.report === next.report &&
     previous.mcpProgress === next.mcpProgress &&
-    previous.counts.command === next.counts.command &&
-    previous.counts.read === next.counts.read &&
-    previous.counts.web === next.counts.web &&
-    previous.statuses.size === next.statuses.size &&
-    [...previous.statuses].every((status) => next.statuses.has(status)) &&
+    sameActivityCounts(a.counts, b.counts) &&
+    a.statuses.size === b.statuses.size &&
+    [...a.statuses].every((status) => b.statuses.has(status)) &&
+    sameOperation(a.running, b.running) &&
+    sameOperation(a.issue, b.issue) &&
     sameItems(previous.choices, next.choices) &&
-    sameItems(previous.changes, next.changes) &&
-    sameItems(previous.runningMcpTools, next.runningMcpTools) &&
+    sameItems(a.changedTools, b.changedTools) &&
+    sameItems(a.runningMcpIds, b.runningMcpIds) &&
     (!next.expanded || sameItems(previous.tools, next.tools))
   );
 }
 
 export const CommandGroup = memo(function CommandGroup({
   tools,
-  changes,
-  runningMcpTools,
-  counts,
-  statuses,
+  summary,
+  settled,
   mcpProgress,
   turn,
   anchor,
@@ -80,16 +71,13 @@ export const CommandGroup = memo(function CommandGroup({
   onOpenFile,
   report,
 }: CommandGroupProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const content = useId();
-  const title = [
-    counts.command && (counts.command === 1 ? t('1 command') : t('{count} commands', { count: counts.command })),
-    counts.read && (counts.read === 1 ? t('1 file read') : t('{count} file reads', { count: counts.read })),
-    counts.web && (counts.web === 1 ? t('1 web action') : t('{count} web actions', { count: counts.web })),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const running = statuses.has('inProgress');
+  const preview = `${content}-preview`;
+  const { counts, statuses, changedTools, runningMcpIds, issue } = summary;
+  const title = activityTitle(counts, locale);
+  const running = settled ? undefined : summary.running;
+  const hasPreview = !expanded && Boolean(issue || running);
   const failed = statuses.has('failed');
   const interrupted = statuses.has('interrupted');
   const cancelled = statuses.has('cancelled') || statuses.has('canceled');
@@ -104,16 +92,17 @@ export const CommandGroup = memo(function CommandGroup({
     });
 
   return (
-    <div className="tool command-group">
+    <div className="tool command-group" data-settled={settled || undefined}>
       <button
         type="button"
         className="tool-heading"
         data-message-id={JSON.stringify(['commands', turn, anchor])}
         aria-expanded={expanded}
         aria-controls={content}
+        aria-describedby={hasPreview ? preview : undefined}
         onClick={() => onToggle(turn, anchor, !expanded, choices)}
       >
-        <Terminal size={14} aria-hidden="true" />
+        <ListTree size={14} aria-hidden="true" />
         <span className="tool-title" title={title}>
           {title}
         </span>
@@ -126,30 +115,51 @@ export const CommandGroup = memo(function CommandGroup({
         </span>
         <ChevronRight className="tool-chevron" size={13} aria-hidden="true" />
       </button>
+      {hasPreview && (
+        <div id={preview} className="command-group-preview">
+          {issue && (
+            <ActivityPreview
+              status={issue.status}
+              label={t(issueLabels[issue.status])}
+              operation={toolLabel(issue, locale)}
+            />
+          )}
+          {running && (
+            <ActivityPreview status="inProgress" label={t('Running')} operation={toolLabel(running, locale)} />
+          )}
+        </div>
+      )}
+      {!expanded &&
+        !settled &&
+        mcpProgress &&
+        runningMcpIds?.map((id) => {
+          const text = mcpProgress.get(id);
+          return text && <ToolProgress key={id} text={text} />;
+        })}
+      {!expanded && changedTools && <ToolChanges changes={latestChanges(changedTools)} onDiff={onDiff} pills />}
       <div id={content} className="command-group-items" hidden={!expanded}>
         {expanded &&
           tools.map((tool) => (
             <ToolMessage
               key={tool.id}
               tool={tool}
-              inline
+              inline={tool.kind === 'commandExecution' || tool.kind === 'webSearch' || isWorkspaceRead(tool)}
               requestArchivedOutput={requestArchivedOutput}
-              mcpProgress={mcpProgress?.get(tool.id)}
+              mcpProgress={settled ? undefined : mcpProgress?.get(tool.id)}
               onDiff={onDiff}
               onOpenFile={onOpenFile}
               report={report}
             />
           ))}
       </div>
-      {!expanded &&
-        mcpProgress &&
-        runningMcpTools?.map((tool) => {
-          const text = mcpProgress.get(tool.id);
-          return text && <ToolProgress key={tool.id} text={text} />;
-        })}
-      {changes?.map((tool) => (
-        <ToolChanges key={tool.id} tool={tool} onDiff={onDiff} />
-      ))}
     </div>
   );
 }, sameGroup);
+
+function ActivityPreview({ status, label, operation }: { status: string; label: string; operation: string }) {
+  return (
+    <div className="command-preview" data-status={status} title={operation}>
+      <span>{label}</span> <span aria-hidden="true">·</span> {operation}
+    </div>
+  );
+}

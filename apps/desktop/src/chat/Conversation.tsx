@@ -6,11 +6,11 @@ import type { ToolItem } from '../bridge/types';
 import type { FileChange } from '../files/useFiles';
 import { IconButton } from '../ui/controls';
 import { questionReplyId } from './AsyncQuestions';
-import { CommandGroup, commandActivity, type CommandActivity } from './CommandGroup';
+import { addActivity, commandActivity, type ActivitySummary, type CommandActivity } from './activitySummary';
+import { CommandGroup } from './CommandGroup';
 import { MessageView, type PlanChoice } from './MessageView';
 import type { Message } from './state';
 import { clockTime, duration, fullTime } from './time';
-import { isRunningMcpTool } from './toolState';
 
 type TurnGroup = {
   rows: TurnRow[];
@@ -23,10 +23,7 @@ type TurnGroup = {
 
 type ActivityRow = {
   tools: ToolItem[];
-  changes?: ToolItem[];
-  runningMcpTools?: ToolItem[];
-  counts: Record<CommandActivity, number>;
-  statuses: Set<string>;
+  summary: ActivitySummary;
 };
 type TurnRow = Message | ActivityRow;
 
@@ -40,17 +37,12 @@ function appendTurnRow(group: TurnGroup, message: Message, category: CommandActi
   if (!group.activity) {
     group.activity = {
       tools: [],
-      counts: { command: 0, read: 0, web: 0 },
-      statuses: new Set(),
+      summary: { counts: {}, statuses: new Set() },
     };
     group.rows.push(group.activity);
   }
-  const activity = group.activity;
-  activity.tools.push(tool);
-  if (tool.changes.length) (activity.changes ??= []).push(tool);
-  if (isRunningMcpTool(tool)) (activity.runningMcpTools ??= []).push(tool);
-  activity.statuses.add(tool.status);
-  activity.counts[category] += category === 'read' ? tool.read_files?.length || 1 : 1;
+  group.activity.tools.push(tool);
+  addActivity(group.activity.summary, tool, category);
 }
 
 function activityChoice(row: ActivityRow, choices: ReadonlyMap<string, boolean> | undefined) {
@@ -105,7 +97,7 @@ export const Conversation = memo(function Conversation({
   report: (error: unknown) => void;
 }) {
   // Anchor a manual choice to a tool so it survives appends and older history
-  // being loaded ahead of the first command in the same group.
+  // being loaded ahead of the first step in the same group.
   const [disclosures, setDisclosures] = useState<ReadonlyMap<string | null, ReadonlyMap<string, boolean>>>(new Map());
   const toggleCommands = useCallback(
     (turn: string | null, anchor: string, expanded: boolean, choices?: string[]) => {
@@ -133,14 +125,15 @@ export const Conversation = memo(function Conversation({
     for (const message of messages) {
       if (seenMessages.has(message)) continue;
       seenMessages.add(message);
-      const category = message.role === 'assistant' ? commandActivity(message.tool) : undefined;
+      const hasQuestions = message.delivery === 'async' && !!message.questions?.length;
+      const category = message.role === 'assistant' && !hasQuestions ? commandActivity(message.tool) : undefined;
       const id = message.turn || (category && legacyActivity) || `legacy:${message.id}`;
       legacyActivity = !message.turn && category ? id : undefined;
       if (message.turn) turnIds.add(id);
       const group: TurnGroup = groups.get(id) ?? { rows: [], legacy: !message.turn };
       appendTurnRow(group, message, category);
       groups.set(id, group);
-      if (message.delivery === 'async' && message.questions?.length) questions.add(questionReplyId(message.id));
+      if (hasQuestions) questions.add(questionReplyId(message.id));
       if (message.role === 'user') {
         group.firstUserId ??= message.id;
         if (message.clientId) {
@@ -174,8 +167,11 @@ export const Conversation = memo(function Conversation({
   }, [messages, turns]);
   return (
     <>
-      {groups.map(([id, { firstUserId, rows, answerText, legacy }]) => {
+      {groups.map(([id, { firstUserId, rows, answerText, hasFinalAnswer, legacy }]) => {
         const turn = turns[id];
+        const settled =
+          (turn?.timing.started_at != null && turn.timing.completed_at != null) ||
+          (turn?.status === 'completed' && !!hasFinalAnswer);
         // A legacy run may acquire an earlier item when old history is merged.
         // Use the selected tool as its section key as well as its disclosure key.
         const scope = legacy ? null : id;
@@ -195,10 +191,8 @@ export const Conversation = memo(function Conversation({
                     anchor={anchor}
                     choices={matchedChoices}
                     tools={message.tools}
-                    counts={message.counts}
-                    changes={message.changes}
-                    runningMcpTools={message.runningMcpTools}
-                    statuses={message.statuses}
+                    summary={message.summary}
+                    settled={settled}
                     mcpProgress={activeTurn === id ? mcpProgress : undefined}
                     expanded={expanded}
                     onToggle={toggleCommands}
