@@ -68,10 +68,7 @@
   min-height: 0;
   overflow: auto;
   position: relative;
-  font:
-    12px/1.65 SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 12px/1.65 var(--font-mono);
 }
 .change-hunk {
   display: flex;
@@ -114,6 +111,31 @@
 }
 .change-blank {
   background: var(--surface);
+}
+.change-window {
+  position: relative;
+  overflow-anchor: none;
+}
+.change-window section {
+  position: absolute;
+  inset-inline: 0;
+}
+.change-window .change-hunk {
+  height: var(--change-header-height);
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.change-window .change-row {
+  height: var(--change-row-height);
+}
+.change-window .change-row code {
+  white-space: pre;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+.change-window .change-row code::-webkit-scrollbar {
+  display: none;
 }
 .change-raw {
   margin: 0;

@@ -13,13 +13,13 @@ pub(super) async fn install(
     home: PathBuf,
     binding: SessionBinding,
     manifest: SyncedSessionManifest,
-    bytes: Vec<u8>,
+    staged: rollout::StagedRollout,
     receipt_path: &Path,
     backup_directory: Option<PathBuf>,
 ) -> Result<Session> {
     let metadata = manifest.clone();
     let rollback = tokio::task::spawn_blocking(move || {
-        rollout::import(&home, &metadata, &bytes, backup_directory.as_deref())
+        rollout::import(&home, &metadata, staged, backup_directory.as_deref())
     })
     .await
     .map_err(std::io::Error::other)??;

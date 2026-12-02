@@ -1,5 +1,6 @@
 :root {
   --status-bar-height: 26px;
+  --font-mono: SFMono-Regular, Menlo, 'Cascadia Mono', 'Consolas', monospace;
   color-scheme: light;
   --canvas: #fff;
   --sidebar: #f9f9f9;

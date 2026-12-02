@@ -13,7 +13,7 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, RwLock, TryLockError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -32,7 +32,7 @@ pub struct Service {
     files: std::sync::Mutex<crate::files::Files>,
     pub(crate) workspace_text_streams: Arc<Semaphore>,
     command_windows: Arc<crate::execution::WorkspaceWindows>,
-    session_sync: std::sync::Mutex<crate::session_sync::SessionSync>,
+    session_sync: RwLock<crate::session_sync::SessionSync>,
 }
 impl Service {
     pub async fn open(root: &Path) -> Result<Arc<Self>> {
@@ -173,17 +173,21 @@ impl Service {
                     .files
                     .lock()
                     .checked("FILE_SERVICE", "File service is unavailable.")?;
-                let mut sync = self
-                    .session_sync
-                    .lock()
-                    .checked("SESSION_SYNC", "session sync is unavailable")?;
-                let active_stages = files.has_active_stages();
-                let active_uploads = sync.has_active_uploads();
-                if active_stages || active_uploads {
-                    return Err(Fault::new(
+                let busy = || {
+                    Fault::new(
                         "SERVICE_UPDATE_BUSY",
                         "An upload or session sync is in progress. Retry shortly.",
-                    ));
+                    )
+                };
+                // Hold the exclusive update fence until shutdown is visible to new sync requests.
+                let sync = self.session_sync.try_write().map_err(|error| match error {
+                    TryLockError::WouldBlock => busy(),
+                    TryLockError::Poisoned(_) => {
+                        Fault::new("SESSION_SYNC", "session sync is unavailable")
+                    }
+                })?;
+                if files.has_active_stages() || sync.has_active_uploads()? {
+                    return Err(busy());
                 }
                 self.begin_shutdown();
                 Ok(json!({}))
@@ -212,13 +216,11 @@ impl Service {
                 let owner = call.profile.clone();
                 let request = call.request.clone();
                 tokio::task::spawn_blocking(move || {
-                    let mut sync = service
+                    let sync = service
                         .session_sync
-                        .lock()
+                        .read()
                         .checked("SESSION_SYNC", "session sync is unavailable")?;
-                    if matches!(request, Request::BeginSyncPush { .. }) {
-                        service.check_accepting_work()?;
-                    }
+                    service.check_accepting_work()?;
                     sync.dispatch(&owner, &request)
                 })
                 .await

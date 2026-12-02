@@ -315,8 +315,13 @@ fn cleanup_stale_stages(dir: &Dir) -> Result<()> {
         }
     }
     for name in stale {
-        dir.remove_file(name)
-            .checked("SYNC_IO", "cannot remove an abandoned staged session file")?;
+        match dir.remove_file(name) {
+            // Another session or service may have collected the same abandoned stage.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            result => {
+                result.checked("SYNC_IO", "cannot remove an abandoned staged session file")?
+            }
+        }
     }
     Ok(())
 }

@@ -122,7 +122,7 @@ fn push_list_and_chunked_pull_use_only_the_committed_files() -> TestResult {
     let saved = fixture.commit(upload)?;
     assert_eq!(saved.revision, 1);
     assert!(saved.synced_at > 0);
-    let mut other = SessionSync::default();
+    let other = SessionSync::default();
     for (workspace, expected) in [("/project", vec![saved.clone()]), ("/other", vec![])] {
         let result = other.dispatch(
             "another-installation",

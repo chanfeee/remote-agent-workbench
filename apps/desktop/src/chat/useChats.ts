@@ -26,23 +26,42 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
   const newThreads = useRef(new Set<string>());
   const invalidateHistory = useCallback(
     (id: string, mutating = false) => {
-      const epoch = (history.current.get(id)?.epoch ?? 0) + 1;
+      const epoch = ++requestId.current;
       history.current.set(id, { epoch, mutating });
       update(id, (chat) => (chat.historyLoading ? { ...chat, historyLoading: false } : chat));
       return epoch;
     },
     [update],
   );
+  const releaseClosed = useCallback(
+    (id: string) => {
+      history.current.delete(id);
+      traces.current.delete(id);
+      newThreads.current.delete(id);
+      // Keep the resume UI and unsent work while releasing the transcript and tool output.
+      update(id, (chat) => ({
+        ...initialChat(chat.session, chat.server, chat.settings, []),
+        closed: true,
+        environment: { status: 'closed' },
+        status: chat.status,
+        warning: chat.warning,
+        draft: chat.draft,
+        draftReferences: chat.draftReferences,
+        edit: chat.edit,
+      }));
+    },
+    [update],
+  );
   const loadHistory = useCallback(
     (id: string, cursor: string | null = null, active: () => boolean = () => true, refresh = false) => {
       const chat = store.get(id);
-      if (!chat || !active()) return Promise.resolve();
+      if (!chat || chat.closed || !active()) return Promise.resolve();
       let chain = history.current.get(id);
       if (chain?.mutating || (cursor !== null && cursor !== chat.nextCursor)) return Promise.resolve();
       const running = chain?.request;
       if (!refresh && running?.active() && (cursor !== null || cursor === running.cursor)) return running.task;
       if (cursor === null || !chain) {
-        chain = { epoch: (chain?.epoch ?? 0) + 1 };
+        chain = { epoch: ++requestId.current };
         history.current.set(id, chain);
       }
       const epoch = chain.epoch;
@@ -52,16 +71,17 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         return latest?.epoch === epoch && latest.request?.id === request;
       };
       update(id, (chat) => ({ ...chat, historyLoading: true, historyError: null }));
+      const sessionAtRequest = chat.session;
       // The open response establishes an empty first tail for a thread with no persisted binding.
       const tail =
         cursor === null && newThreads.current.delete(id)
-          ? Promise.resolve({ session: chat.session, turns: [], next_cursor: null })
+          ? Promise.resolve({ session: sessionAtRequest, turns: [], next_cursor: null })
           : call('session_history', { id, cursor });
       const task = tail
         .then((page) => {
           if (current() && active())
             update(id, (latest) => ({
-              ...mergeHistory(latest, page, cursor !== null, chat.session),
+              ...mergeHistory(latest, page, cursor !== null, sessionAtRequest),
               historyReady: cursor === null || latest.historyReady,
             }));
         })
@@ -87,7 +107,7 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
           event,
           (delivery) => {
             const id = delivery.session_id;
-            const wasClosed = store.get(id)?.closed;
+            if (store.get(id)?.closed) return;
             if (delivery.kind === 'session_batch') {
               store.receiveBatch(id, delivery.entries);
               const trace = traces.current.get(id);
@@ -118,18 +138,15 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
                 reduceBatch(applySnapshot({ ...chat, mcpProgress: new Map() }, delivery.snapshot), controls),
               );
             }
-            if (!wasClosed && store.get(id)?.closed) {
-              invalidateHistory(id);
-              traces.current.delete(id);
-            }
-            if (delivery.kind === 'session_checkpoint') void loadHistory(id, null, undefined, true).catch(report);
+            if (store.get(id)?.closed) releaseClosed(id);
+            else if (delivery.kind === 'session_checkpoint') void loadHistory(id, null, undefined, true).catch(report);
           },
           (position) => call('session_ack', position),
           (position) => call('session_stream_resync', position),
           report,
         );
       }),
-    [invalidateHistory, loadHistory, report, update, store, streams],
+    [loadHistory, releaseClosed, report, update, store, streams],
   );
   const register = useCallback(
     (opened: Extract<SessionOpened, { status: 'open' }>, server: string) => {
@@ -161,8 +178,9 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         };
       store.set(id, chat);
       streams.register(id, opened);
+      if (chat.closed) releaseClosed(id);
     },
-    [invalidateHistory, store, streams],
+    [invalidateHistory, releaseClosed, store, streams],
   );
   const action = useCallback(
     async (id: string, action: SessionAction, sendTrace?: TtftTrace) => {
@@ -311,15 +329,13 @@ export function useChats(report: (error: unknown) => void, ask: Ask) {
         await call('session_close', { id });
         if (streams.current(id) !== stream) return;
         streams.retire(id);
-        traces.current.delete(id);
-        invalidateHistory(id);
-        update(id, (chat) => ({ ...chat, closed: true, turn: null, questions: [], environment: { status: 'closed' } }));
+        releaseClosed(id);
       } finally {
         const chain = history.current.get(id);
         if (chain?.epoch === epoch) chain.mutating = false;
       }
     },
-    [invalidateHistory, streams, update],
+    [invalidateHistory, releaseClosed, streams],
   );
   const metadata = async (id: string, action: 'rename' | 'archive' | 'close', savedTitle = '') => {
     if (action === 'close') {

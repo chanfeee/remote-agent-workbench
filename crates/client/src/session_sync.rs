@@ -23,6 +23,10 @@ use remote_codex_protocol::{
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -113,11 +117,11 @@ impl SyncSession<'_> {
         }
         let home = self.home.clone();
         let thread = id.to_owned();
-        let bytes = tokio::task::spawn_blocking(move || {
+        let (file, size, sha256) = tokio::task::spawn_blocking(move || {
             let path = rollout::find(&home, &thread)?.ok_or(ClientError::Argument(
                 "session has no local rollout to push",
             ))?;
-            rollout::load(&path, &thread)
+            rollout::open_upload(&path, &thread)
         })
         .await
         .map_err(std::io::Error::other)??;
@@ -131,8 +135,8 @@ impl SyncSession<'_> {
             execution_mode: binding.execution_mode,
             codex_version: binding.codex_version,
             revision: 0,
-            rollout_sha256: format!("{:x}", Sha256::digest(&bytes)),
-            rollout_bytes: bytes.len() as u64,
+            rollout_sha256: sha256,
+            rollout_bytes: size,
             source_installation: self.store.installation_id().await?,
             synced_at: 0,
         };
@@ -166,24 +170,32 @@ impl SyncSession<'_> {
                 expected_revision: current.as_ref().map(|m| m.revision),
             })
             .await?;
-        for (index, chunk) in bytes.chunks(SYNC_CHUNK).enumerate() {
-            if let Err(error) = self
-                .call::<serde::de::IgnoredAny>(Request::WriteSyncChunk {
-                    token: token.clone(),
-                    offset: (index * SYNC_CHUNK) as u64,
-                    bytes: chunk.to_vec(),
-                })
-                .await
-            {
-                let _ = self
-                    .call::<serde::de::IgnoredAny>(Request::CancelSyncPush { token })
-                    .await;
-                return Err(error);
-            }
+        if let Err(error) = self.upload_chunks(File::from_std(file), size, &token).await {
+            let _ = self
+                .call::<serde::de::IgnoredAny>(Request::CancelSyncPush { token })
+                .await;
+            return Err(error);
         }
         let committed: SyncedSessionManifest = self.call(Request::CommitSyncPush { token }).await?;
         receipt::save(&receipt_path, &committed)?;
         Ok(committed)
+    }
+
+    async fn upload_chunks(&self, mut file: File, size: u64, token: &str) -> Result<()> {
+        let mut offset = 0;
+        while offset < size {
+            let mut bytes = vec![0; (size - offset).min(SYNC_CHUNK as u64) as usize];
+            file.read_exact(&mut bytes).await?;
+            let count = bytes.len() as u64;
+            self.call::<serde::de::IgnoredAny>(Request::WriteSyncChunk {
+                token: token.into(),
+                offset,
+                bytes,
+            })
+            .await?;
+            offset += count;
+        }
+        Ok(())
     }
 
     pub(crate) async fn pull(
@@ -202,7 +214,7 @@ impl SyncSession<'_> {
             Ok(_) | Err(ClientError::NotFound) => {}
             Err(error) => return Err(error),
         }
-        let mut chunk = self.read(id, 0, None).await?;
+        let chunk = self.read(id, 0, None).await?;
         let manifest = chunk.manifest.clone();
         if manifest.session_id != id
             || manifest.rollout_bytes == 0
@@ -238,22 +250,7 @@ impl SyncSession<'_> {
         .map_err(std::io::Error::other)??;
         let keep_backup = keep_local_backup(local_unpublished, conflict)?;
         let backup_directory = keep_backup.then(|| self.store.directory.clone());
-        let mut bytes = Vec::with_capacity(manifest.rollout_bytes as usize);
-        loop {
-            let remaining = manifest.rollout_bytes - bytes.len() as u64;
-            if chunk.manifest != manifest
-                || chunk.bytes.len() as u64 != remaining.min(SYNC_CHUNK as u64)
-            {
-                return Err(ClientError::RemoteResponse);
-            }
-            bytes.append(&mut chunk.bytes);
-            if bytes.len() as u64 == manifest.rollout_bytes {
-                break;
-            }
-            chunk = self
-                .read(id, bytes.len() as u64, Some(manifest.revision))
-                .await?;
-        }
+        let staged = self.download(&manifest, chunk).await?;
         let config = self.store.config_snapshot(&self.remote.server.id).await?;
         if sync_dir(&config.effective)? != self.dir {
             return Err(ClientError::RevisionConflict);
@@ -275,7 +272,7 @@ impl SyncSession<'_> {
                 home,
                 binding,
                 manifest,
-                bytes,
+                staged,
                 &receipt_path,
                 backup_directory,
             )
@@ -283,6 +280,39 @@ impl SyncSession<'_> {
         })
         .await
         .map_err(std::io::Error::other)?
+    }
+
+    async fn download(
+        &self,
+        manifest: &SyncedSessionManifest,
+        mut chunk: SyncChunk,
+    ) -> Result<rollout::StagedRollout> {
+        let file = tempfile::NamedTempFile::new_in(&self.home)?;
+        let mut output = File::from_std(file.reopen()?);
+        let mut hash = Sha256::new();
+        let mut offset = 0;
+        loop {
+            let remaining = manifest.rollout_bytes - offset;
+            if &chunk.manifest != manifest
+                || chunk.bytes.len() as u64 != remaining.min(SYNC_CHUNK as u64)
+            {
+                return Err(ClientError::RemoteResponse);
+            }
+            output.write_all(&chunk.bytes).await?;
+            hash.update(&chunk.bytes);
+            offset += chunk.bytes.len() as u64;
+            if offset == manifest.rollout_bytes {
+                break;
+            }
+            chunk = self
+                .read(&manifest.session_id, offset, Some(manifest.revision))
+                .await?;
+        }
+        output.flush().await?;
+        Ok(rollout::StagedRollout {
+            file,
+            sha256: format!("{:x}", hash.finalize()),
+        })
     }
 }
 

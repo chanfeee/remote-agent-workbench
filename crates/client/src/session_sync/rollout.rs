@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -95,20 +95,20 @@ fn header_id(reader: impl Read) -> Result<Option<String>> {
     }
 }
 
-pub(super) fn load(path: &Path, id: &str) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_SYNC_ROLLOUT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SYNC_ROLLOUT {
+pub(super) fn open_upload(path: &Path, id: &str) -> Result<(File, u64, String)> {
+    let mut file = File::open(path)?;
+    let (size, sha256) = digest((&mut file).take(MAX_SYNC_ROLLOUT + 1))?;
+    if size > MAX_SYNC_ROLLOUT {
         return Err(ClientError::Argument("session rollout exceeds 64 MiB"));
     }
-    if !matches_header(bytes.as_slice(), id)? {
+    file.rewind()?;
+    if !matches_header(&mut file, id)? {
         return Err(ClientError::Argument(
             "rollout metadata does not match the session id",
         ));
     }
-    Ok(bytes)
+    file.rewind()?;
+    Ok((file, size, sha256))
 }
 
 pub(super) fn matches_manifest(path: &Path, manifest: &SyncedSessionManifest) -> Result<bool> {
@@ -121,9 +121,13 @@ pub(super) fn matches_manifest(path: &Path, manifest: &SyncedSessionManifest) ->
 }
 
 pub(super) fn matches_sha256(path: &Path, expected_sha256: &str) -> Result<bool> {
+    Ok(digest(File::open(path)?)?.1 == expected_sha256)
+}
+
+fn digest(mut reader: impl Read) -> Result<(u64, String)> {
     let mut hash = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut hash)?;
-    Ok(format!("{:x}", hash.finalize()) == expected_sha256)
+    let size = io::copy(&mut reader, &mut hash)?;
+    Ok((size, format!("{:x}", hash.finalize())))
 }
 
 pub(super) fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<PathBuf> {
@@ -169,17 +173,24 @@ impl ImportRollback {
     }
 }
 
+pub(super) struct StagedRollout {
+    pub file: tempfile::NamedTempFile,
+    pub sha256: String,
+}
+
 pub(super) fn import(
     home: &Path,
     manifest: &SyncedSessionManifest,
-    bytes: &[u8],
+    mut download: StagedRollout,
     backup_directory: Option<&Path>,
 ) -> Result<ImportRollback> {
+    let file = download.file.as_file_mut();
+    file.rewind()?;
     if !valid_sync_session_id(&manifest.session_id)
         || manifest.rollout_bytes > MAX_SYNC_ROLLOUT
-        || bytes.len() as u64 != manifest.rollout_bytes
-        || format!("{:x}", Sha256::digest(bytes)) != manifest.rollout_sha256
-        || !matches_header(bytes, &manifest.session_id)?
+        || file.metadata()?.len() != manifest.rollout_bytes
+        || download.sha256 != manifest.rollout_sha256
+        || !matches_header(&mut *file, &manifest.session_id)?
     {
         return Err(ClientError::RemoteFault(
             "SYNC_INTEGRITY_MISMATCH".into(),
@@ -242,8 +253,10 @@ pub(super) fn import(
     } else {
         None
     };
+    // Stage publication on the destination filesystem, even for separately mounted session directories.
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(bytes)?;
+    file.rewind()?;
+    io::copy(file, staged.as_file_mut())?;
     staged.as_file().sync_all()?;
     if existing.as_ref() == Some(&destination) {
         staged.persist(&destination).map_err(|error| error.error)?;

@@ -11,15 +11,17 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom, Write},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+const MAX_ACTIVE_UPLOADS: usize = 16;
 const STAGE_TIMEOUT: Duration = Duration::from_secs(120);
 
-#[derive(Default)]
 pub(crate) struct SessionSync {
-    uploads: HashMap<String, Upload>,
+    uploads: Mutex<HashMap<String, Upload>>,
+    upload_slots: Arc<Semaphore>,
 }
 
 struct Upload {
@@ -31,21 +33,32 @@ struct Upload {
     expected: Option<u64>,
     written: u64,
     expires: Instant,
+    _slot: OwnedSemaphorePermit,
+}
+
+impl Default for SessionSync {
+    fn default() -> Self {
+        Self {
+            uploads: Mutex::default(),
+            upload_slots: Arc::new(Semaphore::new(MAX_ACTIVE_UPLOADS)),
+        }
+    }
 }
 
 impl SessionSync {
-    pub(crate) fn has_active_uploads(&mut self) -> bool {
-        self.prune_expired_uploads();
-        !self.uploads.is_empty()
+    pub(crate) fn has_active_uploads(&self) -> Result<bool> {
+        Ok(!self.uploads()?.is_empty())
     }
 
-    pub(crate) fn dispatch(&mut self, owner: &str, request: &Request) -> Result<Value> {
-        self.prune_expired_uploads();
+    pub(crate) fn dispatch(&self, owner: &str, request: &Request) -> Result<Value> {
         match request {
             Request::ListSyncedSessions {
                 sync_dir,
                 workspace,
-            } => list(&*disk::root(sync_dir.as_deref())?, workspace.as_deref()),
+            } => {
+                drop(self.uploads()?);
+                list(&*disk::root(sync_dir.as_deref())?, workspace.as_deref())
+            }
             Request::BeginSyncPush {
                 sync_dir,
                 manifest,
@@ -61,7 +74,11 @@ impl SessionSync {
                 offset,
                 bytes,
             } => {
-                self.upload(owner, token)?.write(*offset, bytes)?;
+                self.uploads()?
+                    .get_mut(token)
+                    .filter(|upload| upload.owner == owner)
+                    .ok_or_else(upload_not_found)?
+                    .write(*offset, bytes)?;
                 Ok(json!({}))
             }
             Request::CommitSyncPush { token } => encode(self.take_upload(owner, token)?.commit()?),
@@ -74,12 +91,15 @@ impl SessionSync {
                 session_id,
                 offset,
                 expected_revision,
-            } => encode(read(
-                sync_dir.as_deref(),
-                session_id,
-                *offset,
-                *expected_revision,
-            )?),
+            } => {
+                drop(self.uploads()?);
+                encode(read(
+                    sync_dir.as_deref(),
+                    session_id,
+                    *offset,
+                    *expected_revision,
+                )?)
+            }
             _ => Err(Fault::new(
                 "INVALID_REQUEST",
                 "expected a session sync request",
@@ -87,22 +107,30 @@ impl SessionSync {
         }
     }
 
-    fn prune_expired_uploads(&mut self) {
+    fn uploads(&self) -> Result<MutexGuard<'_, HashMap<String, Upload>>> {
+        let mut uploads = self
+            .uploads
+            .lock()
+            .checked("SESSION_SYNC", "session uploads are unavailable")?;
         let now = Instant::now();
-        self.uploads.retain(|_, upload| upload.expires > now);
+        uploads.retain(|_, upload| upload.expires > now);
+        Ok(uploads)
     }
 
     fn begin(
-        &mut self,
+        &self,
         owner: &str,
         root: Option<&str>,
         manifest: SyncedSessionManifest,
         expected: Option<u64>,
     ) -> Result<String> {
         validate(&manifest)?;
-        if self.uploads.len() >= 16 {
-            return Err(Fault::new("SYNC_BUSY", "too many active session uploads"));
-        }
+        drop(self.uploads()?);
+        let slot = self
+            .upload_slots
+            .clone()
+            .try_acquire_owned()
+            .checked("SYNC_BUSY", "too many active session uploads")?;
         let paths = disk::Paths::new(&manifest.session_id)?;
         let dir = disk::root(root)?;
         {
@@ -113,7 +141,7 @@ impl SessionSync {
         }
         let staged = disk::Stage::new(dir.clone())?;
         let token = uuid::Uuid::new_v4().to_string();
-        self.uploads.insert(
+        self.uploads()?.insert(
             token.clone(),
             Upload {
                 owner: owner.into(),
@@ -124,21 +152,21 @@ impl SessionSync {
                 expected,
                 written: 0,
                 expires: Instant::now() + STAGE_TIMEOUT,
+                _slot: slot,
             },
         );
         Ok(token)
     }
 
-    fn upload(&mut self, owner: &str, token: &str) -> Result<&mut Upload> {
-        self.uploads
-            .get_mut(token)
-            .filter(|upload| upload.owner == owner)
-            .ok_or_else(upload_not_found)
-    }
-
-    fn take_upload(&mut self, owner: &str, token: &str) -> Result<Upload> {
-        self.upload(owner, token)?;
-        self.uploads.remove(token).ok_or_else(upload_not_found)
+    fn take_upload(&self, owner: &str, token: &str) -> Result<Upload> {
+        let mut uploads = self.uploads()?;
+        if uploads
+            .get(token)
+            .is_some_and(|upload| upload.owner == owner)
+        {
+            return uploads.remove(token).ok_or_else(upload_not_found);
+        }
+        Err(upload_not_found())
     }
 }
 

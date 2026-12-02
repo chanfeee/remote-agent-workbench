@@ -1,4 +1,7 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { ChangeView } from './ChangeView';
 import { mapPatchRows, parseChanges } from './patch';
 
 function splitRows(hunk: ReturnType<typeof parseChanges>[number]) {
@@ -79,4 +82,17 @@ it('pairs interleaved changes by each side’s order and keeps the unified input
     ['same', 'same'],
     ['last', undefined],
   ]);
+  expect(mapPatchRows(hunk, true, (before, after, _, index) => [index, before?.text, after?.text], 1, 4)).toEqual([
+    [1, 'next', 'second'],
+    [2, undefined, 'third'],
+    [3, 'same', 'same'],
+  ]);
+});
+
+it('mounts only the first window of a large patch', () => {
+  const diff = '@@ -0,0 +1,1200 @@\n' + '+added\n'.repeat(1200);
+  const html = renderToStaticMarkup(createElement(ChangeView, { diff, source: 'git' }));
+  expect(html).toContain('data-after="1"');
+  expect(html).not.toContain('data-after="1200"');
+  expect(html.match(/class="change-row"/g)?.length).toBeLessThan(100);
 });

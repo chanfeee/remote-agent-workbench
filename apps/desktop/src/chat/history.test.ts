@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { call } from '../bridge/client';
-import type { Environment, HistoryPage, SessionSnapshot } from '../bridge/types';
+import type { Environment, HistoryPage, SessionOpened, SessionSnapshot } from '../bridge/types';
 import { mergeHistory } from './history';
 import { permissionLabel } from './permissions';
 import { initialChat } from './state';
@@ -72,6 +72,18 @@ function mountChats() {
   return controller!;
 }
 
+const opened: Extract<SessionOpened, { status: 'open' }> = {
+  status: 'open',
+  session,
+  settings,
+  models: [],
+  snapshot: snapshot({ status: 'ready' }),
+  stream_id: 'reopened',
+  epoch: '1',
+  checkpoint_seq: '0',
+  has_history: true,
+};
+
 it('keeps failed history local to its session and discards older requests after a refreshed tail', async () => {
   const chats = mountChats();
   const initial = initialChat(session, 'dev', settings, []);
@@ -132,6 +144,7 @@ it('keeps failed history local to its session and discards older requests after 
   const finishBeforeClose = finishOld;
   vi.mocked(call).mockResolvedValueOnce(undefined);
   await chats.close(session.id);
+  chats.register(opened, 'dev');
   vi.mocked(call).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -142,11 +155,39 @@ it('keeps failed history local to its session and discards older requests after 
   finishBeforeClose(page(['stale-before-close']));
   await replacement;
   expect(chats.store.get(session.id)?.historyLoading).toBe(true);
-  expect(chats.store.get(session.id)?.nextCursor).toBe('older');
+  expect(chats.store.get(session.id)?.nextCursor).toBeNull();
   finishOld(page(['reopened']));
   await reopened;
-  expect(chats.store.get(session.id)?.messages.map((m) => m.id)).toEqual(['new', 'reopened']);
+  expect(chats.store.get(session.id)?.messages.map((m) => m.id)).toEqual(['reopened']);
   expect(chats.store.get(session.id)?.historyLoading).toBe(false);
+  chats.store.dispose();
+});
+
+it('releases a closed chat transcript and reloads history on resume', async () => {
+  const chats = mountChats();
+  const full = mergeHistory(initialChat(session, 'dev', settings, []), page(['saved'], true));
+  chats.store.set(session.id, { ...full, draft: 'Unsent draft' });
+  expect(chats.store.get(session.id)?.messages).toHaveLength(1);
+  expect(chats.store.get(session.id)?.turns).toHaveProperty('turn');
+  vi.mocked(call).mockResolvedValueOnce(undefined);
+
+  await chats.close(session.id);
+  expect(chats.store.get(session.id)).toMatchObject({
+    closed: true,
+    messages: [],
+    draft: 'Unsent draft',
+    nextCursor: null,
+  });
+  expect(Object.keys(chats.store.get(session.id)!.turns)).toEqual([]);
+  expect(chats.store.getSummaries()[session.id]?.closed).toBe(true);
+  chats.register(opened, 'dev');
+  vi.mocked(call).mockResolvedValueOnce(page(['saved']) as never);
+  await chats.loadHistory(session.id);
+  expect(chats.store.get(session.id)).toMatchObject({
+    closed: false,
+    draft: 'Unsent draft',
+    messages: [{ id: 'saved' }],
+  });
   chats.store.dispose();
 });
 

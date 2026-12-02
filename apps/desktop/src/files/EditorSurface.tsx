@@ -50,7 +50,7 @@ monaco.languages.register({ id: 'ini', extensions: ['.toml'] });
 const options: monaco.editor.IStandaloneEditorConstructionOptions = {
   minimap: { enabled: false },
   fontSize: 13,
-  fontFamily: 'SFMono-Regular, Menlo, monospace',
+  fontFamily: 'SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace',
   scrollBeyondLastLine: false,
   automaticLayout: true,
   padding: { top: 12 },

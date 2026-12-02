@@ -2,6 +2,8 @@ export const app = {
   Settings: '设置',
   'Dismiss error': '关闭错误提示',
   'Dismiss notice': '关闭通知',
+  'Close the quoted prompt argument before continuing.': '请先补齐提示词参数的结束引号。',
+  'Missing prompt argument: {name}': '缺少提示词参数：{name}',
   'Server settings saved locally. Remote synchronization is pending.': '服务器设置已保存到本机，正在等待远程同步。',
   'Server settings applied remotely.': '远程服务器已应用设置。',
   'Server settings were saved locally, but the remote configuration revision conflicts with them.':

@@ -1,3 +1,4 @@
+import { t } from '../../i18n';
 import { useEffect, useState } from 'react';
 import { call, failure } from '../../bridge/client';
 
@@ -27,7 +28,7 @@ export function expandPrompt(prompt: Prompt, argument: string): string {
       started = true;
     }
   }
-  if (quote) throw new Error('Close the quoted prompt argument before continuing.');
+  if (quote) throw new Error(t('Close the quoted prompt argument before continuing.'));
   if (started) words.push(word);
   const named = new Map<string, string>();
   for (const w of words) {
@@ -38,7 +39,7 @@ export function expandPrompt(prompt: Prompt, argument: string): string {
     if (key === '$') return '$';
     if (key === 'ARGUMENTS') return argument.trim();
     const value = /^[1-9]$/.test(key) ? words[Number(key) - 1] : named.get(key);
-    if (value === undefined) throw new Error(`Missing prompt argument: ${key}`);
+    if (value === undefined) throw new Error(t('Missing prompt argument: {name}', { name: key }));
     return value;
   });
 }
@@ -87,7 +88,7 @@ export function useCustomPrompts(draft: string) {
       setEntries(currentEntries);
       setError('');
       const prompt = currentEntries.find((p) => 'prompts:' + p.name === name);
-      if (!prompt) throw new Error('This custom prompt is no longer available.');
+      if (!prompt) throw new Error(t('This custom prompt is no longer available.'));
       return expandPrompt(prompt, argument);
     },
   };

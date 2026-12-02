@@ -3,6 +3,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::io;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
+const LARGE_BUFFER: usize = 256 * 1024;
+const RETAINED_BUFFER: usize = 64 * 1024;
+
 pub struct Reader<R> {
     input: R,
     bytes: Vec<u8>,
@@ -25,6 +28,11 @@ impl<R: AsyncBufRead + Unpin> Reader<R> {
             bytes: Vec::new(),
             limit,
         }
+    }
+
+    /// Capacity of the frame assembly buffer, excluding the underlying input buffer.
+    pub fn buffer_capacity(&self) -> usize {
+        self.bytes.capacity()
     }
 
     /// Partial frames survive cancellation of this future in select!.
@@ -53,6 +61,9 @@ impl<R: AsyncBufRead + Unpin> Reader<R> {
                     io::Error::new(io::ErrorKind::InvalidData, "invalid protocol frame")
                 });
                 self.bytes.clear();
+                if self.bytes.capacity() > LARGE_BUFFER {
+                    self.bytes.shrink_to(RETAINED_BUFFER);
+                }
                 return result;
             }
         }

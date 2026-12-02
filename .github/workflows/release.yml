@@ -131,7 +131,6 @@ jobs:
 
   windows:
     needs: execution-service
-    if: ${{ !startsWith(needs.execution-service.outputs.version, 'v0.9.') }}
     runs-on: windows-2025
     environment: release-acceptance
     timeout-minutes: 30
@@ -172,10 +171,6 @@ jobs:
 
   publish:
     needs: [execution-service, macos, windows]
-    if: >-
-      ${{ !cancelled() && needs.execution-service.result == 'success' && needs.macos.result == 'success' &&
-          (needs.windows.result == 'success' ||
-           (needs.windows.result == 'skipped' && startsWith(needs.execution-service.outputs.version, 'v0.9.'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -186,7 +181,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          pattern: ${{ needs.windows.result == 'success' && 'remote-codex-*' || 'remote-codex-macos-arm64' }}
+          pattern: remote-codex-*
           merge-multiple: true
           path: target/release-artifacts
       - name: Publish GitHub Release
@@ -195,20 +190,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_VERSION: ${{ needs.execution-service.outputs.version }}
           RELEASE_NOTES: ${{ needs.execution-service.outputs.notes }}
-          WINDOWS_PACKAGES: ${{ needs.windows.result == 'success' }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes minisign
           base64 --decode < crates/client/src/updates/public.key > "$RUNNER_TEMP/update-public.key"
           cd target/release-artifacts
-          cat SHA256SUMS-* > SHA256SUMS
-          rm SHA256SUMS-*
+          cat SHA256SUMS-macos SHA256SUMS-windows > SHA256SUMS
+          rm SHA256SUMS-macos SHA256SUMS-windows
           sha256sum --check SHA256SUMS
-          archives=(*.tar.gz)
-          if [[ "$WINDOWS_PACKAGES" == true ]]; then
-            archives+=(*.zip *.exe)
-          fi
-          for archive in "${archives[@]}"; do
+          for archive in *.tar.gz *.zip *.exe; do
             base64 --decode < "$archive.sig" > "$RUNNER_TEMP/update.sig"
             minisign -Vm "$archive" -p "$RUNNER_TEMP/update-public.key" -x "$RUNNER_TEMP/update.sig"
           done
@@ -218,12 +208,7 @@ jobs:
             printf '| Platform | Desktop app | CLI |\n'
             printf '| --- | --- | --- |\n'
             printf '| macOS · Apple Silicon | [Download App](%s/remote-codex-app-macos-arm64.dmg) | [Download CLI](%s/remote-codex-cli-macos-arm64.tar.gz) |\n' "$release_url" "$release_url"
-            if [[ "$WINDOWS_PACKAGES" == true ]]; then
-              printf '| Windows 11 · x64 | [Download App](%s/remote-codex-app-windows-x64.exe) | [Download CLI](%s/remote-codex-cli-windows-x64.zip) |\n' "$release_url" "$release_url"
-            else
-              printf '\nWindows remains experimental.\n'
-            fi
-            printf '\n'
+            printf '| Windows 11 · x64 | [Download App](%s/remote-codex-app-windows-x64.exe) | [Download CLI](%s/remote-codex-cli-windows-x64.zip) |\n\n' "$release_url" "$release_url"
             cat <<'APP_HELP'
           **macOS: App won’t open?**
 

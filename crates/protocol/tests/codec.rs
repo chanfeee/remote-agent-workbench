@@ -23,6 +23,18 @@ async fn cancelled_read_retains_partial_frame() -> std::io::Result<()> {
 }
 
 #[tokio::test]
+async fn large_frame_releases_excess_buffer_capacity() -> std::io::Result<()> {
+    let large = "x".repeat(512 * 1024);
+    let frames = format!("\"{large}\"\n\"next\"\n");
+    let mut reader = codec::Reader::new(BufReader::new(frames.as_bytes()));
+
+    assert_eq!(reader.next::<String>().await?, Some(large));
+    assert!(reader.buffer_capacity() <= 64 * 1024);
+    assert_eq!(reader.next::<String>().await?.as_deref(), Some("next"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn unterminated_oversized_frame_is_rejected_before_unbounded_allocation()
 -> std::io::Result<()> {
     let (mut writer, reader) = tokio::io::duplex(4096);

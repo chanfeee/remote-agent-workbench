@@ -15,7 +15,7 @@ interface PatchChangeBlock {
   afterCount: number;
   interleaved: boolean;
 }
-interface PatchHunk {
+export interface PatchHunk {
   label: string;
   omitted: boolean;
   noNewline: boolean;
@@ -29,39 +29,54 @@ export function mapPatchRows<T>(
   hunk: PatchHunk,
   split: boolean,
   render: (before: PatchLine | undefined, after: PatchLine | undefined, changed: boolean, index: number) => T,
+  first = 0,
+  last = split ? hunk.splitRowCount : hunk.unified.length,
 ): T[] {
-  const { unified, splitBlocks } = hunk;
-  if (!split) return unified.map((row, index) => render(row.before, row.after, row.changed, index));
+  return Array.from(patchRows(hunk, split, first, last), (row, index) =>
+    render(row.before, row.after, row.changed, first + index),
+  );
+}
 
-  const result = new Array<T>(hunk.splitRowCount);
+export function* patchRows(
+  hunk: PatchHunk,
+  split: boolean,
+  first = 0,
+  last = split ? hunk.splitRowCount : hunk.unified.length,
+): Generator<PatchRow, void> {
+  if (first >= last) return;
+  const { unified, splitBlocks } = hunk;
+  if (!split) {
+    for (let index = first; index < last; index++) yield unified[index];
+    return;
+  }
   let rowIndex = 0;
   for (const block of splitBlocks) {
+    if (rowIndex >= last) break;
     if ('changed' in block) {
-      result[rowIndex] = render(block.before, block.after, false, rowIndex);
+      if (rowIndex >= first) yield block;
       rowIndex++;
       continue;
     }
     const { start, beforeCount, afterCount, interleaved } = block;
-    let before = start;
-    // A standard patch lists deletions before additions within a block.
-    let after = interleaved ? start : start + beforeCount;
     const count = Math.max(beforeCount, afterCount);
-    for (let index = 0; index < count; index++) {
+    const firstInBlock = Math.max(0, first - rowIndex);
+    const lastInBlock = Math.min(count, last - rowIndex);
+    rowIndex += count;
+    if (firstInBlock >= lastInBlock) continue;
+    let before = start + (interleaved ? 0 : firstInBlock);
+    // A standard patch lists deletions before additions within a block.
+    let after = interleaved ? start : start + beforeCount + firstInBlock;
+    for (let index = interleaved ? 0 : firstInBlock; index < lastInBlock; index++) {
       if (interleaved) {
         // Nonstandard patches can mix additions and deletions within the same block.
         if (index < beforeCount) while (!unified[before].before) before++;
         if (index < afterCount) while (!unified[after].after) after++;
       }
-      result[rowIndex] = render(
-        index < beforeCount ? unified[before++].before : undefined,
-        index < afterCount ? unified[after++].after : undefined,
-        true,
-        rowIndex,
-      );
-      rowIndex++;
+      const oldLine = index < beforeCount ? unified[before++].before : undefined;
+      const newLine = index < afterCount ? unified[after++].after : undefined;
+      if (index >= firstInBlock) yield { before: oldLine, after: newLine, changed: true };
     }
   }
-  return result;
 }
 
 export function parseChanges(text: string): PatchHunk[] {

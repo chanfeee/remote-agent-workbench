@@ -255,7 +255,7 @@ function TerminalView({
   useEffect(() => {
     if (!element.current) return;
     const term = new Xterm({
-      fontFamily: 'SFMono-Regular, Menlo, monospace',
+      fontFamily: 'SFMono-Regular, Menlo, "Cascadia Mono", Consolas, monospace',
       fontSize: DEFAULT_FONT_SIZE,
       cursorBlink: true,
       scrollback: 3000,

@@ -3,13 +3,22 @@ use crate::{
     config::{ConfigInput, ConfigLayer, resolve},
     connection::SshEndpoint,
 };
-use std::fs;
+use std::{fs, io::Write};
 
 type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
 const NATIVE: &[u8] = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread-1\"}}\n";
 const DEVICE_A: &[u8] = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread-1\"}}\n{\"type\":\"event\",\"payload\":{\"text\":\"device A\"}}\n";
 const DEVICE_A_EDIT: &[u8] = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread-1\"}}\n{\"type\":\"event\",\"payload\":{\"text\":\"device A edit\"}}\n";
 const DEVICE_B: &[u8] = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"thread-1\"}}\n{\"type\":\"event\",\"payload\":{\"text\":\"device B\"}}\n";
+
+fn stage(home: &Path, bytes: &[u8]) -> std::io::Result<rollout::StagedRollout> {
+    let mut file = tempfile::NamedTempFile::new_in(home)?;
+    file.write_all(bytes)?;
+    Ok(rollout::StagedRollout {
+        file,
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+    })
+}
 
 fn manifest(bytes: &[u8]) -> SyncedSessionManifest {
     SyncedSessionManifest {
@@ -84,7 +93,7 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
         home.clone(),
         bound,
         metadata.clone(),
-        NATIVE.to_vec(),
+        stage(&home, NATIVE)?,
         &path,
         None,
     )
@@ -105,7 +114,7 @@ async fn import_verifies_before_replacing_and_records_the_current_binding() -> T
     assert!(receipt::load(&path)?.is_some_and(|receipt| receipt.matches(&metadata)));
     let wrong = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"wrong\"}}\n";
     for manifest in [&metadata, &manifest(wrong)] {
-        let result = rollout::import(&home, manifest, wrong, None);
+        let result = rollout::import(&home, manifest, stage(&home, wrong)?, None);
         assert_eq!(
             result.as_ref().err().map(ClientError::code),
             Some("SYNC_INTEGRITY_MISMATCH")
@@ -126,7 +135,7 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     fs::create_dir(&home)?;
     let store = LocalStore::open(&temp.path().join("state")).await?;
     let first = manifest(DEVICE_A);
-    rollout::import(&home, &first, DEVICE_A, None)?.commit();
+    rollout::import(&home, &first, stage(&home, DEVICE_A)?, None)?.commit();
     let path = rollout::find(&home, "thread-1")?.ok_or("local rollout was not installed")?;
     fs::write(&path, DEVICE_A_EDIT)?;
     let receipt_path = receipt::path(&store.directory, "server", None, &home, "thread-1");
@@ -168,7 +177,13 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
         true,
         Some(SyncPullConflict::KeepLocalBackup)
     )?);
-    rollout::import(&home, &remote, DEVICE_B, Some(&store.directory))?.commit();
+    rollout::import(
+        &home,
+        &remote,
+        stage(&home, DEVICE_B)?,
+        Some(&store.directory),
+    )?
+    .commit();
     assert_eq!(fs::read(&path)?, DEVICE_B);
     let backups = store.directory.join("session-sync/backups");
     let backup_files: Vec<_> = fs::read_dir(&backups)?.collect::<std::io::Result<_>>()?;
@@ -177,7 +192,7 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
 
     fs::write(&path, DEVICE_A_EDIT)?;
     assert!(!keep_local_backup(true, Some(SyncPullConflict::Replace))?);
-    rollout::import(&home, &remote, DEVICE_B, None)?.commit();
+    rollout::import(&home, &remote, stage(&home, DEVICE_B)?, None)?.commit();
     assert_eq!(fs::read(&path)?, DEVICE_B);
     assert_eq!(fs::read_dir(backups)?.count(), 1);
     Ok(())
@@ -194,7 +209,7 @@ async fn failed_store_persistence_restores_the_previous_rollout() -> TestResult 
         .await?;
     let config = store.config_snapshot(&server.id).await?;
     let first = manifest(DEVICE_A);
-    rollout::import(&home, &first, DEVICE_A, None)?.commit();
+    rollout::import(&home, &first, stage(&home, DEVICE_A)?, None)?.commit();
     let receipt_path = receipt::path(&store.directory, &server.id, None, &home, "thread-1");
     let mut bound = binding(
         &home,
@@ -209,7 +224,7 @@ async fn failed_store_persistence_restores_the_previous_rollout() -> TestResult 
         home.clone(),
         bound,
         manifest(DEVICE_B),
-        DEVICE_B.to_vec(),
+        stage(&home, DEVICE_B)?,
         &receipt_path,
         None,
     )
