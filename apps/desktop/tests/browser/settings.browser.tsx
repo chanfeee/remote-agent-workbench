@@ -93,12 +93,12 @@ it('switches the RAW interface between English and Simplified Chinese without re
   await expect.element(page.getByLabelText('工作区状态').getByRole('status')).toHaveTextContent('尚未选择工作区');
   await page.getByRole('button', { name: '添加服务器…', exact: true }).click();
   const serverDialog = page.getByRole('dialog', { name: '添加服务器' });
-  await expect.element(serverDialog.getByRole('textbox', { name: 'SSH 地址' })).toBeVisible();
+  await expect.element(serverDialog.getByRole('textbox', { name: /^SSH 地址/ })).toBeVisible();
 
   saved = { ...saved, language: 'en', revision: ++revision };
   broadcast();
   const englishServer = page.getByRole('dialog', { name: 'Add server' });
-  await expect.element(englishServer.getByRole('textbox', { name: 'SSH address' })).toBeVisible();
+  await expect.element(englishServer.getByRole('textbox', { name: /^SSH address/ })).toBeVisible();
   saved = { ...saved, language: 'zh-CN', revision: ++revision };
   broadcast();
   await serverDialog.getByRole('button', { name: '取消' }).click();
@@ -139,7 +139,7 @@ it('validates required server fields and saves a direct connection without a pro
   await add.click();
   expect(invoke).not.toHaveBeenCalled();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
-  await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
+  await page.getByRole('textbox', { name: /^SSH address/ }).fill('tester@fixture.invalid');
   await expect.element(page.getByRole('spinbutton', { name: /^Port/ })).toHaveValue(null);
   await expect.element(page.getByLabelText(/Password/)).not.toBeInTheDocument();
   await expect.element(page.getByRole('textbox', { name: /^SSH key/ })).not.toBeInTheDocument();
@@ -162,7 +162,7 @@ it('requires a valid proxy URL and keeps server inputs after a failed connection
   const saved = vi.fn();
   render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture server');
-  const address = page.getByRole('textbox', { name: 'SSH address' });
+  const address = page.getByRole('textbox', { name: /^SSH address/ });
   await address.fill('tester@fixture.invalid');
   await page.getByRole('checkbox', { name: 'Use a proxy for remote commands' }).click();
   const proxy = page.getByRole('textbox', { name: 'Remote proxy URL' });
@@ -215,7 +215,7 @@ it('updates the server name, address and port and retries a failed settings patc
   const save = page.getByRole('button', { name: 'Save settings' });
   await expect.element(save).toBeEnabled();
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill(' Renamed fixture ');
-  await page.getByRole('textbox', { name: 'SSH address' }).fill(' next-tester@next-fixture.invalid ');
+  await page.getByRole('textbox', { name: /^SSH address/ }).fill(' next-tester@next-fixture.invalid ');
   await page.getByRole('spinbutton', { name: /^Port/ }).fill('2222');
   await page.getByRole('spinbutton', { name: /^Retry attempts/ }).fill('5');
   await save.click();
@@ -323,7 +323,7 @@ it('keeps the workspace handle on a rejected edit and opens a fresh handle after
   await expect.poll(fileLists).toContainEqual(['file_list', { context: 'original-workspace', path: '' }]);
   await page.getByRole('treeitem', { name: /^fixture/ }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Server settings…' }).click();
-  const address = page.getByRole('textbox', { name: 'SSH address' });
+  const address = page.getByRole('textbox', { name: /^SSH address/ });
   const save = page.getByRole('button', { name: 'Save settings' });
   await address.fill('invalid address');
   await save.click();

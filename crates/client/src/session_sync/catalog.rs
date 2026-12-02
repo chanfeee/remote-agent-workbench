@@ -114,7 +114,7 @@ pub(super) fn compare(
     }
     if receipt.is_some_and(|seen| seen.matches(remote)) {
         SessionSyncState::LocalOnly
-    } else if receipt.is_some_and(|seen| seen.matches_local(local, &snapshot.sha256)) {
+    } else if receipt.is_some_and(|seen| seen.matches_local(local, &snapshot.sha256, remote)) {
         SessionSyncState::RemoteNewer
     } else {
         SessionSyncState::Diverged

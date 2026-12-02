@@ -1,5 +1,6 @@
 use super::local_conflict;
 use crate::{ClientError, Result, store::private_directory};
+use remote_codex_core::session::Session;
 use remote_codex_protocol::{MAX_SYNC_ROLLOUT, SyncedSessionManifest, valid_sync_session_id};
 use sha2::{Digest, Sha256};
 use std::{
@@ -142,7 +143,7 @@ fn digest(mut reader: impl Read) -> Result<(u64, String)> {
     Ok((size, format!("{:x}", hash.finalize())))
 }
 
-fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<()> {
+fn backup(path: &Path, store_directory: &Path, id: &str, local: Option<&Session>) -> Result<()> {
     let directory = store_directory.join("session-sync").join("backups");
     private_directory(&directory)?;
     let timestamp = time::OffsetDateTime::now_utc().unix_timestamp_nanos();
@@ -150,9 +151,31 @@ fn backup(path: &Path, store_directory: &Path, id: &str) -> Result<()> {
     let mut backup = tempfile::NamedTempFile::new_in(&directory)?;
     io::copy(&mut File::open(path)?, backup.as_file_mut())?;
     backup.as_file().sync_all()?;
-    backup
-        .persist_noclobber(&destination)
-        .map_err(|error| error.error)?;
+    let metadata_path = if let Some(session) = local {
+        let path = destination.with_extension("meta.json");
+        let file = tempfile::NamedTempFile::new_in(&directory)?;
+        serde_json::to_writer(
+            file.as_file(),
+            &serde_json::json!({
+                "session_id": session.id,
+                "title": session.title,
+                "cwd": session.cwd,
+                "archived": session.archived,
+                "updated_at": session.updated_at,
+            }),
+        )?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(&path).map_err(|error| error.error)?;
+        Some(path)
+    } else {
+        None
+    };
+    if let Err(error) = backup.persist_noclobber(&destination) {
+        if let Some(path) = metadata_path {
+            fs::remove_file(path)?;
+        }
+        return Err(error.error.into());
+    }
     Ok(())
 }
 
@@ -195,6 +218,7 @@ pub(super) enum ImportPolicy {
     KeepLocalBackup {
         expected: Option<LocalSnapshot>,
         directory: PathBuf,
+        local: Option<Session>,
         unpublished: bool,
     },
     Replace,
@@ -306,6 +330,7 @@ pub(super) fn import(
         ImportPolicy::KeepLocalBackup {
             expected,
             directory,
+            local,
             unpublished,
         } => {
             let live = snapshot(home, &manifest.session_id)?;
@@ -320,7 +345,12 @@ pub(super) fn import(
                     return Err(local_conflict());
                 }
                 if unpublished || live != expected {
-                    backup(rollback.path(), &directory, &manifest.session_id)?;
+                    backup(
+                        rollback.path(),
+                        &directory,
+                        &manifest.session_id,
+                        local.as_ref(),
+                    )?;
                     if snapshot(home, &manifest.session_id)?.as_ref() != Some(live_snapshot) {
                         return Err(local_conflict());
                     }

@@ -351,6 +351,7 @@ fn import_policy(
         SyncPullConflict::KeepLocalBackup => Ok(ImportPolicy::KeepLocalBackup {
             expected: snapshot,
             directory: store_directory.to_owned(),
+            local: local.cloned(),
             unpublished,
         }),
         SyncPullConflict::Replace => Ok(ImportPolicy::Replace),

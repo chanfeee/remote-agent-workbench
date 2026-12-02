@@ -73,6 +73,7 @@ async fn configuration_lists_the_supported_public_settings() -> TestResult {
             "service.data_dir",
             "session_sync.enabled",
             "session_sync.dir",
+            "ssh.windows_transport",
             "ssh.host",
             "ssh.user",
             "ssh.port"

@@ -228,7 +228,7 @@ it('saves the selected execution mode and omits the HPC environment controls whe
   const saved = vi.fn();
   render(<ServerDialog server={null} onClose={vi.fn()} onSaved={saved} />);
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture HPC');
-  await page.getByRole('textbox', { name: 'SSH address' }).fill('tester@fixture.invalid');
+  await page.getByRole('textbox', { name: /^SSH address/ }).fill('tester@fixture.invalid');
   await expect.element(page.getByRole('combobox', { name: 'Remote environment preset' })).not.toBeInTheDocument();
   await expect.element(page.getByRole('textbox', { name: /^Environment passthrough/ })).not.toBeInTheDocument();
   const mode = page.getByRole('combobox', { name: /^Default execution mode/ });

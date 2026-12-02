@@ -134,6 +134,10 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     let home = temp.path().join("codex");
     fs::create_dir(&home)?;
     let store = LocalStore::open(&temp.path().join("state")).await?;
+    let server = store
+        .save_connection(&SshEndpoint::parse("dev", None)?, Some("dev"))
+        .await?;
+    let config = store.config_snapshot(&server.id).await?;
     let first = manifest(DEVICE_A);
     rollout::import(
         &home,
@@ -144,7 +148,14 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     .commit();
     let path = rollout::find(&home, "thread-1")?.ok_or("local rollout was not installed")?;
     fs::write(&path, DEVICE_A_EDIT)?;
-    let receipt_path = receipt::path(&store.directory, "server", None, &home, "thread-1");
+    let mut bound = binding(&home, &server.id, "identity", &config, &first)?;
+    bound.session.title = "Local rename".into();
+    bound.session.cwd = "/local-project".into();
+    bound.session.archived = true;
+    bound.session.updated_at += 10;
+    store.save_session(&bound).await?;
+    let local = store.session_binding(&first.session_id).await?.session;
+    let receipt_path = receipt::path(&store.directory, &server.id, None, &home, &first.session_id);
     receipt::save(&receipt_path, &first)?;
 
     let mut remote = manifest(DEVICE_B);
@@ -172,19 +183,53 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     assert_eq!(fs::read(&path)?, DEVICE_A_EDIT);
 
     let keep_backup = import_policy(
-        None,
+        Some(&local),
         rollout::snapshot(&home, "thread-1")?,
         &remote,
         Some(&seen),
         SyncPullConflict::KeepLocalBackup,
         &store.directory,
     )?;
-    rollout::import(&home, &remote, stage(&home, DEVICE_B)?, keep_backup)?.commit();
+    install(
+        &store,
+        home.clone(),
+        binding(&home, &server.id, "identity", &config, &remote)?,
+        remote.clone(),
+        stage(&home, DEVICE_B)?,
+        &receipt_path,
+        keep_backup,
+    )
+    .await?;
     assert_eq!(fs::read(&path)?, DEVICE_B);
     let backups = store.directory.join("session-sync/backups");
     let backup_files: Vec<_> = fs::read_dir(&backups)?.collect::<std::io::Result<_>>()?;
-    assert_eq!(backup_files.len(), 1);
-    assert_eq!(fs::read(backup_files[0].path())?, DEVICE_A_EDIT);
+    assert_eq!(backup_files.len(), 2);
+    let rollout_backup = backup_files
+        .iter()
+        .map(fs::DirEntry::path)
+        .find(|path| path.extension().is_some_and(|ext| ext == "jsonl"))
+        .ok_or("missing rollout backup")?;
+    assert_eq!(fs::read(&rollout_backup)?, DEVICE_A_EDIT);
+    let metadata_backup = rollout_backup.with_extension("meta.json");
+    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&metadata_backup)?)?;
+    assert_eq!(
+        metadata,
+        serde_json::json!({
+            "session_id": "thread-1",
+            "title": "Local rename",
+            "cwd": "/local-project",
+            "archived": true,
+            "updated_at": first.updated_at + 10,
+        })
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(metadata_backup)?.permissions().mode() & 0o777,
+            0o600
+        );
+    }
 
     fs::write(&path, DEVICE_A_EDIT)?;
     rollout::import(
@@ -195,7 +240,7 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
     )?
     .commit();
     assert_eq!(fs::read(&path)?, DEVICE_B);
-    assert_eq!(fs::read_dir(backups)?.count(), 1);
+    assert_eq!(fs::read_dir(backups)?.count(), 2);
     Ok(())
 }
 
@@ -222,35 +267,53 @@ async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() 
     )
     .await?;
     let mut bound = store.session_binding(&first.session_id).await?;
-    let snapshot = rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
     let seen = receipt::load(&receipt_path)?.ok_or("missing sync receipt")?;
+    fs::write(
+        &receipt_path,
+        serde_json::to_vec(&serde_json::json!({
+            "revision": first.revision,
+            "sha256": first.rollout_sha256,
+        }))?,
+    )?;
+    let legacy = receipt::load(&receipt_path)?.ok_or("missing legacy sync receipt")?;
+    let receipts = [("current", &seen), ("legacy", &legacy)];
     let mut remote = manifest(DEVICE_B);
     remote.revision = 2;
-    assert_eq!(
-        catalog::compare(Some(&bound.session), &snapshot, &remote, Some(&seen)),
-        SessionSyncState::RemoteNewer
-    );
+    let snapshot = rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
+    for (format, seen) in receipts {
+        assert_eq!(
+            catalog::compare(Some(&bound.session), &snapshot, &remote, Some(seen)),
+            SessionSyncState::RemoteNewer,
+            "{format} receipt"
+        );
+    }
     bound.session.title = "Local rename".into();
     bound.session.archived = true;
     store.save_session(&bound).await?;
     let bound = store.session_binding(&first.session_id).await?;
-    assert!(snapshot.matches_manifest(&first));
-    assert_eq!(
-        catalog::compare(Some(&bound.session), &snapshot, &remote, Some(&seen)),
-        SessionSyncState::Diverged
-    );
-    let rejected = import_policy(
-        Some(&bound.session),
-        Some(snapshot),
-        &remote,
-        Some(&seen),
-        SyncPullConflict::default(),
-        &store.directory,
-    );
-    assert_eq!(
-        rejected.as_ref().err().map(ClientError::code),
-        Some("SYNC_LOCAL_CONFLICT")
-    );
+    for (format, seen) in receipts {
+        let snapshot =
+            rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
+        assert!(snapshot.matches_manifest(&first));
+        assert_eq!(
+            catalog::compare(Some(&bound.session), &snapshot, &remote, Some(seen)),
+            SessionSyncState::Diverged,
+            "{format} receipt"
+        );
+        let rejected = import_policy(
+            Some(&bound.session),
+            Some(snapshot),
+            &remote,
+            Some(seen),
+            SyncPullConflict::default(),
+            &store.directory,
+        );
+        assert_eq!(
+            rejected.as_ref().err().map(ClientError::code),
+            Some("SYNC_LOCAL_CONFLICT"),
+            "{format} receipt"
+        );
+    }
     Ok(())
 }
 

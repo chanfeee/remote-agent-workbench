@@ -1,3 +1,4 @@
+use super::same_metadata;
 use crate::{ClientError, Result, store::private_directory};
 use remote_codex_core::session::Session;
 use remote_codex_protocol::SyncedSessionManifest;
@@ -28,15 +29,22 @@ impl Receipt {
         self.revision == manifest.revision && self.sha256 == manifest.rollout_sha256
     }
 
-    pub(super) fn matches_local(&self, session: Option<&Session>, sha256: &str) -> bool {
+    pub(super) fn matches_local(
+        &self,
+        session: Option<&Session>,
+        sha256: &str,
+        remote: &SyncedSessionManifest,
+    ) -> bool {
         self.sha256 == sha256
-            && self.metadata.as_ref().is_none_or(|metadata| {
-                session.is_some_and(|session| {
+            && match &self.metadata {
+                Some(metadata) => session.is_some_and(|session| {
                     metadata.title == session.title
                         && metadata.archived == session.archived
                         && metadata.cwd == session.cwd
-                })
-            })
+                }),
+                // A legacy receipt cannot establish whether conflicting local metadata was edited.
+                None => session.is_none_or(|session| same_metadata(session, remote)),
+            }
     }
 }
 
