@@ -245,7 +245,7 @@ async fn two_device_divergence_requires_an_explicit_safe_pull_choice() -> TestRe
 }
 
 #[tokio::test]
-async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() -> TestResult {
+async fn safe_pull_accepts_remote_turns_and_rejects_local_metadata_edits() -> TestResult {
     let temp = tempfile::tempdir()?;
     let home = temp.path();
     let store = LocalStore::open(&home.join("state")).await?;
@@ -266,7 +266,7 @@ async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() 
         ImportPolicy::Reject(None),
     )
     .await?;
-    let mut bound = store.session_binding(&first.session_id).await?;
+    let bound = store.session_binding(&first.session_id).await?;
     let seen = receipt::load(&receipt_path)?.ok_or("missing sync receipt")?;
     fs::write(
         &receipt_path,
@@ -279,6 +279,7 @@ async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() 
     let receipts = [("current", &seen), ("legacy", &legacy)];
     let mut remote = manifest(DEVICE_B);
     remote.revision = 2;
+    remote.updated_at = first.updated_at + 10;
     let snapshot = rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
     for (format, seen) in receipts {
         assert_eq!(
@@ -287,21 +288,28 @@ async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() 
             "{format} receipt"
         );
     }
-    bound.session.title = "Local rename".into();
-    bound.session.archived = true;
-    store.save_session(&bound).await?;
-    let bound = store.session_binding(&first.session_id).await?;
+    let safe_policy = import_policy(
+        Some(&bound.session),
+        Some(snapshot),
+        &remote,
+        Some(&legacy),
+        SyncPullConflict::default(),
+        &store.directory,
+    )?;
+    let mut edited = bound.session;
+    edited.title = "Local rename".into();
+    edited.archived = true;
     for (format, seen) in receipts {
         let snapshot =
             rollout::snapshot(home, &first.session_id)?.ok_or("missing local rollout")?;
         assert!(snapshot.matches_manifest(&first));
         assert_eq!(
-            catalog::compare(Some(&bound.session), &snapshot, &remote, Some(seen)),
+            catalog::compare(Some(&edited), &snapshot, &remote, Some(seen)),
             SessionSyncState::Diverged,
             "{format} receipt"
         );
         let rejected = import_policy(
-            Some(&bound.session),
+            Some(&edited),
             Some(snapshot),
             &remote,
             Some(seen),
@@ -314,6 +322,18 @@ async fn metadata_edits_are_diverged_and_rejected_even_with_unchanged_rollout() 
             "{format} receipt"
         );
     }
+    install(
+        &store,
+        home.to_owned(),
+        binding(home, &server.id, "identity", &config, &remote)?,
+        remote.clone(),
+        stage(home, DEVICE_B)?,
+        &receipt_path,
+        safe_policy,
+    )
+    .await?;
+    let imported = store.session_binding(&first.session_id).await?;
+    assert_eq!(imported.session.updated_at, remote.updated_at);
     Ok(())
 }
 

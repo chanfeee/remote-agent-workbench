@@ -1,4 +1,3 @@
-use super::same_metadata;
 use crate::{ClientError, Result, store::private_directory};
 use remote_codex_core::session::Session;
 use remote_codex_protocol::SyncedSessionManifest;
@@ -42,8 +41,12 @@ impl Receipt {
                         && metadata.archived == session.archived
                         && metadata.cwd == session.cwd
                 }),
-                // A legacy receipt cannot establish whether conflicting local metadata was edited.
-                None => session.is_none_or(|session| same_metadata(session, remote)),
+                // Without a metadata baseline, protect editable fields and allow new remote turns.
+                None => session.is_none_or(|session| {
+                    session.title == remote.title
+                        && session.cwd == remote.cwd
+                        && session.archived == remote.archived
+                }),
             }
     }
 }
