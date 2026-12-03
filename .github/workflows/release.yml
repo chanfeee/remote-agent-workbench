@@ -189,7 +189,8 @@ jobs:
           sudo apt-get install --yes minisign
           base64 --decode < crates/client/src/updates/public.key > "$RUNNER_TEMP/update-public.key"
           cd target/release-artifacts
-          cat SHA256SUMS-macos SHA256SUMS-windows > SHA256SUMS
+          tr -d '\r' < SHA256SUMS-macos > SHA256SUMS
+          tr -d '\r' < SHA256SUMS-windows >> SHA256SUMS
           rm SHA256SUMS-macos SHA256SUMS-windows
           sha256sum --check SHA256SUMS
           for archive in *.tar.gz *.zip *.exe; do

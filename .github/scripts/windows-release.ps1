@@ -7,8 +7,7 @@ $config = Join-Path $env:RUNNER_TEMP 'updater-config.json'
 @{ bundle = @{ createUpdaterArtifacts = $true }; plugins = @{ updater = @{ pubkey = $key } } } |
     ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM $config
 npm --prefix apps/desktop run tauri -- build --bundles nsis --config $config
-$out = 'target/release-artifacts'
-New-Item -ItemType Directory -Force $out | Out-Null
+$out = (New-Item -ItemType Directory -Force 'target/release-artifacts').FullName
 $cli = Join-Path $out 'remote-codex-cli-windows-x64.zip'
 Compress-Archive -Path target/release/remote-codex.exe -DestinationPath $cli -Force
 npm --prefix apps/desktop run tauri -- signer sign (Resolve-Path $cli).Path
@@ -19,9 +18,12 @@ Copy-Item $installers[0].FullName $app
 Copy-Item ($installers[0].FullName + '.sig') ($app + '.sig')
 $version = $env:RELEASE_VERSION.TrimStart('v')
 $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_VERSION/remote-codex-app-windows-x64.exe"
-@{ version = $version; platforms = @{ 'windows-x86_64' = @{ url = $url; signature = (Get-Content ($app + '.sig') -Raw).Trim() } } } |
-    ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM (Join-Path $out 'latest.json')
-Get-ChildItem $out -File | ForEach-Object {
+$latest = @{ version = $version; platforms = @{ 'windows-x86_64' = @{ url = $url; signature = (Get-Content ($app + '.sig') -Raw).Trim() } } } |
+    ConvertTo-Json -Depth 5
+$utf8NoBOM = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText((Join-Path $out 'latest.json'), $latest.Replace("`r`n", "`n") + "`n", $utf8NoBOM)
+$sums = Get-ChildItem $out -File | ForEach-Object {
     $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $($_.Name)"
-} | Set-Content -Encoding utf8NoBOM (Join-Path $out 'SHA256SUMS-windows')
+}
+[System.IO.File]::WriteAllText((Join-Path $out 'SHA256SUMS-windows'), ($sums -join "`n") + "`n", $utf8NoBOM)
