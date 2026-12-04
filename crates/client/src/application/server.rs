@@ -138,7 +138,7 @@ impl ServerService {
         state.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
-        remote.synchronize(&state.store).await?;
+        Box::pin(remote.synchronize(&state.store)).await?;
         let record = summary(remote.server.clone());
         state.cache_connection(remote).await?;
         Ok(record)
@@ -231,7 +231,7 @@ impl ServerService {
         state.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
-        remote.synchronize(&state.store).await?;
+        Box::pin(remote.synchronize(&state.store)).await?;
         state.cache_connection(remote).await?;
         Ok(trusted)
     }
@@ -316,5 +316,76 @@ fn summary(record: crate::store::ConnectionRecord) -> ServerSummary {
         id: record.id,
         name: record.name,
         endpoint: record.endpoint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::ClientOptions;
+    use std::mem::size_of_val;
+
+    #[tokio::test]
+    async fn server_connection_futures_stay_small() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let client = Client::open(ClientOptions {
+            data_dir: Some(root.path().join("state")),
+            ..Default::default()
+        })
+        .await?;
+        let state = &client.0;
+        let server = client.servers();
+        let address = "stack-test.invalid";
+        let name = "stack-test";
+        let record = state
+            .store
+            .save_connection(&SshEndpoint::parse(address, None)?, Some(name))
+            .await?;
+
+        let add = servers::add(
+            &state.store,
+            &state.directory,
+            servers::AddServer {
+                name,
+                codex_version: "",
+                address,
+                port: None,
+                settings: &[],
+                ssh_config: None,
+                interactive: false,
+                use_saved_passwords: false,
+                password: None,
+            },
+            state.bundle(),
+            |_| {},
+        );
+        let ensure = servers::ensure(
+            &state.store,
+            record,
+            None,
+            false,
+            false,
+            true,
+            state.bundle(),
+            |_| {},
+        );
+        let service_add = server.add(AddServer {
+            name: name.into(),
+            address: address.into(),
+            port: None,
+            settings: Vec::new(),
+            password: None,
+        });
+        let trust = server.trust_identity(name);
+
+        for (name, bytes) in [
+            ("servers::add", size_of_val(&add)),
+            ("servers::ensure", size_of_val(&ensure)),
+            ("ServerService::add", size_of_val(&service_add)),
+            ("ServerService::trust_identity", size_of_val(&trust)),
+        ] {
+            assert!(bytes <= 16 * 1024, "{name} future is {bytes} bytes");
+        }
+        Ok(())
     }
 }

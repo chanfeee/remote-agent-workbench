@@ -86,12 +86,12 @@ async fn connect(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Han
     // not expire while the user is reviewing the fingerprint.
     let mut handle = tokio::time::timeout(
         Duration::from_secs(300),
-        client::connect_stream(config, socket, verifier),
+        Box::pin(client::connect_stream(config, socket, verifier)),
     )
     .await
     .map_err(|_| ClientError::Timeout)?
     .map_err(failure)?;
-    authentication::authenticate(&mut handle, &resolved, &options, endpoint).await?;
+    Box::pin(authentication::authenticate(&mut handle, &resolved, &options, endpoint)).await?;
     Ok(handle)
 }
 
@@ -106,10 +106,10 @@ impl SshTransport {
         }
         let connection = if options.uses_windows_openssh() {
             let program = openssh_program()?;
-            probe_openssh(&program, &options, endpoint).await?;
+            Box::pin(probe_openssh(&program, &options, endpoint)).await?;
             Backend::OpenSsh(program)
         } else {
-            Backend::Native(Mutex::new(connect(&options, endpoint).await?))
+            Backend::Native(Mutex::new(Box::pin(connect(&options, endpoint)).await?))
         };
         Ok(Self {
             options,
@@ -141,7 +141,7 @@ impl SshTransport {
         let handle = match &self.connection.0 {
             Backend::Native(handle) => handle,
             Backend::OpenSsh(program) => {
-                return probe_openssh(program, &self.options, endpoint).await;
+                return Box::pin(probe_openssh(program, &self.options, endpoint)).await;
             }
         };
         let mut handle = handle.lock().await;
@@ -150,7 +150,7 @@ impl SshTransport {
         }
         if handle.is_closed() {
             let options = self.options.for_reconnect(interactive, silent);
-            *handle = connect(&options, endpoint).await?;
+            *handle = Box::pin(connect(&options, endpoint)).await?;
         }
         Ok(())
     }
@@ -283,5 +283,26 @@ impl SshTransport {
             .map_err(failure)?;
         channel.exec(true, command).await.map_err(failure)?;
         Ok(channel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of_val;
+
+    #[test]
+    fn windows_ssh_connection_futures_stay_small() -> Result<()> {
+        let endpoint = SshEndpoint::parse("stack-test.invalid", None)?;
+        let options = ConnectOptions::default();
+        let native = connect(&options, &endpoint);
+        let transport = SshTransport::connect_with(options.clone(), &endpoint);
+        for (name, bytes) in [
+            ("native SSH connect", size_of_val(&native)),
+            ("SSH connect_with", size_of_val(&transport)),
+        ] {
+            assert!(bytes <= 16 * 1024, "{name} future is {bytes} bytes");
+        }
+        Ok(())
     }
 }

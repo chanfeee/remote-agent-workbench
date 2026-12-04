@@ -3,6 +3,14 @@ use std::{env, fs, path::PathBuf};
 #[path = "command_names.rs"]
 mod command_names;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Leave headroom for WebView2 callbacks on the Windows UI thread.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
+            Ok("msvc") => println!("cargo:rustc-link-arg-bin=remote-codex-desktop=/STACK:8388608"),
+            Ok("gnu") => println!("cargo:rustc-link-arg-bin=remote-codex-desktop=-Wl,--stack,8388608"),
+            _ => {}
+        }
+    }
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let path = env::var_os("REMOTE_CODEX_SERVER_ARTIFACT")
         .map(PathBuf::from)

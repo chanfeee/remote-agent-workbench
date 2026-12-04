@@ -108,7 +108,7 @@ impl SessionService {
                 "workspace must be a remote absolute path",
             ));
         }
-        let remote = state.connect(record).await?;
+        let remote = Box::pin(state.connect(record)).await?;
         let mcp = mcp::inspect(&state.store, &remote, &options.path).await?;
         let rules = state
             .store
@@ -182,7 +182,7 @@ impl PreparedSession {
         } else {
             self.plan.trust.require_approval()?;
         }
-        let runtime = LocalRuntime::open(
+        let runtime = Box::pin(LocalRuntime::open(
             &state.store,
             self.remote,
             OpenOptions {
@@ -197,7 +197,7 @@ impl PreparedSession {
                 mcp_source: self.options.mcp_source,
                 progress: crate::progress::current().or_else(|| state.options.progress.clone()),
             },
-        )
+        ))
         .await?;
         if let Err(error) = state.register(&runtime) {
             runtime.shutdown().await;
@@ -245,5 +245,27 @@ impl SessionService {
             binding.session.archived = archived;
         }
         state.store.save_session(&binding).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::Future, mem::size_of};
+
+    #[test]
+    fn session_opening_futures_stay_small() {
+        // Inspect the types without connecting or preparing a remote session.
+        fn check<Args, F: Future>(name: &str, _entrypoint: impl FnOnce(Args) -> F) {
+            let bytes = size_of::<F>();
+            assert!(bytes <= 16 * 1024, "{name} future is {bytes} bytes");
+        }
+        check(
+            "SessionService::prepare",
+            |(service, options): (&'static SessionService, _)| service.prepare(options),
+        );
+        check("PreparedSession::open", |(session, trust): (PreparedSession, _)| {
+            session.open(trust)
+        });
     }
 }
