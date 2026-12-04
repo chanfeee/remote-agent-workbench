@@ -5,6 +5,10 @@ pub fn absolute(path: &str) -> bool {
     path.starts_with('/') && !path.chars().any(char::is_control)
 }
 
+fn has_dot_components(path: &str) -> bool {
+    path.split('/').any(|part| matches!(part, "." | ".."))
+}
+
 /// Reverse a native Windows rewrite of a remote POSIX path without resolving components.
 pub fn windows_rewritten_posix(path: &str) -> Option<String> {
     if path.chars().any(char::is_control) {
@@ -18,10 +22,7 @@ pub fn windows_rewritten_posix(path: &str) -> Option<String> {
         _ => return None, // A verbatim path must be drive-rooted, excluding UNC and devices.
     };
     let mut posix = rooted.replace('\\', "/");
-    if !posix.starts_with('/')
-        || posix.contains("//")
-        || posix.split('/').any(|part| matches!(part, "." | ".."))
-    {
+    if !posix.starts_with('/') || posix.contains("//") || has_dot_components(&posix) {
         return None;
     }
     if posix.len() > 1 && posix.ends_with('/') {
@@ -37,7 +38,7 @@ pub fn native_remote_posix(path: &str, windows: bool) -> Option<Cow<'_, str>> {
     }
     // Already-POSIX paths can contain literal backslashes after the root.
     let unc = windows && (path.starts_with("//") || path.starts_with(r"/\"));
-    (absolute(path) && !unc).then_some(Cow::Borrowed(path))
+    (absolute(path) && !unc && !has_dot_components(path)).then_some(Cow::Borrowed(path))
 }
 
 pub fn matches_native_remote(actual: &str, expected_posix: &str, windows: bool) -> bool {
@@ -74,11 +75,13 @@ pub fn within(path: &str, root: &str) -> bool {
 }
 
 pub fn file_url(path: &str) -> Result<url::Url, url::ParseError> {
-    if !absolute(path) {
+    if !absolute(path) || has_dot_components(path) {
         return Err(url::ParseError::RelativeUrlWithoutBase);
     }
     let mut url = url::Url::parse("file:///")?;
-    url.set_path(path);
+    url.path_segments_mut()
+        .map_err(|()| url::ParseError::RelativeUrlWithoutBase)?
+        .extend(path.split('/').filter(|segment| !segment.is_empty()));
     Ok(url)
 }
 
@@ -153,10 +156,20 @@ mod tests {
         assert!(!super::within("/workspace/ab", "/workspace/a"));
         assert!(!super::within("/workspace/a/../b", "/workspace/a"));
         assert!(!super::absolute(r"C:\workspace"));
-        assert_eq!(
-            super::file_url("/workspace/a b")?.as_str(),
-            "file:///workspace/a%20b"
-        );
+        for (path, url) in [
+            ("/", "file:///"),
+            ("/workspace/a b", "file:///workspace/a%20b"),
+            (r"/remote/a\b", "file:///remote/a%5Cb"),
+            ("/remote/a%20b", "file:///remote/a%2520b"),
+            ("/remote/%2e%2e", "file:///remote/%252e%252e"),
+        ] {
+            assert_eq!(super::file_url(path)?.as_str(), url);
+        }
+        for path in ["/remote/./project", "/remote/../etc"] {
+            assert!(super::file_url(path).is_err());
+            assert_eq!(super::native_remote_posix(path, false), None);
+            assert_eq!(super::native_remote_posix(path, true), None);
+        }
         Ok(())
     }
 }

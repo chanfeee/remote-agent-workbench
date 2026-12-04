@@ -156,7 +156,23 @@ async fn update_fence_waits_for_file_and_session_uploads() -> TestResult {
     let root = private_directory()?;
     let workspace = root.path().canonicalize()?;
     let workspace = workspace.to_str().ok_or("invalid test workspace")?;
-    let service = Service::open(&root.path().join("state")).await?;
+    let state = root.path().join("state");
+    let service = Service::open(&state).await?;
+    let socket = paths::socket(&state)?;
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let server = tokio::spawn(service.clone().serve(listener));
+    let assert_upload_wait = || async {
+        let installation::Preparation::Waiting(activity) =
+            installation::prepare(&state, &socket, "new-build").await?
+        else {
+            return Err("expected update to wait for an active upload".into());
+        };
+        assert_eq!(
+            (activity.channels, activity.jobs, activity.transfers),
+            (0, 0, 1)
+        );
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    };
     let dispatch = |request| {
         let service = &service;
         async move {
@@ -205,11 +221,7 @@ async fn update_fence_waits_for_file_and_session_uploads() -> TestResult {
 
     let staged = dispatch(begin_file("note.txt")).await?;
     let token = staged["token"].as_str().ok_or("missing file token")?;
-    assert!(
-        dispatch(Request::StopForUpdate)
-            .await
-            .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
-    );
+    assert_upload_wait().await?;
     let sync = serde_json::from_value(dispatch(begin_sync.clone()).await?)?;
     dispatch(file(FileRequest::WriteChunk {
         token: token.into(),
@@ -225,11 +237,7 @@ async fn update_fence_waits_for_file_and_session_uploads() -> TestResult {
         std::fs::read_to_string(root.path().join("note.txt"))?,
         "draft"
     );
-    assert!(
-        dispatch(Request::StopForUpdate)
-            .await
-            .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
-    );
+    assert_upload_wait().await?;
     dispatch(Request::CancelSyncPush { token: sync }).await?;
     dispatch(Request::StopForUpdate).await?;
     for request in [begin_file("after-fence.txt"), begin_sync] {
@@ -239,6 +247,85 @@ async fn update_fence_waits_for_file_and_session_uploads() -> TestResult {
                 .is_err_and(|error| error.code == "SERVICE_UPDATE_BUSY")
         );
     }
+    server.abort();
     service.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cluster_retirement_keeps_waiting_status_when_sqlite_is_locked() -> TestResult {
+    use remote_codex_protocol::{Call, Request, UPDATE_FENCE_CAPABILITY, codec};
+    use tokio::{io::BufReader, net::UnixListener, sync::oneshot};
+
+    if !run_under_dotfile("fence::cluster_retirement_keeps_waiting_status_when_sqlite_is_locked")
+        .await?
+    {
+        return Ok(());
+    }
+    let root = private_directory()?;
+    let root = root.path();
+    let socket = paths::socket(root)?;
+    let listener = UnixListener::bind(&socket)?;
+    let mut db = legacy_database(root, SqliteConnectOptions::new().vfs("unix-dotfile")).await?;
+    let response = hello(
+        VERSION,
+        "preserved-identity",
+        "old-build",
+        vec![
+            CLUSTER_STORAGE_CAPABILITY.into(),
+            IDLE_RETIREMENT_CAPABILITY.into(),
+            UPDATE_FENCE_CAPABILITY.into(),
+        ],
+    )?;
+    let (done, finished) = oneshot::channel();
+    let supervisor = async {
+        for (expected, response) in [
+            (Request::Hello, serde_json::from_str::<Frame>(&response)?),
+            (Request::PrepareUpdate, Frame::Result(json!({}))),
+        ] {
+            let (mut stream, _) = listener.accept().await?;
+            let call = codec::Reader::new(BufReader::new(&mut stream))
+                .next::<Call>()
+                .await?
+                .ok_or("missing update call")?;
+            assert_eq!(
+                std::mem::discriminant(&call.request),
+                std::mem::discriminant(&expected)
+            );
+            codec::write(&mut stream, &response).await?;
+        }
+        let (mut stream, _) = listener.accept().await?;
+        let call = codec::Reader::new(BufReader::new(&mut stream))
+            .next::<Call>()
+            .await?
+            .ok_or("missing update fence call")?;
+        assert!(matches!(call.request, Request::StopForUpdate));
+        let tx = db.begin_with("BEGIN IMMEDIATE").await?;
+        let busy = Fault::new(
+            "SERVICE_UPDATE_BUSY",
+            "Execution is active. Retry after active sessions finish.",
+        );
+        codec::write(&mut stream, &Frame::Error(busy)).await?;
+        finished.await?;
+        tx.rollback().await?;
+        Ok(())
+    };
+    let prepare = async {
+        let preparation = tokio::time::timeout(
+            Duration::from_secs(8),
+            installation::prepare(root, &socket, "new-build"),
+        )
+        .await??;
+        done.send(()).map_err(|()| "fixture stopped early")?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(preparation)
+    };
+    let (preparation, ()) = tokio::try_join!(prepare, supervisor)?;
+    let installation::Preparation::Waiting(activity) = preparation else {
+        return Err("expected the last observed execution activity".into());
+    };
+    assert_eq!(
+        (activity.channels, activity.jobs, activity.transfers),
+        (1, 0, 0)
+    );
     Ok(())
 }

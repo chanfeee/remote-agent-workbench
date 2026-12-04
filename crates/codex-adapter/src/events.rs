@@ -402,9 +402,15 @@ mod tests {
             json!(["accept", "cancel"])
         );
 
-        event["params"]["cwd"] = json!(r"C:\remote\project\..\other");
-        let result = notice_for_platform(&mut event, true, true);
-        assert!(matches!(result, Err(fault) if fault.code == "INVALID_NATIVE_EVENT"));
+        event["params"]["cwd"] = json!(r"/remote/a\b%20");
+        let notice = notice_for_platform(&mut event, true, true)?;
+        assert!(matches!(notice, Notice::Approval(approval)
+            if approval.cwd == "file:///remote/a%5Cb%2520"));
+        for cwd in [r"C:\remote\project\..\other", "/remote/project/../other"] {
+            event["params"]["cwd"] = json!(cwd);
+            let result = notice_for_platform(&mut event, true, true);
+            assert!(matches!(result, Err(fault) if fault.code == "INVALID_NATIVE_EVENT"));
+        }
         Ok(())
     }
 

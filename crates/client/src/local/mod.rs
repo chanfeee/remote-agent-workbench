@@ -29,6 +29,7 @@ mod workspace_read;
 
 use crate::{
     ClientError, Result,
+    application::connections::ConnectionPool,
     remote::{Remote, bridge::Bridge, recovery::Recovery},
     servers::start,
     store::LocalStore,
@@ -72,6 +73,8 @@ pub(crate) struct LocalRuntime {
 
 pub(crate) struct OpenOptions<'a> {
     pub(crate) directory: &'a Path,
+    pub(crate) connections: &'a ConnectionPool,
+    pub(crate) expected_build: &'a str,
     pub(crate) program: &'a remote_codex_adapter::program::Launch,
     pub(crate) home: PathBuf,
     pub(crate) existing: Option<SessionBinding>,
@@ -107,8 +110,18 @@ impl LocalRuntime {
             && !Bridge::supports_sandbox(&remote)
             && remote.deferred_upgrade()
         {
-            match remote.retry_deferred_upgrade(store).await {
-                Ok(Some(upgraded)) => Arc::new(upgraded),
+            match remote
+                .retry_deferred_upgrade(store, Some(options.expected_build))
+                .await
+            {
+                Ok(Some(upgraded)) => {
+                    let upgraded = Arc::new(upgraded);
+                    options
+                        .connections
+                        .replace_if_same(&remote, upgraded.clone())
+                        .await;
+                    upgraded
+                }
                 Ok(None) => remote,
                 Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => remote,
                 Err(error) => return Err(error.into()),

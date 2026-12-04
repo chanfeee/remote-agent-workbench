@@ -126,15 +126,15 @@ impl Thread {
                 OperationKind::Read
             }
             "thread/settings/update" | "turn/settings/update" => {
-                settings::prepare_thread(method, &params, &self.binding)?;
+                settings::prepare_thread(method, &mut params, &self.binding, cfg!(windows))?;
                 OperationKind::Settings(permission_intent(&params))
             }
             "config/batchWrite" | "config/value/write" => {
-                settings::prepare_config(method, &mut params, &self.binding)?;
+                settings::prepare_config(method, &mut params, &self.binding, cfg!(windows))?;
                 OperationKind::Read
             }
             "turn/start" => {
-                binding::turn_params(&mut params, &self.binding);
+                binding::turn_params(&mut params, &self.binding, cfg!(windows));
                 OperationKind::Turn
             }
             "turn/steer" => {

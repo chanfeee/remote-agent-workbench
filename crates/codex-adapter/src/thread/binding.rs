@@ -10,11 +10,12 @@ pub(crate) fn start_params(environment: &str, cwd: &str, mode: &str) -> Value {
         "experimentalRawEvents":false})
 }
 
-pub(crate) fn turn_params(params: &mut Value, binding: &SessionBinding) {
+pub(crate) fn turn_params(params: &mut Value, binding: &SessionBinding, windows: bool) {
     params["cwd"] = json!(binding.session.cwd);
     params["environments"] =
         json!([{"environmentId":binding.environment_id,"cwd":binding.session.cwd}]);
     params["runtimeWorkspaceRoots"] = json!([binding.session.cwd]);
+    super::settings::normalize_paths(params, "sandboxPolicy", windows);
 }
 
 pub(crate) fn session(thread: &Value, cwd: &str) -> Result<Session, Fault> {

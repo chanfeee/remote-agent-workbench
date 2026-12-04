@@ -76,6 +76,20 @@ impl ConnectionPool {
             .cloned()
     }
 
+    pub(crate) async fn replace_if_same(&self, previous: &Arc<Remote>, replacement: Arc<Remote>) {
+        let slot = self.lock_slots().get(&previous.server.id).cloned();
+        let Some(slot) = slot else { return };
+        let mut cached = slot.remote.lock().await;
+        if !self.closed.load(Ordering::Acquire)
+            && !slot.closing.load(Ordering::Acquire)
+            && cached
+                .as_ref()
+                .is_some_and(|remote| Arc::ptr_eq(remote, previous))
+        {
+            *cached = Some(replacement);
+        }
+    }
+
     pub(super) fn synchronize_after_config_change(
         &self,
         store: &LocalStore,
@@ -324,18 +338,21 @@ async fn recover_cached(
     if !remote.deferred_upgrade() {
         return Ok(Some((remote, hello)));
     }
-    match remote.retry_deferred_upgrade(store).await {
+    match remote
+        .retry_deferred_upgrade(store, Some(expected_build))
+        .await
+    {
         Ok(None) => Ok(Some((remote, hello))),
-        Ok(Some(upgraded))
-            if expected_build.is_empty() || upgraded.identity.build_id == expected_build =>
-        {
-            Ok(Some(replace_cached(cached, Arc::new(upgraded))))
-        }
-        Ok(Some(_)) | Err(start::Error::MissingExecutable(_)) => Ok(None),
+        Ok(Some(upgraded)) => Ok(Some(replace_cached(cached, Arc::new(upgraded)))),
+        Err(start::Error::MissingExecutable(_)) => Ok(None),
         Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => {
             Ok(Some((remote, hello)))
         }
-        Err(start::Error::Other(error)) if recovery::transient(&error) => Ok(None),
+        Err(start::Error::Other(error))
+            if error.code() == "SERVICE_BUILD_MISMATCH" || recovery::transient(&error) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error.into()),
     }
 }

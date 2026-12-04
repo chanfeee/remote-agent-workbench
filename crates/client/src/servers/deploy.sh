@@ -7,7 +7,10 @@ test "$(stat -c %u:%a "$RC_ROOT")" = "$(id -u):700" ||
     { echo 'RAW service data directory must be owned by the SSH user and have mode 700' >&2; exit 1; }
 for RC_DIR in "$RC_ROOT/runtimes" "$RC_ROOT/runtimes/service"; do
     test ! -L "$RC_DIR" || { printf 'RAW service directory must not be a symbolic link: %s\n' "$RC_DIR" >&2; exit 1; }
-    mkdir -p "$RC_DIR"
+    if test ! -d "$RC_DIR"; then
+        mkdir -p "$RC_DIR"
+        sync_path "${RC_DIR%/*}"
+    fi
     test "$(stat -c %a "$RC_DIR")" = 700 ||
         { printf 'RAW service directory must have mode 700: %s\n' "$RC_DIR" >&2; exit 1; }
 done

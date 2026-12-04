@@ -6,7 +6,10 @@ test ! -L "$RC_ROOT"
 test "$(stat -c %a "$RC_ROOT")" = 700
 for RC_DIR in "$RC_ROOT/runtimes" "$RC_ROOT/runtimes/codex"; do
     test ! -L "$RC_DIR"
-    mkdir -p "$RC_DIR"
+    if test ! -d "$RC_DIR"; then
+        mkdir -p "$RC_DIR"
+        sync_path "${RC_DIR%/*}"
+    fi
     test "$(stat -c %a "$RC_DIR")" = 700
 done
 RC_STAGE=

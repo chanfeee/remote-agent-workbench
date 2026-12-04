@@ -187,6 +187,8 @@ impl PreparedSession {
             self.remote,
             OpenOptions {
                 directory: &state.directory,
+                connections: &state.connections,
+                expected_build: state.bundle().sha256,
                 program: &self.program,
                 home: self.home,
                 existing: self.existing,

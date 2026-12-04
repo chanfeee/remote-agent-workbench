@@ -215,6 +215,7 @@ impl Remote {
     pub(crate) async fn retry_deferred_upgrade(
         &self,
         store: &LocalStore,
+        expected_build: Option<&str>,
     ) -> std::result::Result<Option<Self>, start::Error> {
         let _guard = self.reconnect.lock().await;
         if !self.deferred_upgrade() {
@@ -228,6 +229,16 @@ impl Remote {
         access.remote_identity = Some(self.identity.identity.clone());
         let mut upgraded =
             Self::attach_shared(store, self.server.clone(), access, self.ssh.clone(), true).await?;
+        if let Some(expected) = expected_build.filter(|expected| !expected.is_empty())
+            && upgraded.identity.build_id != expected
+        {
+            return Err(ClientError::RemoteFault(
+                "SERVICE_BUILD_MISMATCH".into(),
+                "a different service build started during update".into(),
+                false,
+            )
+            .into());
+        }
         // Older handles still carry their original capabilities. Let them refresh
         // after this upgrade while serializing subsequent attempts on the same SSH connection.
         upgraded.reconnect = self.reconnect.clone();

@@ -12,7 +12,7 @@ impl Thread {
         let windows = cfg!(windows);
         let mut snapshot = snapshot.clone();
         settings::normalize_paths(&mut snapshot, "sandboxPolicy", windows);
-        let params = settings::restore(&snapshot, &self.binding, full_access)?;
+        let params = settings::restore(&snapshot, &self.binding, full_access, windows)?;
         let mut events = self.subscribe();
         self.codex
             .engine

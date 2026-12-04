@@ -141,6 +141,37 @@ esac
             assert!(hello.capabilities.iter().any(|value| value == "new"));
             assert_eq!(fs::read_to_string(root.join("ssh-starts"))?, "master\n");
 
+            assert!(matches!(
+                renamed.retry_deferred_upgrade(&state.store, Some("unexpected")).await,
+                Err(start::Error::Other(error)) if error.code() == "SERVICE_BUILD_MISMATCH"
+            ));
+            state
+                .connections
+                .replace_if_same(&renamed, renamed.clone())
+                .await;
+            assert!(
+                state
+                    .connections
+                    .cached_healthy(&record.id)
+                    .is_some_and(|cached| Arc::ptr_eq(&cached, &upgraded))
+            );
+            state.connections.cache_connection(renamed.clone()).await?;
+            let replacement = renamed
+                .retry_deferred_upgrade(&state.store, Some("new"))
+                .await?
+                .ok_or(ClientError::RemoteResponse)?;
+            let replacement = Arc::new(replacement);
+            state
+                .connections
+                .replace_if_same(&renamed, replacement.clone())
+                .await;
+            assert!(
+                state
+                    .connections
+                    .cached_healthy(&record.id)
+                    .is_some_and(|cached| Arc::ptr_eq(&cached, &replacement))
+            );
+
             // A cached snapshot can also discover a replacement on reconnect.
             state.connections.cache_connection(renamed.clone()).await?;
             let (refreshed, hello) = state.connect_with_hello(updated.clone()).await?;
@@ -173,6 +204,10 @@ esac
                 open,
                 Err(ClientError::Argument("connection was closed"))
             ));
+            state
+                .connections
+                .replace_if_same(&refreshed, replacement)
+                .await;
             assert!(state.connections.cached_healthy(&record.id).is_none());
             client.close().await;
             Ok(())

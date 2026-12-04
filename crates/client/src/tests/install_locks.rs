@@ -14,6 +14,11 @@ fn package_installers_reuse_the_winner_when_publish_loses_a_race() -> std::io::R
 }
 
 #[test]
+fn package_installers_sync_new_hierarchy_entries_on_first_install() -> std::io::Result<()> {
+    exercise_package_installers(false, "", "first-install")
+}
+
+#[test]
 fn package_installers_allow_filesystems_without_scoped_sync() -> std::io::Result<()> {
     exercise_package_installers(false, "", "unsupported")?;
     exercise_package_installers(false, "Operation not supported", "all")
@@ -83,10 +88,15 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         let home = tempfile::Builder::new()
             .prefix("Not supported ")
             .tempdir()?;
+        let first_install = phase == "first-install";
         let run = |phase| {
             fixture_command(home.path(), fixture)
                 .args(["-c", &format!("{FIXTURE}{SYNC_PATH}{script}")])
                 .env("RC_TEST_FLOCK_ERROR", "hang")
+                .env(
+                    "RC_TEST_FIRST_INSTALL",
+                    if first_install { "1" } else { "0" },
+                )
                 .env("RC_TEST_RACE", if race { "1" } else { "0" })
                 .env("RC_TEST_STAGE_PREFIX", stage_prefix)
                 .env("RC_TEST_TARGET_PARENT", target_parent)
@@ -125,7 +135,11 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         );
         let parent = home.path().join(target_parent);
         let active_stage = format!("{stage_prefix}-active");
-        assert!(parent.join(&active_stage).is_dir(), "{fixture}");
+        assert_eq!(
+            parent.join(&active_stage).is_dir(),
+            !first_install,
+            "{fixture}"
+        );
         let mut published = 0;
         for entry in fs::read_dir(&parent)? {
             let name = entry?.file_name();
@@ -148,6 +162,16 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         }
         let sync_calls = fs::read_to_string(home.path().join("sync-calls"))?;
         let calls: Vec<_> = sync_calls.lines().map(Path::new).collect();
+        let calls = if first_install {
+            assert_eq!(
+                calls[..2],
+                [home.path().join("root"), home.path().join("root/runtimes")],
+                "{fixture}"
+            );
+            &calls[2..]
+        } else {
+            &calls[..]
+        };
         if phase == "file" {
             assert_eq!(calls.len(), 1, "{fixture}");
             continue;

@@ -39,6 +39,7 @@ pub(crate) fn restore(
     snapshot: &Value,
     binding: &SessionBinding,
     full_access: bool,
+    windows: bool,
 ) -> Result<Value, Fault> {
     let mut params = json!({"threadId":binding.session.id});
     for key in [
@@ -71,10 +72,11 @@ pub(crate) fn restore(
             ));
         }
     };
-    execution_policy::validate(
+    execution_policy::validate_for_platform(
         &json!({"sandboxPolicy":policy,"approvalsReviewer":params["approvalsReviewer"]}),
         binding,
         full_access,
+        windows,
     )?;
     // A legacy override clears the named profile. Restore built-ins by name and
     // let the resumed thread retain a user profile without reloading its config.
@@ -83,6 +85,7 @@ pub(crate) fn restore(
         None => params["sandboxPolicy"] = policy.clone(),
         Some(_) => {}
     }
+    normalize_paths(&mut params, "sandboxPolicy", windows);
     Ok(params)
 }
 
@@ -95,8 +98,9 @@ pub(super) fn active_profile(settings: &Value) -> Option<(&str, Option<&str>)> {
 /// Native preferences may change while the environment's authority stays fixed.
 pub(crate) fn prepare_thread(
     method: &str,
-    params: &Value,
+    params: &mut Value,
     binding: &SessionBinding,
+    windows: bool,
 ) -> Result<(), Fault> {
     let running = method == "turn/settings/update";
     let fields = if running {
@@ -141,7 +145,12 @@ pub(crate) fn prepare_thread(
             .pointer("/sandboxPolicy/type")
             .and_then(Value::as_str)
             == Some("dangerFullAccess");
-    execution_policy::validate(params, binding, full)
+    execution_policy::validate_for_platform(params, binding, full, windows)?;
+    normalize_paths(params, "sandboxPolicy", windows);
+    if windows && !params["cwd"].is_null() {
+        params["cwd"] = json!(binding.session.cwd);
+    }
+    Ok(())
 }
 
 /// Persist native preferences only in the local Codex user configuration.
@@ -150,6 +159,7 @@ pub(crate) fn prepare_config(
     method: &str,
     params: &mut Value,
     binding: &SessionBinding,
+    windows: bool,
 ) -> Result<(), Fault> {
     let batch = method == "config/batchWrite";
     known_fields(
@@ -191,16 +201,17 @@ pub(crate) fn prepare_config(
         {
             return Err(invalid());
         }
-        let edits = params["edits"].as_array().ok_or_else(invalid)?;
+        let mut edits = params["edits"].as_array().ok_or_else(invalid)?.clone();
         if edits.is_empty() || edits.len() > 64 {
             return Err(invalid());
         }
-        for edit in edits {
+        for edit in &mut edits {
             known_fields(edit, &["keyPath", "value", "mergeStrategy"])?;
-            validate_edit(edit, &binding.session.cwd, cfg!(windows))?;
+            validate_edit(edit, &binding.session.cwd, windows)?;
         }
+        params["edits"] = Value::Array(edits);
     } else {
-        validate_edit(params, &binding.session.cwd, cfg!(windows))?;
+        validate_edit(params, &binding.session.cwd, windows)?;
     }
     params["filePath"] = json!(target.to_str().ok_or_else(invalid)?);
     if batch {
@@ -211,11 +222,12 @@ pub(crate) fn prepare_config(
     Ok(())
 }
 
-fn validate_edit(edit: &Value, cwd: &str, windows: bool) -> Result<(), Fault> {
+fn validate_edit(edit: &mut Value, cwd: &str, windows: bool) -> Result<(), Fault> {
     let key = edit["keyPath"].as_str().ok_or_else(invalid)?;
     // Match the complete quoted path, never a projects.* prefix: a bound TUI
     // can record the user's trust choice only for its own remote workspace.
-    let project_trust = key == format!("projects.{}.trust_level", json!(cwd))
+    let canonical_trust_key = format!("projects.{}.trust_level", json!(cwd));
+    let project_trust = key == canonical_trust_key
         || (windows
             && key
                 .strip_prefix("projects.")
@@ -247,6 +259,9 @@ fn validate_edit(edit: &Value, cwd: &str, windows: bool) -> Result<(), Fault> {
     }
     if key.rsplit('.').next() == Some("approvals_reviewer") {
         execution_policy::validate_reviewer(value)?;
+    }
+    if project_trust && key != canonical_trust_key {
+        edit["keyPath"] = Value::String(canonical_trust_key);
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
 use crate::{
     Checked, Result, paths,
+    service::{UPDATE_EXECUTION_BUSY, UPDATE_TRANSFER_BUSY},
     storage::{
         preflight::{dotlock_hint, guard_dotfile_journal, sqlite_fault},
         sqlite_options, sqlite_options_for_fs,
@@ -112,23 +113,38 @@ pub async fn prepare_with_startup_check(
         }
         None
     };
+    let mut last_waiting = None;
     loop {
-        let preparation = replace_idle(
+        if let (Some(deadline), Some(activity)) = (retirement_deadline, last_waiting)
+            && Instant::now() >= deadline
+        {
+            return Ok(Preparation::Waiting(activity));
+        }
+        let result = replace_idle(
             root,
             socket,
             hello.as_ref(),
             pid,
             startup_error.as_ref(),
             (options.clone(), is_cluster_fs),
+            retirement_deadline,
         )
-        .await?;
-        if !retirement_deadline.is_some_and(|deadline| Instant::now() < deadline)
-            || !matches!(&preparation, Preparation::Waiting(activity)
-                if activity.channels > 0 && activity.transfers == 0)
-        {
-            return Ok(preparation);
+        .await;
+        let preparation = match (result, last_waiting) {
+            (Err(error), Some(activity)) if error.code == "SERVICE_UPDATE_BUSY" => {
+                return Ok(Preparation::Waiting(activity));
+            }
+            (result, _) => result?,
+        };
+        match (retirement_deadline, preparation) {
+            (Some(deadline), Preparation::Waiting(activity))
+                if activity.channels > 0 && activity.transfers == 0 =>
+            {
+                last_waiting = Some(activity);
+                tokio::time::sleep_until((Instant::now() + poll_interval).min(deadline)).await;
+            }
+            (_, preparation) => return Ok(preparation),
         }
-        tokio::time::sleep(poll_interval).await;
     }
 }
 
@@ -139,6 +155,7 @@ async fn replace_idle(
     pid: i32,
     startup_error: Option<&Fault>,
     (options, is_cluster_fs): (SqliteConnectOptions, bool),
+    retirement_deadline: Option<Instant>,
 ) -> Result<Preparation> {
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
@@ -156,6 +173,9 @@ async fn replace_idle(
             .any(|c| c == UPDATE_FENCE_CAPABILITY)
     });
     loop {
+        if let Some(deadline) = retirement_deadline {
+            options = options.busy_timeout(deadline.saturating_duration_since(Instant::now()));
+        }
         let connected = SqliteConnection::connect_with(&options.filename(&database)).await;
         let (code, message, error) = match connected {
             Ok(mut connection) => {
@@ -201,6 +221,9 @@ async fn replace_idle(
         let fault = sqlite_fault(code, message, error, hint.as_deref());
         if hint.is_some() {
             // The default VFS cannot honor the dotlock held by another connection.
+            return Err(fault);
+        }
+        if retirement_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(fault);
         }
         // A running legacy WAL supervisor requires the default VFS for shared memory.
@@ -347,10 +370,15 @@ async fn finish_replacement(
         match handshake::call(&mut stream, Request::StopForUpdate, Some(&hello.identity)).await {
             Ok(_) => {}
             Err(error) if error.code == "SERVICE_UPDATE_BUSY" => {
+                let (channels, transfers) = match error.message.as_str() {
+                    UPDATE_EXECUTION_BUSY => (1, 0),
+                    UPDATE_TRANSFER_BUSY => (0, 1),
+                    _ => return Err(error),
+                };
                 return Ok(Preparation::Waiting(ServiceActivity {
-                    channels: 1,
+                    channels,
                     jobs: 0,
-                    transfers: 0,
+                    transfers,
                 }));
             }
             Err(error) => return Err(error),
