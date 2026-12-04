@@ -16,6 +16,7 @@ use remote_codex_core::session::{Session, SessionBinding};
 use remote_codex_protocol::Fault;
 pub use request::{Operation, OperationKind, Prepared, response};
 use serde_json::{Value, json};
+pub(crate) use settings::normalize_paths;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -205,7 +206,7 @@ impl Codex {
 
     pub fn bind(
         &self,
-        opened: Opened,
+        mut opened: Opened,
         binding: SessionBinding,
         restoring: bool,
     ) -> Result<Thread, Fault> {
@@ -220,6 +221,7 @@ impl Codex {
             &binding,
             restoring,
         )?;
+        normalize_paths(&mut opened.response, "sandbox", cfg!(windows));
         Ok(Thread {
             codex: self.clone(),
             binding,

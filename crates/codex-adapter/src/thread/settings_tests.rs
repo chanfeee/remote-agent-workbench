@@ -191,7 +191,10 @@ fn defaults_target_local_codex_and_preserve_optimistic_version() -> TestResult {
     let edits = params["edits"].clone();
     prepare_config("config/batchWrite", &mut params, &binding()?)?;
     assert_eq!(params["edits"], edits);
-    assert_eq!(params["filePath"], "/local/.codex/config.toml");
+    assert_eq!(
+        params["filePath"].as_str(),
+        Path::new("/local/.codex").join("config.toml").to_str()
+    );
     assert_eq!(params["expectedVersion"], "original-version");
     assert_eq!(params["reloadUserConfig"], false);
     Ok(())
@@ -300,6 +303,49 @@ fn sandboxed_ceiling_rejects_extra_roots_network_and_external_sandbox() -> TestR
 }
 
 #[test]
+fn windows_rewrites_preserve_directory_lock_and_sandbox_boundary() -> TestResult {
+    use super::execution_policy::validate_for_platform;
+
+    let mut bound = binding()?;
+    let mut params = json!({
+        "cwd": r"\\?\C:\remote\project",
+        "sandboxPolicy": {"type":"workspaceWrite", "writableRoots":[r"C:\remote\project", r"\remote\project\sub"]},
+    });
+    validate_for_platform(&params, &bound, false, true)?;
+    assert!(validate_for_platform(&params, &bound, false, false).is_err());
+
+    for cwd in [
+        r"C:\remote\other",
+        r"C:\Remote\project",
+        r"C:\remote\project\..\project",
+    ] {
+        params["cwd"] = json!(cwd);
+        let result = validate_for_platform(&params, &bound, false, true);
+        assert!(matches!(result, Err(fault) if fault.code == "WORKSPACE_SETTINGS_LOCKED"));
+    }
+    params["cwd"] = json!("C:/remote/project");
+    for root in [
+        r"C:\remote\other",
+        r"C:\Remote\project",
+        r"C:\remote\project-other",
+        r"C:\remote\project\..\other",
+        r"\\server\share",
+        r"\\?\UNC\server\share",
+        "C:relative",
+    ] {
+        params["sandboxPolicy"]["writableRoots"] = json!([root]);
+        let result = validate_for_platform(&params, &bound, false, true);
+        assert!(matches!(result, Err(fault) if fault.code == "EXECUTION_PERMISSION_LIMIT"));
+    }
+
+    bound.session.cwd = "/".into();
+    params["cwd"] = json!(r"C:\");
+    params["sandboxPolicy"]["writableRoots"] = json!([r"\\?\C:\"]);
+    validate_for_platform(&params, &bound, false, true)?;
+    Ok(())
+}
+
+#[test]
 fn reviewer_preferences_can_be_saved_and_invalid_reviewers_are_rejected() -> TestResult {
     for reviewer in [json!("user"), json!("auto_review"), Value::Null] {
         let mut params = json!({"edits":[{"keyPath":"approvals_reviewer", "value":reviewer, "mergeStrategy":"replace"}], "reloadUserConfig":true});
@@ -321,7 +367,10 @@ fn project_trust_is_limited_to_the_bound_workspace_and_valid_choices() -> TestRe
         let mut params = json!({"keyPath":key,"value":value,"mergeStrategy":"upsert"});
         prepare_config("config/value/write", &mut params, &bound)?;
         assert_eq!(params["keyPath"], key);
-        assert_eq!(params["filePath"], "/local/.codex/config.toml");
+        assert_eq!(
+            params["filePath"].as_str(),
+            Path::new("/local/.codex").join("config.toml").to_str()
+        );
     }
     for (key, value) in [
         (key, Value::Null),
@@ -342,6 +391,28 @@ fn project_trust_is_limited_to_the_bound_workspace_and_valid_choices() -> TestRe
         assert!(prepare_config("config/batchWrite", &mut params, &bound).is_err());
         assert_eq!(params, before);
     }
+    Ok(())
+}
+
+#[test]
+fn windows_project_trust_requires_the_same_quoted_workspace() -> TestResult {
+    let edit = |path| {
+        json!({"keyPath":format!("projects.{}.trust_level", json!(path)),
+            "value":"trusted","mergeStrategy":"upsert"})
+    };
+    let cwd = "/remote/a.b/project";
+    let equivalent = edit(r"\\?\C:\remote\a.b\project");
+    validate_edit(&equivalent, cwd, true)?;
+    assert!(validate_edit(&equivalent, cwd, false).is_err());
+    for other in [
+        r"C:\Remote\a.b\project",
+        r"C:\remote\a.b\project\..\project",
+        r"C:\remote\a.b\other",
+    ] {
+        assert!(validate_edit(&edit(other), cwd, true).is_err());
+    }
+    let literal = r#"/remote/a.b/"quoted"\name"#;
+    validate_edit(&edit(literal), literal, true)?;
     Ok(())
 }
 

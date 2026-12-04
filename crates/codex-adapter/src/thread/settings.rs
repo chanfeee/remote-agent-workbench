@@ -1,12 +1,39 @@
 use super::execution_policy;
-use remote_codex_core::session::SessionBinding;
+use remote_codex_core::{path, session::SessionBinding};
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 #[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;
+
+pub(crate) fn normalize_paths(settings: &mut Value, sandbox_key: &str, windows: bool) {
+    if !windows {
+        return;
+    }
+    if let Some(cwd) = settings.get_mut("cwd") {
+        normalize_path(cwd);
+    }
+    if let Some(roots) = settings
+        .get_mut(sandbox_key)
+        .and_then(|policy| policy.get_mut("writableRoots"))
+        .and_then(Value::as_array_mut)
+    {
+        for root in roots {
+            normalize_path(root);
+        }
+    }
+}
+
+fn normalize_path(value: &mut Value) {
+    if let Some(Cow::Owned(path)) = value
+        .as_str()
+        .and_then(|path| path::native_remote_posix(path, true))
+    {
+        *value = Value::String(path);
+    }
+}
 
 pub(crate) fn restore(
     snapshot: &Value,
@@ -170,10 +197,10 @@ pub(crate) fn prepare_config(
         }
         for edit in edits {
             known_fields(edit, &["keyPath", "value", "mergeStrategy"])?;
-            validate_edit(edit, &binding.session.cwd)?;
+            validate_edit(edit, &binding.session.cwd, cfg!(windows))?;
         }
     } else {
-        validate_edit(params, &binding.session.cwd)?;
+        validate_edit(params, &binding.session.cwd, cfg!(windows))?;
     }
     params["filePath"] = json!(target.to_str().ok_or_else(invalid)?);
     if batch {
@@ -184,11 +211,21 @@ pub(crate) fn prepare_config(
     Ok(())
 }
 
-fn validate_edit(edit: &Value, cwd: &str) -> Result<(), Fault> {
+fn validate_edit(edit: &Value, cwd: &str, windows: bool) -> Result<(), Fault> {
     let key = edit["keyPath"].as_str().ok_or_else(invalid)?;
     // Match the complete quoted path, never a projects.* prefix: a bound TUI
     // can record the user's trust choice only for its own remote workspace.
-    let project_trust = key == format!("projects.{}.trust_level", json!(cwd));
+    let project_trust = key == format!("projects.{}.trust_level", json!(cwd))
+        || (windows
+            && key
+                .strip_prefix("projects.")
+                .and_then(|key| key.strip_suffix(".trust_level"))
+                .is_some_and(|quoted| {
+                    serde_json::from_str::<String>(quoted).is_ok_and(|path| {
+                        path::matches_native_remote(&path, cwd, windows)
+                            && serde_json::to_string(&path).is_ok_and(|encoded| encoded == quoted)
+                    })
+                }));
     if !preference_key(key) && !project_trust {
         return Err(Fault::new(
             "UNSUPPORTED_CONFIG_SETTING",

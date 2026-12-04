@@ -9,7 +9,10 @@ impl Thread {
         snapshot: &Value,
         full_access: bool,
     ) -> Result<bool, Fault> {
-        let params = settings::restore(snapshot, &self.binding, full_access)?;
+        let windows = cfg!(windows);
+        let mut snapshot = snapshot.clone();
+        settings::normalize_paths(&mut snapshot, "sandboxPolicy", windows);
+        let params = settings::restore(&snapshot, &self.binding, full_access)?;
         let mut events = self.subscribe();
         self.codex
             .engine
@@ -18,21 +21,22 @@ impl Thread {
         // Native acknowledges queued updates, but emits no notification for a no-op.
         // A response alone must never authorize execution in the replacement channel.
         let notification = tokio::time::timeout(Duration::from_secs(5), async {
-            while let Ok(event) = events.recv().await {
+            while let Ok(mut event) = events.recv().await {
                 if event["method"] == "remoteCodex/engineClosed" {
                     break;
                 }
                 if event["method"] == "thread/settings/updated"
                     && event["params"]["threadId"] == self.binding.session.id
-                    && mismatched_setting(
-                        &event["params"]["threadSettings"],
+                    && let Some(current) = event.pointer_mut("/params/threadSettings")
+                    && let Ok(confirmed) = confirm_settings(
+                        current.take(),
                         &params,
-                        snapshot,
+                        &snapshot,
                         &self.binding.session.cwd,
+                        windows,
                     )
-                    .is_none()
                 {
-                    return Some(event["params"]["threadSettings"].clone());
+                    return Some(confirmed);
                 }
             }
             None
@@ -63,14 +67,18 @@ impl Thread {
                 if current.get("summary").is_none() {
                     current["summary"] = self.settings_snapshot()["summary"].clone();
                 }
-                if let Some(field) =
-                    mismatched_setting(&current, &params, snapshot, &self.binding.session.cwd)
-                {
-                    return Err(unconfirmed(&format!(
+                confirm_settings(
+                    current,
+                    &params,
+                    &snapshot,
+                    &self.binding.session.cwd,
+                    windows,
+                )
+                .map_err(|field| {
+                    unconfirmed(&format!(
                         "native {field} does not match the recovery snapshot"
-                    )));
-                }
-                current
+                    ))
+                })?
             }
         };
         execution_policy::validate(&confirmed, &self.binding, full_access)?;
@@ -83,6 +91,20 @@ impl Thread {
         self.bootstrap["reasoningEffort"] = confirmed["effort"].clone();
         self.bootstrap["activePermissionProfile"] = confirmed["activePermissionProfile"].clone();
         Ok(confirmed["sandboxPolicy"]["type"] == "dangerFullAccess")
+    }
+}
+
+fn confirm_settings(
+    mut current: Value,
+    requested: &Value,
+    snapshot: &Value,
+    cwd: &str,
+    windows: bool,
+) -> Result<Value, &'static str> {
+    settings::normalize_paths(&mut current, "sandboxPolicy", windows);
+    match mismatched_setting(&current, requested, snapshot, cwd) {
+        Some(field) => Err(field),
+        None => Ok(current),
     }
 }
 
@@ -140,6 +162,42 @@ fn unconfirmed(detail: &str) -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_confirms_windows_rewrites_and_publishes_posix_paths() -> Result<(), &'static str> {
+        let snapshot = json!({"cwd":"/remote/project", "sandboxPolicy":{
+            "type":"workspaceWrite", "writableRoots":["/remote/project/sub"], "networkAccess":false
+        }});
+        let current = json!({"cwd":r"\\?\C:\remote\project", "sandboxPolicy":{
+            "type":"workspaceWrite", "writableRoots":[r"C:\remote\project\sub"], "networkAccess":false
+        }});
+        let requested = json!({});
+        let confirm = |current, windows| {
+            confirm_settings(current, &requested, &snapshot, "/remote/project", windows)
+        };
+        assert_eq!(confirm(current.clone(), true)?, snapshot);
+        assert_eq!(confirm(current.clone(), false), Err("cwd"));
+        for (pointer, value, expected) in [
+            ("/cwd", r"C:\Remote\project", "cwd"),
+            (
+                "/sandboxPolicy/writableRoots/0",
+                r"C:\remote\project\sub\..\other",
+                "sandboxPolicy",
+            ),
+            (
+                "/sandboxPolicy/writableRoots/0",
+                r"C:\remote\other",
+                "sandboxPolicy",
+            ),
+        ] {
+            let mut different = current.clone();
+            *different
+                .pointer_mut(pointer)
+                .ok_or("missing fixture field")? = json!(value);
+            assert_eq!(confirm(different, true), Err(expected));
+        }
+        Ok(())
+    }
 
     #[test]
     fn recovery_requires_matching_live_permissions_and_preferences() {

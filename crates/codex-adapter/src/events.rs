@@ -1,7 +1,10 @@
 //! Native notification parsing is confined to the versioned adapter.
-use remote_codex_core::session::{
-    ApprovalDecision, ApprovalsReviewer, PermissionPreset, SessionEvent, SessionSettings,
-    TurnOutcome,
+use remote_codex_core::{
+    path,
+    session::{
+        ApprovalDecision, ApprovalsReviewer, PermissionPreset, SessionEvent, SessionSettings,
+        TurnOutcome,
+    },
 };
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
@@ -31,6 +34,14 @@ pub enum Notice {
 }
 
 pub fn notice(event: &mut Value, restrict_commands: bool) -> Result<Notice, Fault> {
+    notice_for_platform(event, restrict_commands, cfg!(windows))
+}
+
+fn notice_for_platform(
+    event: &mut Value,
+    restrict_commands: bool,
+    windows: bool,
+) -> Result<Notice, Fault> {
     let text = |pointer: &str| {
         event
             .pointer(pointer)
@@ -42,13 +53,19 @@ pub fn notice(event: &mut Value, restrict_commands: bool) -> Result<Notice, Faul
             item: text("/params/item/id"),
             turn: text("/params/turn/id"),
         }),
-        Some("thread/settings/updated") => Ok(Notice::Permissions {
-            thread: text("/params/threadId").ok_or_else(invalid)?,
-            full_access: event
-                .pointer("/params/threadSettings/sandboxPolicy/type")
-                .and_then(Value::as_str)
-                == Some("dangerFullAccess"),
-        }),
+        Some("thread/settings/updated") => {
+            let thread = text("/params/threadId").ok_or_else(invalid)?;
+            if let Some(settings) = event.pointer_mut("/params/threadSettings") {
+                crate::thread::normalize_paths(settings, "sandboxPolicy", windows);
+            }
+            Ok(Notice::Permissions {
+                thread,
+                full_access: event
+                    .pointer("/params/threadSettings/sandboxPolicy/type")
+                    .and_then(Value::as_str)
+                    == Some("dangerFullAccess"),
+            })
+        }
         Some("remoteCodex/engineClosed") => Ok(Notice::Closed(
             event
                 .pointer("/params/fault")
@@ -66,6 +83,11 @@ pub fn notice(event: &mut Value, restrict_commands: bool) -> Result<Notice, Faul
             {
                 return Ok(Notice::Other);
             }
+            let cwd = event
+                .pointer("/params/cwd")
+                .and_then(Value::as_str)
+                .and_then(|cwd| path::native_remote_posix(cwd, windows))
+                .ok_or_else(invalid)?;
             let approval = Approval {
                 request_id: event.get("id").ok_or_else(invalid)?.to_string(),
                 thread: text("/params/threadId").ok_or_else(invalid)?,
@@ -75,9 +97,7 @@ pub fn notice(event: &mut Value, restrict_commands: bool) -> Result<Notice, Faul
                 argv: shlex::split(&text("/params/command").ok_or_else(invalid)?)
                     .filter(|v| !v.is_empty())
                     .ok_or_else(invalid)?,
-                cwd: remote_codex_core::path::file_url(&text("/params/cwd").ok_or_else(invalid)?)
-                    .map_err(|_| invalid())?
-                    .to_string(),
+                cwd: path::file_url(&cwd).map_err(|_| invalid())?.to_string(),
             };
             event["params"]["availableDecisions"] = json!(["accept", "cancel"]);
             event["params"]["proposedExecpolicyAmendment"] = Value::Null;
@@ -362,6 +382,31 @@ fn invalid() -> Fault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_command_approval_uses_the_remote_file_url() -> Result<(), Fault> {
+        let mut event = json!({
+            "id": 1, "method": "item/commandExecution/requestApproval",
+            "params": {
+                "threadId":"root", "environmentId":"remote", "turnId":"turn", "itemId":"item",
+                "command":"pwd", "cwd":r"\\?\C:\remote\project with spaces",
+            }
+        });
+        let result = notice_for_platform(&mut event.clone(), true, false);
+        assert!(matches!(result, Err(fault) if fault.code == "INVALID_NATIVE_EVENT"));
+        let notice = notice_for_platform(&mut event, true, true)?;
+        assert!(matches!(notice, Notice::Approval(approval)
+            if approval.cwd == "file:///remote/project%20with%20spaces" && approval.argv == ["pwd"]));
+        assert_eq!(
+            event["params"]["availableDecisions"],
+            json!(["accept", "cancel"])
+        );
+
+        event["params"]["cwd"] = json!(r"C:\remote\project\..\other");
+        let result = notice_for_platform(&mut event, true, true);
+        assert!(matches!(result, Err(fault) if fault.code == "INVALID_NATIVE_EVENT"));
+        Ok(())
+    }
 
     #[test]
     fn projects_mcp_progress_only_with_native_identity_and_bounds_its_message() {
