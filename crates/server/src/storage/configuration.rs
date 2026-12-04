@@ -1,4 +1,4 @@
-use super::{Store, preflight, storage_error};
+use super::{Store, preflight, sqlite_lock_contention, storage_error};
 use crate::{Checked, Result};
 use remote_codex_protocol::{Fault, RemoteConfig};
 use std::{
@@ -105,14 +105,8 @@ fn config_save_error(
     database: &Path,
     dotlock: Option<&(PathBuf, fs::Metadata)>,
 ) -> Fault {
-    const SQLITE_BUSY: i32 = 5;
-    const SQLITE_LOCKED: i32 = 6;
-    let locked = error
-        .as_database_error()
-        .and_then(|error| error.code()?.parse::<i32>().ok())
-        .is_some_and(|code| matches!(code & 0xff, SQLITE_BUSY | SQLITE_LOCKED));
     let message = "cannot persist remote configuration";
-    if !locked {
+    if !sqlite_lock_contention(&error) {
         return storage_error(message, error);
     }
 

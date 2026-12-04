@@ -156,21 +156,21 @@ esac
                     .is_some_and(|cached| Arc::ptr_eq(&cached, &upgraded))
             );
             state.connections.cache_connection(renamed.clone()).await?;
-            let replacement = renamed
+            let replacement = original
                 .retry_deferred_upgrade(&state.store, Some("new"))
                 .await?
                 .ok_or(ClientError::RemoteResponse)?;
             let replacement = Arc::new(replacement);
             state
                 .connections
-                .replace_if_same(&renamed, replacement.clone())
+                .replace_if_same(&original, replacement.clone())
                 .await;
-            assert!(
-                state
-                    .connections
-                    .cached_healthy(&record.id)
-                    .is_some_and(|cached| Arc::ptr_eq(&cached, &replacement))
-            );
+            let cached = state
+                .connections
+                .cached_healthy(&record.id)
+                .ok_or(ClientError::RemoteResponse)?;
+            assert_eq!(cached.identity.build_id, "new");
+            assert_eq!(cached.server.name, "after-rename");
 
             // A cached snapshot can also discover a replacement on reconnect.
             state.connections.cache_connection(renamed.clone()).await?;

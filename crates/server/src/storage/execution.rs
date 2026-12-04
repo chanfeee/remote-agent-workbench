@@ -4,7 +4,7 @@ use super::{
     Store,
     jobs::insert_job,
     retention::{append_events, prune_acknowledged},
-    storage_error,
+    sqlite_lock_contention, storage_error,
 };
 use crate::{Checked, Result};
 use remote_codex_protocol::{CommandApproval, Fault, SessionPermissions};
@@ -225,7 +225,7 @@ impl Store {
         loop {
             match self.pool.begin_with("BEGIN IMMEDIATE").await {
                 Ok(transaction) => return Ok(transaction),
-                Err(error) if ledger_busy(&error) => {
+                Err(error) if sqlite_lock_contention(&error) => {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
                 Err(_) => return Err(Fault::new("STORAGE_ERROR", message)),
@@ -235,21 +235,12 @@ impl Store {
 }
 
 pub(super) fn ledger_error(message: &str, error: sqlx::Error) -> Fault {
-    let code = if ledger_busy(&error) {
+    let code = if sqlite_lock_contention(&error) {
         "EXECUTION_LEDGER_BUSY"
     } else {
         "STORAGE_ERROR"
     };
     Fault::new(code, message)
-}
-
-fn ledger_busy(error: &sqlx::Error) -> bool {
-    const SQLITE_BUSY: i32 = 5;
-    const SQLITE_LOCKED: i32 = 6;
-    error
-        .as_database_error()
-        .and_then(|error| error.code()?.parse::<i32>().ok())
-        .is_some_and(|code| matches!(code & 0xff, SQLITE_BUSY | SQLITE_LOCKED))
 }
 
 async fn operation_state<'e>(

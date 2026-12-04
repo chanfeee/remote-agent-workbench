@@ -78,10 +78,23 @@ pub fn file_url(path: &str) -> Result<url::Url, url::ParseError> {
     if !absolute(path) || has_dot_components(path) {
         return Err(url::ParseError::RelativeUrlWithoutBase);
     }
-    let mut url = url::Url::parse("file:///")?;
+    let mut segments = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .peekable();
+    let mut url = if let Some([drive, b'|']) = segments.peek().map(|first| first.as_bytes())
+        && drive.is_ascii_alphabetic()
+    {
+        // The file URL parser would otherwise reinterpret this POSIX segment as a drive.
+        let drive = char::from(*drive);
+        segments.next();
+        url::Url::parse(&format!("file:///{drive}%7C"))?
+    } else {
+        url::Url::parse("file:///")?
+    };
     url.path_segments_mut()
         .map_err(|()| url::ParseError::RelativeUrlWithoutBase)?
-        .extend(path.split('/').filter(|segment| !segment.is_empty()));
+        .extend(segments);
     Ok(url)
 }
 
@@ -162,6 +175,7 @@ mod tests {
             (r"/remote/a\b", "file:///remote/a%5Cb"),
             ("/remote/a%20b", "file:///remote/a%2520b"),
             ("/remote/%2e%2e", "file:///remote/%252e%252e"),
+            ("/c|/foo", "file:///c%7C/foo"),
         ] {
             assert_eq!(super::file_url(path)?.as_str(), url);
         }

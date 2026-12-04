@@ -348,6 +348,8 @@ fn windows_rewrites_preserve_directory_lock_and_sandbox_boundary() -> TestResult
         let result = validate_for_platform(&params, &bound, false, true);
         assert!(matches!(result, Err(fault) if fault.code == "EXECUTION_PERMISSION_LIMIT"));
     }
+    params["sandboxPolicy"]["writableRoots"] = json!([r"C:\remote\project\..\other"]);
+    assert!(validate_for_platform(&params, &bound, true, true).is_err());
 
     bound.session.cwd = "/".into();
     params["cwd"] = json!(r"C:\");

@@ -76,17 +76,22 @@ impl ConnectionPool {
             .cloned()
     }
 
-    pub(crate) async fn replace_if_same(&self, previous: &Arc<Remote>, replacement: Arc<Remote>) {
+    pub(crate) async fn replace_if_same(&self, previous: &Remote, replacement: Arc<Remote>) {
         let slot = self.lock_slots().get(&previous.server.id).cloned();
         let Some(slot) = slot else { return };
         let mut cached = slot.remote.lock().await;
         if !self.closed.load(Ordering::Acquire)
             && !slot.closing.load(Ordering::Acquire)
-            && cached
-                .as_ref()
-                .is_some_and(|remote| Arc::ptr_eq(remote, previous))
+            && let Some(existing) = cached.as_ref()
+            && Arc::ptr_eq(&existing.ssh, &previous.ssh)
+            && existing.identity.identity == previous.identity.identity
+            && existing.identity.build_id == previous.identity.build_id
         {
-            *cached = Some(replacement);
+            *cached = Some(if existing.server.name == replacement.server.name {
+                replacement
+            } else {
+                Arc::new(replacement.renamed(&existing.server.name))
+            });
         }
     }
 

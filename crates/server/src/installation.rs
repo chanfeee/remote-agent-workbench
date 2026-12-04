@@ -4,7 +4,7 @@ use crate::{
     service::{UPDATE_EXECUTION_BUSY, UPDATE_TRANSFER_BUSY},
     storage::{
         preflight::{dotlock_hint, guard_dotfile_journal, sqlite_fault},
-        sqlite_options, sqlite_options_for_fs,
+        sqlite_lock_contention, sqlite_options, sqlite_options_for_fs,
     },
 };
 use nix::{
@@ -206,11 +206,12 @@ async fn replace_idle(
                             } => finish_replacement(socket, fence, pid, identity).await,
                         };
                     }
-                    Err(error) => (
+                    Err(error) if sqlite_lock_contention(&error) => (
                         "SERVICE_UPDATE_BUSY",
                         "service is busy; retry after active sessions finish",
                         error,
                     ),
+                    Err(error) => ("SERVICE_UPDATE", "cannot begin service inspection", error),
                 }
             }
             Err(error) => ("SERVICE_UPDATE", "cannot inspect service activity", error),

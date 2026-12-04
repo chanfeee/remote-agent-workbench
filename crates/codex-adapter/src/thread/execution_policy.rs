@@ -56,19 +56,19 @@ pub(super) fn validate_for_platform(
                 if !unrestricted && policy["networkAccess"] == true {
                     return Err(exceeds_limit());
                 }
-                if let Some(roots) = policy.get("writableRoots") {
-                    for root in roots.as_array().ok_or_else(exceeds_limit)? {
-                        let root = root.as_str().ok_or_else(exceeds_limit)?;
-                        if !unrestricted
-                            && !path::native_remote_posix(root, windows)
-                                .is_some_and(|path| path::within(&path, &binding.session.cwd))
-                        {
-                            return Err(exceeds_limit());
-                        }
-                    }
-                }
             }
             _ => return Err(exceeds_limit()),
+        }
+        if let Some(roots) = policy.get("writableRoots") {
+            for root in roots.as_array().ok_or_else(exceeds_limit)? {
+                let root = root
+                    .as_str()
+                    .and_then(|root| path::native_remote_posix(root, windows))
+                    .ok_or_else(exceeds_limit)?;
+                if !unrestricted && !path::within(&root, &binding.session.cwd) {
+                    return Err(exceeds_limit());
+                }
+            }
         }
     }
     if let Some(reviewer) = params.get("approvalsReviewer") {
