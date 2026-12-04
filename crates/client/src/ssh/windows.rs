@@ -91,7 +91,13 @@ async fn connect(options: &ConnectOptions, endpoint: &SshEndpoint) -> Result<Han
     .await
     .map_err(|_| ClientError::Timeout)?
     .map_err(failure)?;
-    Box::pin(authentication::authenticate(&mut handle, &resolved, &options, endpoint)).await?;
+    Box::pin(authentication::authenticate(
+        &mut handle,
+        &resolved,
+        &options,
+        endpoint,
+    ))
+    .await?;
     Ok(handle)
 }
 

@@ -264,8 +264,9 @@ mod tests {
             "SessionService::prepare",
             |(service, options): (&'static SessionService, _)| service.prepare(options),
         );
-        check("PreparedSession::open", |(session, trust): (PreparedSession, _)| {
-            session.open(trust)
-        });
+        check(
+            "PreparedSession::open",
+            |(session, trust): (PreparedSession, _)| session.open(trust),
+        );
     }
 }

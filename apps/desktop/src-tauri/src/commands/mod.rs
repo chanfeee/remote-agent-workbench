@@ -59,9 +59,12 @@ mod tests {
         assert_command("session_open", |window, state, (id, input)| {
             session::session_open(window, state, id, input)
         });
-        assert_command("session_trust", |window, state, (id, preparation, accept)| {
-            session::session_trust(window, state, id, preparation, accept)
-        });
+        assert_command(
+            "session_trust",
+            |window, state, (id, preparation, accept)| {
+                session::session_trust(window, state, id, preparation, accept)
+            },
+        );
         assert_command("session_side", session::session_side);
         assert_command("session_fork", session::session_fork);
     }

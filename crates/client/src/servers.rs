@@ -109,7 +109,13 @@ pub(crate) async fn add(
     }
     .for_server(store, &record.id)
     .await?;
-    let ssh = Box::pin(authentication::connect(store, &record, options, request.password)).await?;
+    let ssh = Box::pin(authentication::connect(
+        store,
+        &record,
+        options,
+        request.password,
+    ))
+    .await?;
     let record = store.connection_by_id(&record.id).await?;
     Box::pin(prepare::environment(
         store,
