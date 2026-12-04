@@ -10,6 +10,7 @@ async fn deferred_upgrade_reuses_ssh_during_concurrent_opens() -> Result<()> {
     let root = directory.path();
     let client = super::super::Client::open(super::super::ClientOptions {
         data_dir: Some(root.join("store")),
+        service: super::super::ServiceBundle::embedded(b"fixture bundle", "new".into()),
         ..Default::default()
     })
     .await?;
@@ -47,7 +48,8 @@ case "$1" in
 esac
 "#,
     )?;
-    let service = root.join("service");
+    let service = root.join("new/remote-codex-server");
+    fs::create_dir(root.join("new"))?;
     test_executable(
         &service,
         &format!(
@@ -61,7 +63,7 @@ case "$3" in
             printf '%s\n' '{{"status":"ready"}}'
         else
             : > "$2/waiting"
-            printf '%s\n' '{{"status":"waiting","details":{{"channels":1,"jobs":0}}}}'
+            printf '%s\n' '{{"status":"waiting","details":{{"channels":1,"jobs":2,"transfers":3}}}}'
         fi ;;
     relay)
         IFS= read -r request
@@ -100,13 +102,19 @@ esac
                 Remote::attach_shared(&state.store, record.clone(), access, ssh.clone(), true)
                     .await?,
             );
-            original.mark_deferred_upgrade();
             state.connections.cache_connection(original.clone()).await?;
 
             let (waiting, hello) = state.connect_with_hello(record.clone()).await?;
             assert!(Arc::ptr_eq(&waiting, &original));
             assert_eq!(hello.build_id, "old");
             assert!(root.join("waiting").is_file());
+            let activity = waiting
+                .deferred_activity()
+                .ok_or(ClientError::RemoteResponse)?;
+            assert_eq!(
+                (activity.channels, activity.jobs, activity.transfers),
+                (1, 2, 3)
+            );
 
             client
                 .servers()
@@ -132,6 +140,15 @@ esac
             assert_eq!(hello.build_id, "new");
             assert!(hello.capabilities.iter().any(|value| value == "new"));
             assert_eq!(fs::read_to_string(root.join("ssh-starts"))?, "master\n");
+
+            // A cached snapshot can also discover a replacement on reconnect.
+            state.connections.cache_connection(renamed.clone()).await?;
+            let (refreshed, hello) = state.connect_with_hello(updated.clone()).await?;
+            assert!(!Arc::ptr_eq(&refreshed, &renamed));
+            assert!(Arc::ptr_eq(&refreshed.ssh, &ssh));
+            assert_eq!(hello.build_id, "new");
+            assert_eq!(refreshed.identity.build_id, "new");
+            assert!(!refreshed.deferred_upgrade());
 
             let slot = state.connections.slot(&record.id)?;
             fs::write(root.join("pause"), [])?;

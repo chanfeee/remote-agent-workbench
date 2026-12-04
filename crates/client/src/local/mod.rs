@@ -29,7 +29,8 @@ mod workspace_read;
 
 use crate::{
     ClientError, Result,
-    remote::{Remote, recovery::Recovery},
+    remote::{Remote, bridge::Bridge, recovery::Recovery},
+    servers::start,
     store::LocalStore,
 };
 use generation::{Generation, Recipe};
@@ -100,6 +101,20 @@ impl LocalRuntime {
         let mode = match &options.existing {
             Some(binding) => binding.execution_mode.clone(),
             None => execution_mode(&snapshot.effective)?.to_owned(),
+        };
+        let remote = if mode == "sandboxed"
+            && execution_mode(&snapshot.effective)? == "unrestricted"
+            && !Bridge::supports_sandbox(&remote)
+            && remote.deferred_upgrade()
+        {
+            match remote.retry_deferred_upgrade(store).await {
+                Ok(Some(upgraded)) => Arc::new(upgraded),
+                Ok(None) => remote,
+                Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => remote,
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            remote
         };
         let lease = match &options.existing {
             Some(binding) => Some(

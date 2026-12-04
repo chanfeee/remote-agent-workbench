@@ -52,7 +52,7 @@ rm -rf -- "$RC_CHECK"
 (cd "$RC_STAGE" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RC_ROOT/.hashes-$RC_OPERATION"
 mv "$RC_ROOT/.hashes-$RC_OPERATION" "$RC_STAGE/.files-sha256"
 printf '%s\n' "$RC_SHA256" > "$RC_STAGE/.archive-sha256"
-sync_path "$RC_STAGE"
+sync_tree "$RC_STAGE"
 if mv -T "$RC_STAGE" "$RC_TARGET" 2>/dev/null; then
     RC_STAGE=
     sync_path "$RC_ROOT/runtimes/codex"

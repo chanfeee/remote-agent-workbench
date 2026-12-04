@@ -45,6 +45,14 @@ pub(crate) struct BridgeSessionContext {
 }
 
 impl Bridge {
+    pub(crate) fn supports_sandbox(remote: &Remote) -> bool {
+        remote
+            .identity
+            .capabilities
+            .iter()
+            .any(|capability| capability == SANDBOXED_CHANNEL_CAPABILITY)
+    }
+
     pub(crate) async fn start(
         remote: Arc<Remote>,
         (revision, require_sandbox, workspace, workspace_read): (i64, bool, &str, bool),
@@ -52,18 +60,17 @@ impl Bridge {
         mcp: Vec<remote_codex_protocol::ExecutionCommand>,
         context: BridgeSessionContext,
     ) -> Result<Self> {
-        if require_sandbox
-            && !remote
-                .identity
-                .capabilities
-                .iter()
-                .any(|capability| capability == SANDBOXED_CHANNEL_CAPABILITY)
-        {
-            return Err(Fault::new(
-                "SERVICE_UPDATE_REQUIRED",
-                "update the remote execution service to resume this session with its saved sandbox",
-            )
-            .into());
+        if require_sandbox && !Self::supports_sandbox(&remote) {
+            let mut message =
+                "update the remote execution service to resume this session with its saved sandbox"
+                    .to_owned();
+            if let Some(activity) = remote.deferred_activity() {
+                message.push_str(&format!(
+                    ". Running service version {:?} has {} active channel(s), {} unfinished job(s), and {} active transfer(s).",
+                    remote.identity.version, activity.channels, activity.jobs, activity.transfers
+                ));
+            }
+            return Err(Fault::new("SERVICE_UPDATE_REQUIRED", &message).into());
         }
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let capability = format!(

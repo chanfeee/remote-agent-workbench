@@ -227,7 +227,7 @@ impl State {
         }
         let recovered = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
-            recover_cached(&self.store, &mut cached),
+            recover_cached(&self.store, &mut cached, self.bundle().sha256),
         )
         .await?;
         if let Some((remote, hello)) = recovered {
@@ -286,10 +286,16 @@ impl State {
 async fn recover_cached(
     store: &LocalStore,
     cached: &mut Option<Arc<Remote>>,
+    expected_build: &str,
 ) -> Result<Option<(Arc<Remote>, Hello)>> {
-    let Some(remote) = cached.as_ref() else {
+    let Some(mut remote) = cached.clone() else {
         return Ok(None);
     };
+    if !expected_build.is_empty()
+        && !start::matches_bundle(remote.access.service_executable.as_deref(), expected_build)
+    {
+        return Ok(None);
+    }
     if !remote
         .ssh
         .matches_server_transport(store, &remote.server.id)
@@ -300,13 +306,35 @@ async fn recover_cached(
     let Ok(hello) = remote.recover(false).await else {
         return Ok(None);
     };
+    let current_build = !expected_build.is_empty() && hello.build_id == expected_build;
+    if hello.build_id != remote.identity.build_id {
+        let refreshed = remote.refreshed(hello.clone());
+        if !current_build && remote.deferred_upgrade() {
+            refreshed.mark_deferred_upgrade(remote.deferred_activity());
+        }
+        remote = Arc::new(refreshed);
+        *cached = Some(remote.clone());
+    }
+    if current_build {
+        return Ok(Some((remote, hello)));
+    }
+    if !expected_build.is_empty() {
+        remote.mark_deferred_upgrade(None);
+    }
     if !remote.deferred_upgrade() {
-        return Ok(Some((remote.clone(), hello)));
+        return Ok(Some((remote, hello)));
     }
     match remote.retry_deferred_upgrade(store).await {
-        Ok(None) => Ok(Some((remote.clone(), hello))),
-        Ok(Some(upgraded)) => Ok(Some(replace_cached(cached, Arc::new(upgraded)))),
-        Err(start::Error::MissingExecutable(_)) => Ok(None),
+        Ok(None) => Ok(Some((remote, hello))),
+        Ok(Some(upgraded))
+            if expected_build.is_empty() || upgraded.identity.build_id == expected_build =>
+        {
+            Ok(Some(replace_cached(cached, Arc::new(upgraded))))
+        }
+        Ok(Some(_)) | Err(start::Error::MissingExecutable(_)) => Ok(None),
+        Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => {
+            Ok(Some((remote, hello)))
+        }
         Err(start::Error::Other(error)) if recovery::transient(&error) => Ok(None),
         Err(error) => Err(error.into()),
     }

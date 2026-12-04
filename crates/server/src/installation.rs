@@ -17,7 +17,10 @@ use remote_codex_protocol::{
     UPDATE_FENCE_CAPABILITY,
 };
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
+use sqlx::{
+    Connection, Sqlite, SqliteConnection, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteLockingMode},
+};
 use std::{fs::File, path::Path, time::Duration};
 use tokio::time::Instant;
 
@@ -77,6 +80,12 @@ pub async fn prepare_with_startup_check(
         )
     })?;
     let startup_error = check().err();
+    let (options, is_cluster_fs) = sqlite_options(root);
+    let (retirement_budget, poll_interval) = if is_cluster_fs {
+        (Duration::from_secs(6), Duration::from_millis(250))
+    } else {
+        (Duration::from_secs(2), Duration::from_millis(100))
+    };
     let retirement_deadline = if startup_error.is_none()
         && let Some(hello) = hello.as_ref().filter(|hello| {
             hello
@@ -91,7 +100,12 @@ pub async fn prepare_with_startup_check(
             )
         })?;
         handshake::call(&mut stream, Request::PrepareUpdate, Some(&hello.identity)).await?;
-        Some(Instant::now() + Duration::from_secs(2))
+        let deadline = Instant::now() + retirement_budget;
+        if is_cluster_fs {
+            // Give the retiring supervisor a chance to acquire SQLite's dotlock first.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Some(deadline)
     } else {
         if hello.is_none() {
             process::verify(root, pid)?;
@@ -99,15 +113,22 @@ pub async fn prepare_with_startup_check(
         None
     };
     loop {
-        let preparation =
-            replace_idle(root, socket, hello.as_ref(), pid, startup_error.as_ref()).await?;
+        let preparation = replace_idle(
+            root,
+            socket,
+            hello.as_ref(),
+            pid,
+            startup_error.as_ref(),
+            (options.clone(), is_cluster_fs),
+        )
+        .await?;
         if !retirement_deadline.is_some_and(|deadline| Instant::now() < deadline)
             || !matches!(&preparation, Preparation::Waiting(activity)
                 if activity.channels > 0 && activity.transfers == 0)
         {
             return Ok(preparation);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(poll_interval).await;
     }
 }
 
@@ -117,12 +138,12 @@ async fn replace_idle(
     hello: Option<&Hello>,
     pid: i32,
     startup_error: Option<&Fault>,
+    (options, is_cluster_fs): (SqliteConnectOptions, bool),
 ) -> Result<Preparation> {
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
         .checked("SERVICE_UPDATE", "cannot inspect installation database")?;
     let _database_file = paths::file(&database)?;
-    let (options, is_cluster_fs) = sqlite_options(root);
     if is_cluster_fs {
         guard_dotfile_journal(&database)?;
     }

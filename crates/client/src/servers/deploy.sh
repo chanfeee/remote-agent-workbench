@@ -40,7 +40,7 @@ else
     cp -- "$RC_INCOMING" "$RC_STAGE/remote-codex-server"
     chmod 700 "$RC_STAGE/remote-codex-server"
     "$RC_STAGE/remote-codex-server" --version >/dev/null
-    sync_path "$RC_STAGE"
+    sync_path "$RC_STAGE/remote-codex-server" "$RC_STAGE"
     if mv -T "$RC_STAGE" "$RC_TARGET" 2>/dev/null; then
         RC_STAGE=
         sync_path "$RC_ROOT/runtimes/service"

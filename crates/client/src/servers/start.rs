@@ -3,7 +3,7 @@ use crate::{
     connection::SshEndpoint,
     ssh::{SshTransport, quote, ssh_access_error, startup_fault_message, startup_stderr_summary},
 };
-use remote_codex_protocol::ServiceStart;
+use remote_codex_protocol::{ServiceActivity, ServiceStart};
 
 #[derive(Debug)]
 pub(crate) enum Error {
@@ -25,6 +25,10 @@ impl From<Error> for ClientError {
     }
 }
 
+pub(crate) fn matches_bundle(program: Option<&str>, sha256: &str) -> bool {
+    program.is_some_and(|path| path.ends_with(&format!("/{sha256}/remote-codex-server")))
+}
+
 /// A busy supervisor remains usable if the subsequent handshake validates its
 /// identity and protocol. Its update waits until the service is idle.
 pub(crate) async fn ensure(
@@ -32,7 +36,7 @@ pub(crate) async fn ensure(
     endpoint: &SshEndpoint,
     program: &str,
     root: &str,
-) -> Result<bool, Error> {
+) -> Result<Option<ServiceActivity>, Error> {
     let script = format!(
         "exec {} --state {} ensure --json\n",
         quote(program)?,
@@ -40,8 +44,12 @@ pub(crate) async fn ensure(
     );
     let output = ssh.capture_script(endpoint, &script).await?;
     match decode(output.status, &output.stdout, &output.stderr)? {
-        ServiceStart::Ready => Ok(false),
-        ServiceStart::Waiting(activity) if activity.channels >= 0 && activity.jobs >= 0 => Ok(true),
+        ServiceStart::Ready => Ok(None),
+        ServiceStart::Waiting(activity)
+            if activity.channels >= 0 && activity.jobs >= 0 && activity.transfers >= 0 =>
+        {
+            Ok(Some(activity))
+        }
         ServiceStart::Failed(mut fault) => {
             if fault.code == "SERVICE_ERROR" && fault.message == "remote service failed to start" {
                 fault.message = format!(

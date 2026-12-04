@@ -71,10 +71,7 @@ pub(super) async fn environment(
     let mut access = store.server_access(&record.id).await?;
     let needs_install = setup
         || access.service_root.is_none()
-        || !access
-            .service_executable
-            .as_deref()
-            .is_some_and(|path| path.ends_with(&format!("/{}/remote-codex-server", bundle.sha256)));
+        || !start::matches_bundle(access.service_executable.as_deref(), bundle.sha256);
     let running = if needs_install {
         None
     } else {
@@ -103,8 +100,8 @@ pub(super) async fn environment(
         } => Remote::attach_with(store, record, access, ssh, false).await?,
         _ => Remote::attach(store, record, access, ssh).await?,
     };
-    if deferred {
-        remote.mark_deferred_upgrade();
+    if let Some(activity) = deferred {
+        remote.mark_deferred_upgrade(Some(activity));
         progress(PrepareEvent::Stage(PrepareStage::UseRunningService));
     }
     Ok(remote)
