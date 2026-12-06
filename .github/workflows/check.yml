@@ -318,12 +318,38 @@ jobs:
       - run: cargo test-isolated -p remote-codex-core -p remote-codex-platform --tests --locked --offline
       - run: cargo test-isolated -p remote-codex-transfer --test windows --locked --offline
       - run: cargo test-isolated -p remote-codex-adapter --test gateway --locked --offline
+      - run: cargo test-isolated -p remote-codex-core --lib --locked --offline
+      - run: cargo test-isolated -p remote-codex-adapter --lib --locked --offline
+      - run: cargo test-isolated -p remote-codex-client --lib --locked --offline -- futures_stay_small
+      - run: cargo test-isolated -p remote-codex-desktop --lib --locked --offline
       - run: cargo build -p remote-codex --locked --offline
       - run: ./target/debug/remote-codex.exe --help
       - name: Build isolated desktop E2E application
         env:
           CARGO_NET_OFFLINE: 'true'
         run: npm --prefix apps/desktop run build:e2e
+      - name: Verify Windows desktop stack reserve
+        shell: pwsh
+        run: |
+          @'
+          import struct
+          from pathlib import Path
+
+          path = Path(".artifacts/test/desktop-e2e/cargo/debug/remote-codex-desktop.exe")
+          with path.open("rb") as executable:
+              executable.seek(0x3C)
+              pe, = struct.unpack("<I", executable.read(4))
+              executable.seek(pe)
+              assert executable.read(4) == b"PE\0\0", f"{path}: missing PE signature"
+              executable.seek(pe + 24)  # Skip the signature and COFF header.
+              optional_header = executable.read(0x50)
+
+          magic, = struct.unpack_from("<H", optional_header)
+          assert magic == 0x020B, f"{path}: expected a PE32+ optional header"
+          reserve, = struct.unpack_from("<Q", optional_header, 0x48)
+          assert reserve >= 8 * 1024 * 1024, f"{path}: expected at least 8 MiB, got {reserve} bytes"
+          print(f"{path}: stack reserve is {reserve} bytes")
+          '@ | python -X utf8=0 -
       - name: Prepare private Windows E2E run directory
         shell: pwsh
         run: |

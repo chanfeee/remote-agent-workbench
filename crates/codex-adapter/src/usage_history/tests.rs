@@ -78,12 +78,15 @@ async fn verifies_home_and_thread_and_supports_archived_native_history() -> Resu
     );
     let outside = home.path().join("outside.jsonl");
     tokio::fs::rename(&path, &outside).await?;
-    std::os::unix::fs::symlink(&outside, &path)?;
-    assert!(
-        read(home.path(), "bound-thread", path.to_str())
-            .await
-            .is_none()
-    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, &path)?;
+        assert!(
+            read(home.path(), "bound-thread", path.to_str())
+                .await
+                .is_none()
+        );
+    }
     let archived = home.path().join("archived_sessions");
     tokio::fs::create_dir(&archived).await?;
     let restored = archived.join("rollout.jsonl");

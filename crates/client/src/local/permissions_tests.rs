@@ -111,6 +111,7 @@ async fn streaming_file_writes_use_the_confirmed_channel_grant() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn native_ancestry_scopes_children_and_revocation_to_the_current_generation() -> TestResult {
     use remote_codex_adapter::program::Launch;
