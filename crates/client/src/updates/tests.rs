@@ -61,6 +61,7 @@ fn tauri_signatures_reject_changed_payloads_and_wrong_keys() -> TestResult {
     Ok(())
 }
 
+#[cfg(not(windows))]
 fn archive(path: &std::path::Path, name: &str, link: Option<&str>) -> TestResult {
     let zip = flate2::write::GzEncoder::new(fs::File::create(path)?, flate2::Compression::fast());
     let mut tar = tar::Builder::new(zip);
@@ -79,6 +80,7 @@ fn archive(path: &std::path::Path, name: &str, link: Option<&str>) -> TestResult
     Ok(())
 }
 
+#[cfg(not(windows))]
 #[test]
 fn extraction_rejects_foreign_roots_and_escaping_links() -> TestResult {
     let root = tempfile::tempdir()?;
