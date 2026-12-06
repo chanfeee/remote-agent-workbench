@@ -1,5 +1,5 @@
 use super::{Client, ServiceBundle};
-use crate::{ClientError, Result, connection::SshEndpoint};
+use crate::{ClientError, Result, connection::SshEndpoint, store::ConnectionRecord};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -10,7 +10,8 @@ use std::{
 
 static FIXTURE_BUNDLE_INIT: Mutex<()> = Mutex::new(());
 static FIXTURE_BUNDLE: OnceLock<ServiceBundle> = OnceLock::new();
-static FIXTURE_SERVERS: Mutex<Option<HashSet<(PathBuf, String)>>> = Mutex::new(None);
+type FixtureServerKey = (PathBuf, String, Option<String>, String, Option<u16>);
+static FIXTURE_SERVERS: Mutex<Option<HashSet<FixtureServerKey>>> = Mutex::new(None);
 
 fn fixture_server_executable() -> Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name("remote-codex-server"))
@@ -33,25 +34,36 @@ fn desktop_fixture_bundle() -> Result<&'static ServiceBundle> {
     Ok(FIXTURE_BUNDLE.get_or_init(|| bundle))
 }
 
-fn register_fixture_server(directory: PathBuf, server_id: String) -> Result<()> {
+fn fixture_server_key(directory: &Path, server: &ConnectionRecord) -> FixtureServerKey {
+    let endpoint = &server.endpoint;
+    (
+        directory.to_path_buf(),
+        server.id.clone(),
+        endpoint.user().map(str::to_owned),
+        endpoint.host().to_owned(),
+        endpoint.port(),
+    )
+}
+
+fn register_fixture_server(directory: &Path, server: &ConnectionRecord) -> Result<()> {
     FIXTURE_SERVERS
         .lock()
         .map_err(|_| ClientError::RemoteResponse)?
         .get_or_insert_with(HashSet::new)
-        .insert((directory, server_id));
+        .insert(fixture_server_key(directory, server));
     Ok(())
 }
 
 pub(super) fn fixture_bundle_for(
     directory: &Path,
-    server_id: &str,
+    server: &ConnectionRecord,
 ) -> Option<&'static ServiceBundle> {
     let servers = FIXTURE_SERVERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     if servers
         .as_ref()?
-        .contains(&(directory.to_path_buf(), server_id.to_owned()))
+        .contains(&fixture_server_key(directory, server))
     {
         return FIXTURE_BUNDLE.get();
     }
@@ -102,7 +114,7 @@ impl Client {
         store
             .set_service_installation(&record, &path(&program)?, &path(&root)?, revision)
             .await?;
-        register_fixture_server(self.0.directory.clone(), record.id)
+        register_fixture_server(&self.0.directory, &record)
     }
 }
 
@@ -125,14 +137,24 @@ mod tests {
     #[test]
     fn fixture_bundle_requires_a_registered_directory_and_server() -> Result<()> {
         let directory = tempfile::tempdir()?;
-        let server_id = "fixture-server";
+        let mut server = ConnectionRecord {
+            id: "fixture-server".into(),
+            name: "Fixture SSH".into(),
+            endpoint: SshEndpoint::parse("test@127.0.0.1", Some(2222))?,
+            runtime: None,
+        };
         FIXTURE_BUNDLE.get_or_init(ServiceBundle::default);
 
-        assert!(fixture_bundle_for(directory.path(), server_id).is_none());
-        register_fixture_server(directory.path().to_path_buf(), server_id.into())?;
-        assert!(fixture_bundle_for(directory.path(), server_id).is_some());
-        assert!(fixture_bundle_for(directory.path(), "other-server").is_none());
-        assert!(fixture_bundle_for(&directory.path().join("other"), server_id).is_none());
+        assert!(fixture_bundle_for(directory.path(), &server).is_none());
+        register_fixture_server(directory.path(), &server)?;
+        assert!(fixture_bundle_for(directory.path(), &server).is_some());
+        let mut other = server.clone();
+        other.id = "other-server".into();
+        assert!(fixture_bundle_for(directory.path(), &other).is_none());
+        assert!(fixture_bundle_for(&directory.path().join("other"), &server).is_none());
+
+        server.endpoint = SshEndpoint::parse("test@real-host.example", Some(2222))?;
+        assert!(fixture_bundle_for(directory.path(), &server).is_none());
         Ok(())
     }
 }

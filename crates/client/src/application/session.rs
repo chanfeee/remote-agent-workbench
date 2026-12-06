@@ -182,7 +182,7 @@ impl PreparedSession {
         } else {
             self.plan.trust.require_approval()?;
         }
-        let expected_build = state.bundle_for(&self.remote.server.id).sha256;
+        let expected_build = state.bundle_for(&self.remote.server).sha256;
         let runtime = Box::pin(LocalRuntime::open(
             &state.store,
             self.remote,

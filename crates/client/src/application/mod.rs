@@ -328,9 +328,12 @@ impl State {
         }
     }
 
-    pub(super) fn bundle_for(&self, _server_id: &str) -> crate::servers::ServerBundle<'_> {
+    pub(super) fn bundle_for(
+        &self,
+        _server: &crate::store::ConnectionRecord,
+    ) -> crate::servers::ServerBundle<'_> {
         #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
-        if let Some(fixture) = e2e::fixture_bundle_for(&self.directory, _server_id) {
+        if let Some(fixture) = e2e::fixture_bundle_for(&self.directory, _server) {
             return crate::servers::ServerBundle {
                 bytes: fixture.bytes(),
                 sha256: &fixture.sha256,
