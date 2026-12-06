@@ -253,20 +253,15 @@ impl SessionService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{future::Future, mem::size_of};
+    use crate::application::assert_small_future;
 
     #[test]
     fn session_opening_futures_stay_small() {
-        // Inspect the types without connecting or preparing a remote session.
-        fn check<Args, F: Future>(name: &str, _entrypoint: impl FnOnce(Args) -> F) {
-            let bytes = size_of::<F>();
-            assert!(bytes <= 16 * 1024, "{name} future is {bytes} bytes");
-        }
-        check(
+        assert_small_future(
             "SessionService::prepare",
             |(service, options): (&'static SessionService, _)| service.prepare(options),
         );
-        check(
+        assert_small_future(
             "PreparedSession::open",
             |(session, trust): (PreparedSession, _)| session.open(trust),
         );

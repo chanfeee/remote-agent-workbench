@@ -318,9 +318,8 @@ jobs:
       - run: cargo test-isolated -p remote-codex-core -p remote-codex-platform --tests --locked --offline
       - run: cargo test-isolated -p remote-codex-transfer --test windows --locked --offline
       - run: cargo test-isolated -p remote-codex-adapter --test gateway --locked --offline
-      - run: cargo test-isolated -p remote-codex-core --lib --locked --offline
       - run: cargo test-isolated -p remote-codex-adapter --lib --locked --offline
-      - run: cargo test-isolated -p remote-codex-client --lib --locked --offline -- futures_stay_small
+      - run: cargo test-isolated -p remote-codex-client --lib --locked --offline -- futures_stay_small remote::configuration::tests
       - run: cargo test-isolated -p remote-codex-desktop --lib --locked --offline
       - run: cargo build -p remote-codex --locked --offline
       - run: ./target/debug/remote-codex.exe --help

@@ -330,6 +330,16 @@ impl State {
 }
 
 #[cfg(test)]
+fn assert_small_future<Args, F: std::future::Future>(
+    name: &str,
+    _entrypoint: impl FnOnce(Args) -> F,
+) {
+    // Infer the future type without invoking the entry point.
+    let bytes = std::mem::size_of::<F>();
+    assert!(bytes <= 16 * 1024, "{name} future is {bytes} bytes");
+}
+
+#[cfg(test)]
 mod service_bundle_tests {
     use super::*;
 
