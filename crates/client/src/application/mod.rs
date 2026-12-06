@@ -327,6 +327,17 @@ impl State {
             sha256: &self.options.service.sha256,
         }
     }
+
+    pub(super) fn bundle_for(&self, _server_id: &str) -> crate::servers::ServerBundle<'_> {
+        #[cfg(all(feature = "desktop-e2e", target_os = "macos"))]
+        if let Some(fixture) = e2e::fixture_bundle_for(&self.directory, _server_id) {
+            return crate::servers::ServerBundle {
+                bytes: fixture.bytes(),
+                sha256: &fixture.sha256,
+            };
+        }
+        self.bundle()
+    }
 }
 
 #[cfg(test)]

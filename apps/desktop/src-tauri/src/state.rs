@@ -17,14 +17,6 @@ use zeroize::Zeroizing;
 
 include!(concat!(env!("OUT_DIR"), "/bundled.rs"));
 
-fn service_bundle() -> Result<ServiceBundle> {
-    #[cfg(all(feature = "e2e", target_os = "macos"))]
-    if std::env::var_os("REMOTE_CODEX_E2E_RUN").is_some() {
-        return Ok(ServiceBundle::desktop_fixture()?);
-    }
-    Ok(ServiceBundle::embedded(SERVICE, SERVICE_SHA.into()))
-}
-
 pub(crate) use crate::events::Event;
 
 #[derive(Default)]
@@ -113,7 +105,7 @@ impl WindowState {
             desktop_discovery: true,
             codex_program: program,
             local_extensions: Some(local_extensions),
-            service: service_bundle()?,
+            service: ServiceBundle::embedded(SERVICE, SERVICE_SHA.into()),
             authentication: Some(crate::authentication::handler(
                 authentication.clone(),
                 events.clone(),

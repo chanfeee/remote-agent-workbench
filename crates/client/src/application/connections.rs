@@ -244,9 +244,10 @@ impl State {
         if let (Some(binding), Some(remote)) = (binding, cached.as_ref()) {
             binding.check_remote(remote)?;
         }
+        let bundle = self.bundle_for(&record.id);
         let recovered = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
-            recover_cached(&self.store, &mut cached, self.bundle().sha256),
+            recover_cached(&self.store, &mut cached, bundle.sha256),
         )
         .await?;
         if let Some((remote, hello)) = recovered {
@@ -275,7 +276,7 @@ impl State {
                 self.options.interactive,
                 !self.options.disable_saved_ssh_passwords,
                 true,
-                self.bundle(),
+                bundle,
                 |event| self.progress(event),
             ),
         )

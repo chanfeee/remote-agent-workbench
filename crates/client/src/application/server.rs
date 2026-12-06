@@ -200,6 +200,7 @@ impl ServerService {
             true,
         )?;
         state.connections.evict_connection(&record.id).await?;
+        let bundle = state.bundle_for(&record.id);
         let remote = crate::ssh::interaction::scope(
             state.options.authentication.clone(),
             servers::ensure(
@@ -209,7 +210,7 @@ impl ServerService {
                 state.options.interactive,
                 !state.options.disable_saved_ssh_passwords,
                 false,
-                state.bundle(),
+                bundle,
                 |event| state.progress(event),
             ),
         )
