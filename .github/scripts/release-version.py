@@ -10,8 +10,10 @@ def main():
         raise SystemExit("Usage: release-version.py VERSION")
     version = sys.argv[1].removeprefix("v")
     number = r"(?:0|[1-9][0-9]*)"
-    if re.fullmatch(rf"{number}\.{number}\.{number}", version) is None:
-        raise SystemExit("Release version must be X.Y.Z, for example 1.2.3.")
+    identifier = rf"(?:{number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+    pattern = rf"{number}\.{number}\.{number}(?:-{identifier}(?:\.{identifier})*)?"
+    if re.fullmatch(pattern, version) is None:
+        raise SystemExit("Release version must be X.Y.Z or X.Y.Z-PRERELEASE in SemVer 2.0 format, without build metadata.")
 
     root = Path(__file__).resolve().parents[2]
     cargo = root / "Cargo.toml"

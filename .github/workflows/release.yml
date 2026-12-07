@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Optional release tag override (e.g. v0.9.1). Defaults to git-cliff --bump.'
+        description: 'Optional release tag override (e.g. v0.9.1 or v0.9.2-alpha.1). Defaults to git-cliff --bump.'
         required: false
         type: string
 
@@ -220,7 +220,13 @@ jobs:
           APP_HELP
             printf '%s\n' "$RELEASE_NOTES"
           } > "$RUNNER_TEMP/release-notes.md"
-          gh release create "$RELEASE_VERSION" ./* --draft \
+          create_flags=()
+          publish_flags=(--latest)
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            create_flags=(--prerelease)
+            publish_flags=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_VERSION" ./* --draft "${create_flags[@]}" \
             --target "$GITHUB_SHA" --title "$RELEASE_VERSION" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
-          gh release edit "$RELEASE_VERSION" --draft=false --latest
+          gh release edit "$RELEASE_VERSION" --draft=false "${publish_flags[@]}"
