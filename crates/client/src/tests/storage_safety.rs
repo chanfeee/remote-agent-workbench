@@ -5,10 +5,7 @@ use crate::{
     store::{LocalStore, Revision},
 };
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-};
+use std::fs;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -67,8 +64,11 @@ async fn existing_client_refuses_writes_after_a_newer_schema_is_installed() -> T
     Ok(())
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn state_paths_reject_symlinks_and_insecure_permissions() -> TestResult {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
     let root = tempfile::tempdir()?;
     let actual = root.path().join("actual");
     fs::create_dir(&actual)?;

@@ -20,6 +20,10 @@ use std::{
 use tokio::sync::{Mutex, Notify, Semaphore};
 
 const MAX_WORKSPACE_TEXT_STREAMS: usize = 4;
+pub(crate) const UPDATE_EXECUTION_BUSY: &str =
+    "Execution is active. Retry after active sessions finish.";
+pub(crate) const UPDATE_TRANSFER_BUSY: &str =
+    "An upload or session sync is in progress. Retry shortly.";
 
 pub struct Service {
     pub store: Store,
@@ -164,21 +168,13 @@ impl Service {
                 let mut executions = self.executions.lock().await;
                 executions.retain(|_, execution| execution.alive.load(Ordering::Acquire));
                 if !executions.is_empty() {
-                    return Err(Fault::new(
-                        "SERVICE_UPDATE_BUSY",
-                        "Execution is active. Retry after active sessions finish.",
-                    ));
+                    return Err(Fault::new("SERVICE_UPDATE_BUSY", UPDATE_EXECUTION_BUSY));
                 }
                 let mut files = self
                     .files
                     .lock()
                     .checked("FILE_SERVICE", "File service is unavailable.")?;
-                let busy = || {
-                    Fault::new(
-                        "SERVICE_UPDATE_BUSY",
-                        "An upload or session sync is in progress. Retry shortly.",
-                    )
-                };
+                let busy = || Fault::new("SERVICE_UPDATE_BUSY", UPDATE_TRANSFER_BUSY);
                 // Hold the exclusive update fence until shutdown is visible to new sync requests.
                 let sync = self.session_sync.try_write().map_err(|error| match error {
                     TryLockError::WouldBlock => busy(),

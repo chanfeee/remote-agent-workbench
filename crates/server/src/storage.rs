@@ -298,6 +298,15 @@ fn wal_unavailable(error: &sqlx::Error) -> bool {
         })
 }
 
+pub(crate) fn sqlite_lock_contention(error: &sqlx::Error) -> bool {
+    const SQLITE_BUSY: i32 = 5;
+    const SQLITE_LOCKED: i32 = 6;
+    error
+        .as_database_error()
+        .and_then(|error| error.code()?.parse::<i32>().ok())
+        .is_some_and(|code| matches!(code & 0xff, SQLITE_BUSY | SQLITE_LOCKED))
+}
+
 fn storage_error(message: &str, error: sqlx::Error) -> Fault {
     preflight::sqlite_fault("STORAGE_ERROR", message, error, None)
 }

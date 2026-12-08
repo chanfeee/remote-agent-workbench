@@ -1,9 +1,10 @@
 //! Replace an idle supervisor without changing its persisted installation identity.
 use crate::{
     Checked, Result, paths,
+    service::{UPDATE_EXECUTION_BUSY, UPDATE_TRANSFER_BUSY},
     storage::{
         preflight::{dotlock_hint, guard_dotfile_journal, sqlite_fault},
-        sqlite_options, sqlite_options_for_fs,
+        sqlite_lock_contention, sqlite_options, sqlite_options_for_fs,
     },
 };
 use nix::{
@@ -17,7 +18,10 @@ use remote_codex_protocol::{
     UPDATE_FENCE_CAPABILITY,
 };
 use sha2::{Digest, Sha256};
-use sqlx::{Connection, Sqlite, SqliteConnection, Transaction, sqlite::SqliteLockingMode};
+use sqlx::{
+    Connection, Sqlite, SqliteConnection, Transaction,
+    sqlite::{SqliteConnectOptions, SqliteLockingMode},
+};
 use std::{fs::File, path::Path, time::Duration};
 use tokio::time::Instant;
 
@@ -77,6 +81,12 @@ pub async fn prepare_with_startup_check(
         )
     })?;
     let startup_error = check().err();
+    let (options, is_cluster_fs) = sqlite_options(root);
+    let (retirement_budget, poll_interval) = if is_cluster_fs {
+        (Duration::from_secs(6), Duration::from_millis(250))
+    } else {
+        (Duration::from_secs(2), Duration::from_millis(100))
+    };
     let retirement_deadline = if startup_error.is_none()
         && let Some(hello) = hello.as_ref().filter(|hello| {
             hello
@@ -91,23 +101,50 @@ pub async fn prepare_with_startup_check(
             )
         })?;
         handshake::call(&mut stream, Request::PrepareUpdate, Some(&hello.identity)).await?;
-        Some(Instant::now() + Duration::from_secs(2))
+        let deadline = Instant::now() + retirement_budget;
+        if is_cluster_fs {
+            // Give the retiring supervisor a chance to acquire SQLite's dotlock first.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Some(deadline)
     } else {
         if hello.is_none() {
             process::verify(root, pid)?;
         }
         None
     };
+    let mut last_waiting = None;
     loop {
-        let preparation =
-            replace_idle(root, socket, hello.as_ref(), pid, startup_error.as_ref()).await?;
-        if !retirement_deadline.is_some_and(|deadline| Instant::now() < deadline)
-            || !matches!(&preparation, Preparation::Waiting(activity)
-                if activity.channels > 0 && activity.transfers == 0)
+        if let (Some(deadline), Some(activity)) = (retirement_deadline, last_waiting)
+            && Instant::now() >= deadline
         {
-            return Ok(preparation);
+            return Ok(Preparation::Waiting(activity));
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let result = replace_idle(
+            root,
+            socket,
+            hello.as_ref(),
+            pid,
+            startup_error.as_ref(),
+            (options.clone(), is_cluster_fs),
+            retirement_deadline,
+        )
+        .await;
+        let preparation = match (result, last_waiting) {
+            (Err(error), Some(activity)) if error.code == "SERVICE_UPDATE_BUSY" => {
+                return Ok(Preparation::Waiting(activity));
+            }
+            (result, _) => result?,
+        };
+        match (retirement_deadline, preparation) {
+            (Some(deadline), Preparation::Waiting(activity))
+                if activity.channels > 0 && activity.transfers == 0 =>
+            {
+                last_waiting = Some(activity);
+                tokio::time::sleep_until((Instant::now() + poll_interval).min(deadline)).await;
+            }
+            (_, preparation) => return Ok(preparation),
+        }
     }
 }
 
@@ -117,12 +154,13 @@ async fn replace_idle(
     hello: Option<&Hello>,
     pid: i32,
     startup_error: Option<&Fault>,
+    (options, is_cluster_fs): (SqliteConnectOptions, bool),
+    retirement_deadline: Option<Instant>,
 ) -> Result<Preparation> {
     let database = root.join("execution.sqlite3");
     std::fs::symlink_metadata(&database)
         .checked("SERVICE_UPDATE", "cannot inspect installation database")?;
     let _database_file = paths::file(&database)?;
-    let (options, is_cluster_fs) = sqlite_options(root);
     if is_cluster_fs {
         guard_dotfile_journal(&database)?;
     }
@@ -135,6 +173,9 @@ async fn replace_idle(
             .any(|c| c == UPDATE_FENCE_CAPABILITY)
     });
     loop {
+        if let Some(deadline) = retirement_deadline {
+            options = options.busy_timeout(deadline.saturating_duration_since(Instant::now()));
+        }
         let connected = SqliteConnection::connect_with(&options.filename(&database)).await;
         let (code, message, error) = match connected {
             Ok(mut connection) => {
@@ -165,11 +206,12 @@ async fn replace_idle(
                             } => finish_replacement(socket, fence, pid, identity).await,
                         };
                     }
-                    Err(error) => (
+                    Err(error) if sqlite_lock_contention(&error) => (
                         "SERVICE_UPDATE_BUSY",
                         "service is busy; retry after active sessions finish",
                         error,
                     ),
+                    Err(error) => ("SERVICE_UPDATE", "cannot begin service inspection", error),
                 }
             }
             Err(error) => ("SERVICE_UPDATE", "cannot inspect service activity", error),
@@ -180,6 +222,9 @@ async fn replace_idle(
         let fault = sqlite_fault(code, message, error, hint.as_deref());
         if hint.is_some() {
             // The default VFS cannot honor the dotlock held by another connection.
+            return Err(fault);
+        }
+        if retirement_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(fault);
         }
         // A running legacy WAL supervisor requires the default VFS for shared memory.
@@ -326,10 +371,15 @@ async fn finish_replacement(
         match handshake::call(&mut stream, Request::StopForUpdate, Some(&hello.identity)).await {
             Ok(_) => {}
             Err(error) if error.code == "SERVICE_UPDATE_BUSY" => {
+                let (channels, transfers) = match error.message.as_str() {
+                    UPDATE_EXECUTION_BUSY => (1, 0),
+                    UPDATE_TRANSFER_BUSY => (0, 1),
+                    _ => return Err(error),
+                };
                 return Ok(Preparation::Waiting(ServiceActivity {
-                    channels: 1,
+                    channels,
                     jobs: 0,
-                    transfers: 0,
+                    transfers,
                 }));
             }
             Err(error) => return Err(error),

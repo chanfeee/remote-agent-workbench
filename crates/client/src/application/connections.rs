@@ -76,6 +76,25 @@ impl ConnectionPool {
             .cloned()
     }
 
+    pub(crate) async fn replace_if_same(&self, previous: &Remote, replacement: Arc<Remote>) {
+        let slot = self.lock_slots().get(&previous.server.id).cloned();
+        let Some(slot) = slot else { return };
+        let mut cached = slot.remote.lock().await;
+        if !self.closed.load(Ordering::Acquire)
+            && !slot.closing.load(Ordering::Acquire)
+            && let Some(existing) = cached.as_ref()
+            && Arc::ptr_eq(&existing.ssh, &previous.ssh)
+            && existing.identity.identity == previous.identity.identity
+            && existing.identity.build_id == previous.identity.build_id
+        {
+            *cached = Some(if existing.server.name == replacement.server.name {
+                replacement
+            } else {
+                Arc::new(replacement.renamed(&existing.server.name))
+            });
+        }
+    }
+
     pub(super) fn synchronize_after_config_change(
         &self,
         store: &LocalStore,
@@ -225,9 +244,10 @@ impl State {
         if let (Some(binding), Some(remote)) = (binding, cached.as_ref()) {
             binding.check_remote(remote)?;
         }
+        let bundle = self.bundle_for(&record);
         let recovered = crate::ssh::interaction::scope(
             self.options.authentication.clone(),
-            recover_cached(&self.store, &mut cached),
+            recover_cached(&self.store, &mut cached, bundle.sha256),
         )
         .await?;
         if let Some((remote, hello)) = recovered {
@@ -256,7 +276,7 @@ impl State {
                 self.options.interactive,
                 !self.options.disable_saved_ssh_passwords,
                 true,
-                self.bundle(),
+                bundle,
                 |event| self.progress(event),
             ),
         )
@@ -286,10 +306,16 @@ impl State {
 async fn recover_cached(
     store: &LocalStore,
     cached: &mut Option<Arc<Remote>>,
+    expected_build: &str,
 ) -> Result<Option<(Arc<Remote>, Hello)>> {
-    let Some(remote) = cached.as_ref() else {
+    let Some(mut remote) = cached.clone() else {
         return Ok(None);
     };
+    if !expected_build.is_empty()
+        && !start::matches_bundle(remote.access.service_executable.as_deref(), expected_build)
+    {
+        return Ok(None);
+    }
     if !remote
         .ssh
         .matches_server_transport(store, &remote.server.id)
@@ -300,14 +326,39 @@ async fn recover_cached(
     let Ok(hello) = remote.recover(false).await else {
         return Ok(None);
     };
-    if !remote.deferred_upgrade() {
-        return Ok(Some((remote.clone(), hello)));
+    let current_build = !expected_build.is_empty() && hello.build_id == expected_build;
+    if hello.build_id != remote.identity.build_id {
+        let refreshed = remote.refreshed(hello.clone());
+        if !current_build && remote.deferred_upgrade() {
+            refreshed.mark_deferred_upgrade(remote.deferred_activity());
+        }
+        remote = Arc::new(refreshed);
+        *cached = Some(remote.clone());
     }
-    match remote.retry_deferred_upgrade(store).await {
-        Ok(None) => Ok(Some((remote.clone(), hello))),
+    if current_build {
+        return Ok(Some((remote, hello)));
+    }
+    if !expected_build.is_empty() {
+        remote.mark_deferred_upgrade(None);
+    }
+    if !remote.deferred_upgrade() {
+        return Ok(Some((remote, hello)));
+    }
+    match remote
+        .retry_deferred_upgrade(store, Some(expected_build))
+        .await
+    {
+        Ok(None) => Ok(Some((remote, hello))),
         Ok(Some(upgraded)) => Ok(Some(replace_cached(cached, Arc::new(upgraded)))),
         Err(start::Error::MissingExecutable(_)) => Ok(None),
-        Err(start::Error::Other(error)) if recovery::transient(&error) => Ok(None),
+        Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => {
+            Ok(Some((remote, hello)))
+        }
+        Err(start::Error::Other(error))
+            if error.code() == "SERVICE_BUILD_MISMATCH" || recovery::transient(&error) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error.into()),
     }
 }

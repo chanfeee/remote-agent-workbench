@@ -1,4 +1,4 @@
-use remote_codex_core::session::SessionBinding;
+use remote_codex_core::{path, session::SessionBinding};
 use remote_codex_protocol::Fault;
 use serde_json::Value;
 
@@ -8,8 +8,19 @@ pub(crate) fn validate(
     binding: &SessionBinding,
     full_access: bool,
 ) -> Result<(), Fault> {
+    validate_for_platform(params, binding, full_access, cfg!(windows))
+}
+
+pub(super) fn validate_for_platform(
+    params: &Value,
+    binding: &SessionBinding,
+    full_access: bool,
+    windows: bool,
+) -> Result<(), Fault> {
     if let Some(cwd) = params.get("cwd").filter(|value| !value.is_null())
-        && cwd.as_str() != Some(&binding.session.cwd)
+        && !cwd
+            .as_str()
+            .is_some_and(|cwd| path::matches_native_remote(cwd, &binding.session.cwd, windows))
     {
         return Err(Fault::new(
             "WORKSPACE_SETTINGS_LOCKED",
@@ -45,18 +56,19 @@ pub(crate) fn validate(
                 if !unrestricted && policy["networkAccess"] == true {
                     return Err(exceeds_limit());
                 }
-                if let Some(roots) = policy.get("writableRoots") {
-                    for root in roots.as_array().ok_or_else(exceeds_limit)? {
-                        let path = root.as_str().ok_or_else(exceeds_limit)?;
-                        if !unrestricted
-                            && !remote_codex_core::path::within(path, &binding.session.cwd)
-                        {
-                            return Err(exceeds_limit());
-                        }
-                    }
-                }
             }
             _ => return Err(exceeds_limit()),
+        }
+        if let Some(roots) = policy.get("writableRoots") {
+            for root in roots.as_array().ok_or_else(exceeds_limit)? {
+                let root = root
+                    .as_str()
+                    .and_then(|root| path::native_remote_posix(root, windows))
+                    .ok_or_else(exceeds_limit)?;
+                if !unrestricted && !path::within(&root, &binding.session.cwd) {
+                    return Err(exceeds_limit());
+                }
+            }
         }
     }
     if let Some(reviewer) = params.get("approvalsReviewer") {

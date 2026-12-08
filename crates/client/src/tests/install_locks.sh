@@ -57,23 +57,33 @@ flock() {
 }
 
 sync() {
-    if test "$#" -ne 2 || test "$1" != -f; then
+    if test "$#" -eq 1 && test "$1" = --help; then
+        if test "$RC_TEST_SYNC_FAIL_AT" = unsupported; then
+            printf 'Usage: sync\n'
+        else
+            printf '  -d, --data  sync file data\n'
+        fi
+        return 0
+    fi
+    if test "${1:-}" = -f; then
+        : > "$HOME/syncfs-called"
+        return 2
+    fi
+    if test "$#" -ne 2 || test "$1" != --; then
         : > "$HOME/global-sync-called"
         return 2
     fi
     printf '%s\n' "$2" >> "$HOME/sync-calls"
     if test "$2" = "$HOME/$RC_TEST_TARGET_PARENT"; then
         RC_TEST_SYNC_PHASE=after
+    elif test -f "$2"; then
+        RC_TEST_SYNC_PHASE=file
     else
-        RC_TEST_SYNC_PHASE=before
+        RC_TEST_SYNC_PHASE=directory
     fi
     case "$RC_TEST_SYNC_FAIL_AT" in
         all|"$RC_TEST_SYNC_PHASE")
-            if test "$RC_TEST_SYNC_ERROR" = 'invalid option'; then
-                printf 'sync: %s\n' "$RC_TEST_SYNC_ERROR" >&2
-            else
-                printf "sync: error syncing '%s': %s\n" "$2" "$RC_TEST_SYNC_ERROR" >&2
-            fi
+            printf "sync: error syncing '%s': %s\n" "$2" "$RC_TEST_SYNC_ERROR" >&2
             return 1 ;;
     esac
 }
@@ -107,5 +117,7 @@ case "$RC_TEST_FIXTURE" in
 esac
 
 RC_FIXTURE_PARENT="$HOME/$RC_TEST_TARGET_PARENT"
-mkdir -p "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-active" "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
-touch -t 200001010000 "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+if test "${RC_TEST_FIRST_INSTALL:-0}" = 0; then
+    mkdir -p "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-active" "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+    touch -t 200001010000 "$RC_FIXTURE_PARENT/$RC_TEST_STAGE_PREFIX-abandoned"
+fi

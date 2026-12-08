@@ -13,6 +13,9 @@ on:
       version:
         description: Candidate release tag
         value: ${{ jobs.plan.outputs.version }}
+      prerelease:
+        description: Whether the candidate is a prerelease
+        value: ${{ jobs.plan.outputs.prerelease }}
       notes:
         description: Release notes for the candidate
         value: ${{ jobs.plan.outputs.notes }}
@@ -26,6 +29,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       version: ${{ steps.release-tag.outputs.version }}
+      prerelease: ${{ steps.release-tag.outputs.prerelease }}
       notes: ${{ steps.changelog.outputs.content }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,15 +39,19 @@ jobs:
       - name: Select release version strategy
         id: release-options
         env:
+          LC_ALL: C
           VERSION: ${{ inputs.version }}
         run: |
+          number='(0|[1-9][0-9]*)'
+          identifier="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          pattern="^v$number\.$number\.$number(-$identifier(\.$identifier)*)?$"
           if [[ -z "$VERSION" ]]; then
             echo 'args=--unreleased --bump' >> "$GITHUB_OUTPUT"
-          elif [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          elif [[ "$VERSION" =~ $pattern ]]; then
             echo "args=--unreleased --tag $VERSION" >> "$GITHUB_OUTPUT"
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           else
-            echo '::error::Release version must have the form vMAJOR.MINOR.PATCH without leading zeros.'
+            echo '::error::Release version must be vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE in SemVer 2.0 format, without build metadata.'
             exit 1
           fi
       - name: Calculate release version and notes
@@ -64,8 +72,14 @@ jobs:
             exit 1
           fi
           python3 .github/scripts/release-version.py "$RELEASE_VERSION"
+          prerelease=false
+          release_kind=Release
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            prerelease=true
+            release_kind=Prerelease
+          fi
           {
-            printf '## Release preview for %s\n\n' "$RELEASE_VERSION"
+            printf '## %s preview for %s\n\n' "$release_kind" "$RELEASE_VERSION"
             cat "$RUNNER_TEMP/release-notes.md"
           } >> "$GITHUB_STEP_SUMMARY"
           if git show-ref --verify --quiet "refs/tags/$RELEASE_VERSION"; then
@@ -73,3 +87,4 @@ jobs:
             exit 1
           fi
           echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"

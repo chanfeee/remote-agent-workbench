@@ -1,5 +1,5 @@
 use super::{binding, execution_policy};
-use remote_codex_core::session::SessionBinding;
+use remote_codex_core::{path, session::SessionBinding};
 use remote_codex_protocol::Fault;
 use serde_json::{Value, json};
 
@@ -20,6 +20,16 @@ impl Creation {
         bound: &SessionBinding,
         full_access: bool,
     ) -> Result<Self, Fault> {
+        Self::prepare_for_platform(method, params, bound, full_access, cfg!(windows))
+    }
+
+    fn prepare_for_platform(
+        method: &str,
+        params: &Value,
+        bound: &SessionBinding,
+        full_access: bool,
+        windows: bool,
+    ) -> Result<Self, Fault> {
         let method = match method {
             "thread/start" => "thread/start",
             "thread/fork" if params["threadId"] == bound.session.id => "thread/fork",
@@ -38,28 +48,33 @@ impl Creation {
                 "this workspace requires a bound, persistent thread",
             ));
         }
-        for (key, expected) in [
-            ("cwd", json!(bound.session.cwd)),
-            ("runtimeWorkspaceRoots", json!([bound.session.cwd])),
-            (
-                "environments",
-                json!([{"environmentId":bound.environment_id,"cwd":bound.session.cwd}]),
-            ),
-        ] {
-            if key == "runtimeWorkspaceRoots" && params[key] == json!([]) {
-                continue;
-            }
-            if params
-                .get(key)
-                .is_some_and(|value| !value.is_null() && value != &expected)
-            {
-                return Err(Fault::new(
-                    "WORKSPACE_SETTINGS_LOCKED",
-                    "new threads must preserve this execution workspace",
-                ));
-            }
+        let supplied = |key: &str| params.get(key).filter(|value| !value.is_null());
+        let matches_cwd = |value: &Value| {
+            value
+                .as_str()
+                .is_some_and(|cwd| path::matches_native_remote(cwd, &bound.session.cwd, windows))
+        };
+        if supplied("cwd").is_some_and(|value| !matches_cwd(value))
+            || supplied("runtimeWorkspaceRoots").is_some_and(|value| {
+                match value.as_array().map(Vec::as_slice) {
+                    Some([]) => false,
+                    Some([root]) => !matches_cwd(root),
+                    _ => true,
+                }
+            })
+            || supplied("environments").is_some_and(|value| {
+                !matches!(value.as_array().map(Vec::as_slice), Some([environment])
+                    if environment.as_object().is_some_and(|object| object.len() == 2)
+                        && environment["environmentId"] == bound.environment_id
+                        && matches_cwd(&environment["cwd"]))
+            })
+        {
+            return Err(Fault::new(
+                "WORKSPACE_SETTINGS_LOCKED",
+                "new threads must preserve this execution workspace",
+            ));
         }
-        let mut policy = json!({"cwd":bound.session.cwd});
+        let mut policy = json!({});
         for key in ["permissions", "approvalsReviewer"] {
             if let Some(value) = params.get(key).filter(|v| !v.is_null()) {
                 policy[key] = value.clone();
@@ -74,7 +89,7 @@ impl Creation {
             }});
         }
         execution_policy::validate(&policy, bound, full_access)?;
-        let mut safe = json!({"runtimeWorkspaceRoots":[bound.session.cwd]});
+        let mut safe = json!({"cwd":bound.session.cwd,"runtimeWorkspaceRoots":[bound.session.cwd]});
         for key in [
             "model",
             "modelProvider",

@@ -97,31 +97,26 @@ pub(super) fn guard_legacy_wal(
     }
 }
 
-pub(super) fn dotlock_directory(database: &Path, error: &sqlx::Error) -> Option<PathBuf> {
+pub(super) fn dotlock_directory(database: &Path) -> Option<(PathBuf, fs::Metadata)> {
+    let path = sidecar(database, ".lock");
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    metadata.is_dir().then_some((path, metadata))
+}
+
+pub(crate) fn dotlock_hint(database: &Path, error: &sqlx::Error) -> Option<String> {
     const SQLITE_BUSY: i32 = 5;
     let code = error.as_database_error()?.code()?.parse::<i32>().ok()?;
     if code & 0xff != SQLITE_BUSY {
         return None;
     }
-    let lock_dir = sidecar(database, ".lock");
-    fs::symlink_metadata(&lock_dir)
-        .ok()?
-        .is_dir()
-        .then_some(lock_dir)
-}
-
-pub(crate) fn dotlock_hint(database: &Path, error: &sqlx::Error) -> Option<String> {
-    let lock_dir = dotlock_directory(database, error)?;
-    let age = fs::symlink_metadata(&lock_dir)
-        .ok()
-        .map(|metadata| describe_age(&metadata))
-        .unwrap_or_else(|| "modification time unavailable".into());
+    let (lock_dir, metadata) = dotlock_directory(database)?;
+    let age = describe_age(&metadata);
     Some(format!(
         "; SQLite dotlock directory {lock_dir:?} exists ({age}); identify and stop every database user on every node, then retry. Remove it with rmdir only after confirming all nodes are stopped and the directory is abandoned; never delete it automatically"
     ))
 }
 
-fn describe_age(metadata: &fs::Metadata) -> String {
+pub(super) fn describe_age(metadata: &fs::Metadata) -> String {
     match metadata.modified() {
         Ok(modified) => match SystemTime::now().duration_since(modified) {
             Ok(age) => format!("modified {modified:?}, {age:?} old"),

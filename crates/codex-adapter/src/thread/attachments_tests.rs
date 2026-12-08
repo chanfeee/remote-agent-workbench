@@ -44,36 +44,41 @@ fn host_paths_cannot_escape_attachment_directories() -> Result<(), Box<dyn std::
     ] {
         assert!(prepare("fs/readFile", &mut json!({"path":path}), home.path()).is_err());
     }
-    let outside = tempfile::tempdir()?;
-    std::fs::write(outside.path().join("secret"), "private")?;
-    let directory = home.path().join("attachments").join(ID);
-    std::fs::create_dir_all(&directory)?;
-    for target in [
-        outside.path().join("secret"),
-        outside.path().join("missing"),
-    ] {
-        let link = directory.join("linked.txt");
-        std::os::unix::fs::symlink(target, &link)?;
-        assert!(read_text(home.path(), link.to_str().ok_or("path")?, 1024).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let outside = tempfile::tempdir()?;
+        std::fs::write(outside.path().join("secret"), "private")?;
+        let directory = home.path().join("attachments").join(ID);
+        std::fs::create_dir_all(&directory)?;
+        for target in [
+            outside.path().join("secret"),
+            outside.path().join("missing"),
+        ] {
+            let link = directory.join("linked.txt");
+            symlink(target, &link)?;
+            assert!(read_text(home.path(), link.to_str().ok_or("path")?, 1024).is_err());
+            assert!(
+                prepare(
+                    "fs/writeFile",
+                    &mut json!({"path":link,"dataBase64":"YQ=="}),
+                    home.path()
+                )
+                .is_err()
+            );
+            std::fs::remove_file(link)?;
+        }
+        std::fs::remove_dir_all(home.path().join("attachments"))?;
+        symlink(outside.path(), home.path().join("attachments"))?;
         assert!(
             prepare(
-                "fs/writeFile",
-                &mut json!({"path":link,"dataBase64":"YQ=="}),
+                "fs/createDirectory",
+                &mut json!({"path":directory}),
                 home.path()
             )
             .is_err()
         );
-        std::fs::remove_file(link)?;
     }
-    std::fs::remove_dir_all(home.path().join("attachments"))?;
-    std::os::unix::fs::symlink(outside.path(), home.path().join("attachments"))?;
-    assert!(
-        prepare(
-            "fs/createDirectory",
-            &mut json!({"path":directory}),
-            home.path()
-        )
-        .is_err()
-    );
     Ok(())
 }

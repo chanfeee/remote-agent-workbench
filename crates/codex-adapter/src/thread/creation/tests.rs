@@ -102,3 +102,60 @@ fn temporary_fork_preserves_live_permissions() -> Result<(), Box<dyn std::error:
     );
     Ok(())
 }
+
+#[test]
+fn windows_creation_emits_posix_paths_and_retains_workspace_lock()
+-> Result<(), Box<dyn std::error::Error>> {
+    let bound = bound()?;
+    let request = json!({
+        "cwd":r"C:\remote\project",
+        "runtimeWorkspaceRoots":[r"\\?\C:\remote\project"],
+        "environments":[{"environmentId":"rc_dev","cwd":"C:/remote/project"}],
+    });
+    let prepare = |request: &Value, windows| {
+        Creation::prepare_for_platform("thread/start", request, &bound, false, windows)
+    };
+    assert!(prepare(&request, false).is_err());
+    let creation = prepare(&request, true)?;
+    let mut params = binding::start_params(
+        &bound.environment_id,
+        &bound.session.cwd,
+        &bound.execution_mode,
+    );
+    assert_eq!(creation.apply(&mut params), "thread/start");
+    assert_eq!(params["cwd"], "/remote/project");
+    assert_eq!(params["runtimeWorkspaceRoots"], json!(["/remote/project"]));
+    assert_eq!(
+        params["environments"],
+        json!([{"environmentId":"rc_dev","cwd":"/remote/project"}])
+    );
+
+    for (key, value) in [
+        ("cwd", json!(r"C:\Remote\project")),
+        (
+            "runtimeWorkspaceRoots",
+            json!([r"C:\remote\project", r"C:\remote\other"]),
+        ),
+        (
+            "environments",
+            json!([{"environmentId":"local","cwd":r"C:\remote\project"}]),
+        ),
+        (
+            "environments",
+            json!([{"environmentId":"rc_dev","cwd":r"C:\remote\project\..\other"}]),
+        ),
+        (
+            "environments",
+            json!([{"environmentId":"rc_dev","cwd":r"C:\remote\project","extra":true}]),
+        ),
+    ] {
+        let mut conflicting = request.clone();
+        conflicting[key] = value;
+        let result = prepare(&conflicting, true);
+        assert!(
+            matches!(result, Err(fault) if fault.code == "WORKSPACE_SETTINGS_LOCKED"),
+            "{key}"
+        );
+    }
+    Ok(())
+}

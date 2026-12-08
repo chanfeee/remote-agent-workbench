@@ -5,6 +5,7 @@ use crate::{
 use remote_codex_client::application::*;
 use std::{
     collections::HashMap,
+    future::Future,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -288,46 +289,52 @@ pub(crate) fn unavailable() -> Error {
     )
 }
 
-pub(crate) async fn operation<T, F>(context: &Arc<WindowState>, id: String, future: F) -> Result<T>
-where
-    F: std::future::Future<Output = Result<T>>,
-{
-    if context.closing.load(Ordering::Acquire) {
-        return Err(unavailable());
-    }
-    let (handle, registration) = futures_util::future::AbortHandle::new_pair();
-    {
-        let mut operations = context.operations.lock().map_err(|_| unavailable())?;
-        if operations.len() >= 32 || operations.contains_key(&id) {
-            return Err(Error::new("OPERATION_BUSY", "Too many pending operations."));
+pub(crate) fn operation<T>(
+    context: &Arc<WindowState>,
+    id: String,
+    future: impl Future<Output = Result<T>>,
+) -> impl Future<Output = Result<T>> {
+    // Tauri constructs command futures on the UI thread. Keep the operation body
+    // out of the state stored in those futures across the await.
+    let future = Box::pin(future);
+    async move {
+        if context.closing.load(Ordering::Acquire) {
+            return Err(unavailable());
         }
-        operations.insert(id.clone(), handle);
-    }
-    let output = context.events.clone();
-    let operation = id.clone();
-    let handler = Arc::new(move |event| {
-        if let Ok(channel) = output.lock() {
-            let _ = channel.send(Event::Progress {
-                operation: operation.clone(),
-                event,
-            });
+        let (handle, registration) = futures_util::future::AbortHandle::new_pair();
+        {
+            let mut operations = context.operations.lock().map_err(|_| unavailable())?;
+            if operations.len() >= 32 || operations.contains_key(&id) {
+                return Err(Error::new("OPERATION_BUSY", "Too many pending operations."));
+            }
+            operations.insert(id.clone(), handle);
         }
-    });
-    let result = futures_util::future::Abortable::new(
-        remote_codex_client::progress::with_progress(handler, future),
-        registration,
-    )
-    .await;
-    if let Ok(mut operations) = context.operations.lock() {
-        operations.remove(&id);
-    }
-    context.send(Event::OperationFinished { id });
-    result.map_err(|_| {
-        Error::new(
-            "OPERATION_CANCELLED",
-            "Operation cancelled. Inspect any submitted work before retrying.",
+        let output = context.events.clone();
+        let operation = id.clone();
+        let handler = Arc::new(move |event| {
+            if let Ok(channel) = output.lock() {
+                let _ = channel.send(Event::Progress {
+                    operation: operation.clone(),
+                    event,
+                });
+            }
+        });
+        let result = futures_util::future::Abortable::new(
+            remote_codex_client::progress::with_progress(handler, future),
+            registration,
         )
-    })?
+        .await;
+        if let Ok(mut operations) = context.operations.lock() {
+            operations.remove(&id);
+        }
+        context.send(Event::OperationFinished { id });
+        result.map_err(|_| {
+            Error::new(
+                "OPERATION_CANCELLED",
+                "Operation cancelled. Inspect any submitted work before retrying.",
+            )
+        })?
+    }
 }
 
 pub(crate) fn owned_elsewhere(

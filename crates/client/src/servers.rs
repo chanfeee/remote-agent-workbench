@@ -49,28 +49,25 @@ pub(crate) async fn ensure(
 ) -> Result<Remote> {
     let access = store.server_access(&record.id).await?;
     progress(PrepareEvent::Stage(PrepareStage::ConnectSsh));
-    let ssh = SshTransport::connect_with(
-        ConnectOptions {
-            interaction: crate::ssh::interaction::current(),
-            config: ssh_config.or(access.ssh_config),
-            batch: !interactive,
-            credentials: use_saved_passwords
-                .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
-            ..Default::default()
-        }
-        .for_server(store, &record.id)
-        .await?,
-        &record.endpoint,
-    )
+    let options = ConnectOptions {
+        interaction: crate::ssh::interaction::current(),
+        config: ssh_config.or(access.ssh_config),
+        batch: !interactive,
+        credentials: use_saved_passwords
+            .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
+        ..Default::default()
+    }
+    .for_server(store, &record.id)
     .await?;
-    prepare::environment(
+    let ssh = Box::pin(SshTransport::connect_with(options, &record.endpoint)).await?;
+    Box::pin(prepare::environment(
         store,
         record,
         ssh,
         bundle,
         prepare::Environment::Connect { verify_identity },
         progress,
-    )
+    ))
     .await
 }
 
@@ -101,25 +98,26 @@ pub(crate) async fn add(
     store.set_ssh_options(&record.id, config.as_deref()).await?;
     let access = store.server_access(&record.id).await?;
     progress(PrepareEvent::Stage(PrepareStage::ConnectSsh));
-    let ssh = authentication::connect(
+    let options = ConnectOptions {
+        interaction: crate::ssh::interaction::current(),
+        config: access.ssh_config,
+        batch: !request.interactive,
+        credentials: request
+            .use_saved_passwords
+            .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
+        ..Default::default()
+    }
+    .for_server(store, &record.id)
+    .await?;
+    let ssh = Box::pin(authentication::connect(
         store,
         &record,
-        ConnectOptions {
-            interaction: crate::ssh::interaction::current(),
-            config: access.ssh_config,
-            batch: !request.interactive,
-            credentials: request
-                .use_saved_passwords
-                .then(|| crate::ssh::credentials::Credentials::saved(store, &record.id)),
-            ..Default::default()
-        }
-        .for_server(store, &record.id)
-        .await?,
+        options,
         request.password,
-    )
+    ))
     .await?;
     let record = store.connection_by_id(&record.id).await?;
-    prepare::environment(
+    Box::pin(prepare::environment(
         store,
         record,
         ssh,
@@ -129,6 +127,6 @@ pub(crate) async fn add(
             version: request.codex_version,
         },
         progress,
-    )
+    ))
     .await
 }

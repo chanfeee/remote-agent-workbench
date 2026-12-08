@@ -10,13 +10,10 @@ use crate::{
     store::{ConfigSnapshot, ConnectionRecord, LocalStore, ServerAccess},
 };
 pub(crate) use channel::Channel;
-use remote_codex_protocol::{Hello, Request};
+use remote_codex_protocol::{Hello, Request, ServiceActivity};
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -27,7 +24,12 @@ pub(crate) struct Remote {
     pub(crate) identity: Hello,
     pub(crate) profile: String,
     reconnect: Arc<tokio::sync::Mutex<()>>,
-    deferred_upgrade: Arc<AtomicBool>,
+    deferred_upgrade: Arc<Mutex<Option<DeferredUpgrade>>>,
+}
+
+#[derive(Clone, Copy)]
+struct DeferredUpgrade {
+    activity: Option<ServiceActivity>,
 }
 
 impl Remote {
@@ -173,31 +175,77 @@ impl Remote {
         }
     }
 
-    pub(crate) fn mark_deferred_upgrade(&self) {
-        self.deferred_upgrade.store(true, Ordering::Release);
+    pub(crate) fn refreshed(&self, hello: Hello) -> Self {
+        Self {
+            reconnect: self.reconnect.clone(),
+            ..Self::new(
+                self.ssh.clone(),
+                self.server.clone(),
+                self.access.clone(),
+                hello,
+                self.profile.clone(),
+            )
+        }
+    }
+
+    pub(crate) fn mark_deferred_upgrade(&self, activity: Option<ServiceActivity>) {
+        let mut deferred = self
+            .deferred_upgrade
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if deferred.is_none() || activity.is_some() {
+            *deferred = Some(DeferredUpgrade { activity });
+        }
     }
 
     pub(crate) fn deferred_upgrade(&self) -> bool {
-        self.deferred_upgrade.load(Ordering::Acquire)
+        self.deferred_upgrade
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    }
+
+    pub(crate) fn deferred_activity(&self) -> Option<ServiceActivity> {
+        self.deferred_upgrade
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .and_then(|deferred| deferred.activity)
     }
 
     pub(crate) async fn retry_deferred_upgrade(
         &self,
         store: &LocalStore,
+        expected_build: Option<&str>,
     ) -> std::result::Result<Option<Self>, start::Error> {
         let _guard = self.reconnect.lock().await;
-        if !self.deferred_upgrade() || self.ensure_service().await? {
+        if !self.deferred_upgrade() {
+            return Ok(None);
+        }
+        if let Some(activity) = self.ensure_service().await? {
+            self.mark_deferred_upgrade(Some(activity));
             return Ok(None);
         }
         let mut access = self.access.clone();
         access.remote_identity = Some(self.identity.identity.clone());
-        let upgraded =
+        let mut upgraded =
             Self::attach_shared(store, self.server.clone(), access, self.ssh.clone(), true).await?;
-        self.deferred_upgrade.store(false, Ordering::Release);
+        if let Some(expected) = expected_build.filter(|expected| !expected.is_empty())
+            && upgraded.identity.build_id != expected
+        {
+            return Err(ClientError::RemoteFault(
+                "SERVICE_BUILD_MISMATCH".into(),
+                "a different service build started during update".into(),
+                false,
+            )
+            .into());
+        }
+        // Older handles still carry their original capabilities. Let them refresh
+        // after this upgrade while serializing subsequent attempts on the same SSH connection.
+        upgraded.reconnect = self.reconnect.clone();
         Ok(Some(upgraded))
     }
 
-    async fn ensure_service(&self) -> std::result::Result<bool, start::Error> {
+    async fn ensure_service(&self) -> std::result::Result<Option<ServiceActivity>, start::Error> {
         start::ensure(
             &self.ssh,
             &self.server.endpoint,
@@ -242,7 +290,9 @@ impl Remote {
         let response = match self.call(Request::Hello).await {
             Ok(value) => value,
             Err(error) if recovery::transient(&error) => {
-                self.ensure_service().await?;
+                if let Some(activity) = self.ensure_service().await? {
+                    self.mark_deferred_upgrade(Some(activity));
+                }
                 self.call(Request::Hello).await?
             }
             Err(error) => return Err(error),
@@ -308,14 +358,16 @@ impl Remote {
         store: &LocalStore,
         check: impl Fn(&ConfigSnapshot) -> Result<()>,
     ) -> Result<ConfigSnapshot> {
-        configuration::synchronize(self, store, check).await
+        configuration::synchronize(|| configuration::sync_once(self, store, &check)).await
     }
 
     pub(crate) async fn reconcile_config(
         &self,
         store: &LocalStore,
     ) -> std::result::Result<i64, configuration::ConfigureFailure> {
-        let snapshot = configuration::reconcile(self, store, &|_| Ok(())).await?;
+        let check = |_: &ConfigSnapshot| Ok(());
+        let snapshot =
+            configuration::reconcile(|| configuration::sync_once(self, store, &check)).await?;
         Ok(snapshot.revision.saved)
     }
 

@@ -1,5 +1,7 @@
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 fn prepared(path: &Path) -> Result<SkillMap> {
     Ok(SkillMap {
@@ -42,6 +44,7 @@ fn recovery_rejects_changed_or_missing_bound_resources() -> Result<()> {
     let script = root.path().join("run.sh");
     fs::write(&path, "instructions")?;
     fs::write(&script, "echo original")?;
+    #[cfg(unix)]
     fs::set_permissions(&script, fs::Permissions::from_mode(0o644))?;
     let expected = prepared(&path)?;
     let rejected = || {
@@ -53,12 +56,16 @@ fn recovery_rejects_changed_or_missing_bound_resources() -> Result<()> {
     fs::write(&script, "echo modified")?;
     rejected();
     fs::write(&script, "echo original")?;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
-    rejected();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o644))?;
+    #[cfg(unix)]
+    {
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))?;
+        rejected();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644))?;
+    }
     fs::remove_file(&script)?;
     rejected();
     fs::write(&script, "echo original")?;
+    #[cfg(unix)]
     fs::set_permissions(&script, fs::Permissions::from_mode(0o644))?;
     fs::remove_file(&path)?;
     rejected();
@@ -71,7 +78,10 @@ fn bundle_rejects_links_and_omits_credential_files() -> Result<()> {
     fs::write(root.path().join("SKILL.md"), "instructions")?;
     fs::write(root.path().join(".env"), "secret")?;
     assert_eq!(manifest(root.path())?.len(), 1);
-    std::os::unix::fs::symlink("/etc/passwd", root.path().join("outside"))?;
-    assert!(manifest(root.path()).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/etc/passwd", root.path().join("outside"))?;
+        assert!(manifest(root.path()).is_err());
+    }
     Ok(())
 }

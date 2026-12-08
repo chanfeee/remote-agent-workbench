@@ -6,7 +6,10 @@ test ! -L "$RC_ROOT"
 test "$(stat -c %a "$RC_ROOT")" = 700
 for RC_DIR in "$RC_ROOT/runtimes" "$RC_ROOT/runtimes/codex"; do
     test ! -L "$RC_DIR"
-    mkdir -p "$RC_DIR"
+    if test ! -d "$RC_DIR"; then
+        mkdir -p "$RC_DIR"
+        sync_path "${RC_DIR%/*}"
+    fi
     test "$(stat -c %a "$RC_DIR")" = 700
 done
 RC_STAGE=
@@ -52,7 +55,7 @@ rm -rf -- "$RC_CHECK"
 (cd "$RC_STAGE" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RC_ROOT/.hashes-$RC_OPERATION"
 mv "$RC_ROOT/.hashes-$RC_OPERATION" "$RC_STAGE/.files-sha256"
 printf '%s\n' "$RC_SHA256" > "$RC_STAGE/.archive-sha256"
-sync_path "$RC_STAGE"
+sync_tree "$RC_STAGE"
 if mv -T "$RC_STAGE" "$RC_TARGET" 2>/dev/null; then
     RC_STAGE=
     sync_path "$RC_ROOT/runtimes/codex"

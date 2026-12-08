@@ -6,8 +6,8 @@ use crate::{
     store::{ConfigSnapshot, LocalStore},
 };
 use remote_codex_protocol::{RemoteConfig, Request};
-use std::{collections::BTreeMap, time::Duration};
-use tokio::time::timeout;
+use std::{collections::BTreeMap, future::Future, time::Duration};
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 const SYNC_BUDGET: Duration = Duration::from_secs(40);
 
@@ -25,39 +25,39 @@ impl From<ClientError> for ConfigureFailure {
     }
 }
 
-pub(super) async fn synchronize(
-    remote: &Remote,
-    store: &LocalStore,
-    check: impl Fn(&ConfigSnapshot) -> Result<()>,
-) -> Result<ConfigSnapshot> {
-    timeout(SYNC_BUDGET, reconcile(remote, store, &check))
-        .await
-        .map_err(|_| ClientError::Timeout)?
-        .map_err(|failure| failure.error)
+pub(super) async fn synchronize<F>(sync_once: impl FnMut() -> F) -> Result<ConfigSnapshot>
+where
+    F: Future<Output = std::result::Result<Option<ConfigSnapshot>, ConfigureFailure>>,
+{
+    reconcile(sync_once).await.map_err(|failure| failure.error)
 }
 
-pub(super) async fn reconcile(
-    remote: &Remote,
-    store: &LocalStore,
-    check: &impl Fn(&ConfigSnapshot) -> Result<()>,
-) -> std::result::Result<ConfigSnapshot, ConfigureFailure> {
+pub(super) async fn reconcile<F>(
+    mut sync_once: impl FnMut() -> F,
+) -> std::result::Result<ConfigSnapshot, ConfigureFailure>
+where
+    F: Future<Output = std::result::Result<Option<ConfigSnapshot>, ConfigureFailure>>,
+{
+    let deadline = Instant::now() + SYNC_BUDGET;
+    let mut last_busy = None;
     let mut delay = Duration::from_millis(250);
-    loop {
-        match timeout(SYNC_BUDGET, sync_once(remote, store, check))
-            .await
-            .map_err(|_| ClientError::Timeout)?
-        {
+    while Instant::now() < deadline {
+        let Ok(result) = timeout_at(deadline, sync_once()).await else {
+            break;
+        };
+        match result {
             Ok(Some(snapshot)) => return Ok(snapshot),
             Ok(None) => continue, // A concurrent save superseded this attempt.
-            Err(failure) if storage_busy(&failure.error) => {}
+            Err(failure) if storage_busy(&failure.error) => last_busy = Some(failure),
             Err(failure) => return Err(failure),
         }
-        tokio::time::sleep(delay).await;
+        sleep_until((Instant::now() + delay).min(deadline)).await;
         delay = (delay * 2).min(Duration::from_secs(5));
     }
+    Err(last_busy.unwrap_or_else(|| ClientError::Timeout.into()))
 }
 
-async fn sync_once(
+pub(super) async fn sync_once(
     remote: &Remote,
     store: &LocalStore,
     check: &impl Fn(&ConfigSnapshot) -> Result<()>,
@@ -166,6 +166,75 @@ async fn resolve(store: &LocalStore, snapshot: &ConfigSnapshot) -> Result<Remote
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BUSY_MESSAGE: &str =
+        "Database \"execution.sqlite3\". Lock directory \"execution.sqlite3.lock\" was observed.";
+    const TEST_LIMIT: Duration = Duration::from_secs(41);
+
+    fn busy(revision: i64) -> ConfigureFailure {
+        ConfigureFailure {
+            revision: Some(revision),
+            error: ClientError::RemoteFault(
+                "CONFIG_STORAGE_BUSY".into(),
+                BUSY_MESSAGE.into(),
+                false,
+            ),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn synchronize_preserves_busy_when_the_next_attempt_times_out() {
+        let started = Instant::now();
+        let mut attempts = 0;
+        let result = tokio::time::timeout(
+            TEST_LIMIT,
+            synchronize(|| {
+                attempts += 1;
+                let first = attempts == 1;
+                async move {
+                    if first {
+                        Err(busy(1))
+                    } else {
+                        std::future::pending().await
+                    }
+                }
+            }),
+        )
+        .await;
+        assert!(
+            matches!(result, Ok(Err(ClientError::RemoteFault(code, message, false)))
+            if code == "CONFIG_STORAGE_BUSY" && message == BUSY_MESSAGE)
+        );
+        assert_eq!(attempts, 2);
+        assert_eq!(started.elapsed(), SYNC_BUDGET);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reconcile_preserves_the_latest_busy_revision_within_one_budget() {
+        let started = Instant::now();
+        let mut attempts = 0;
+        let result = tokio::time::timeout(
+            TEST_LIMIT,
+            reconcile(|| {
+                attempts += 1;
+                std::future::ready(Err(busy(attempts)))
+            }),
+        )
+        .await;
+        assert!(matches!(result, Ok(Err(ConfigureFailure {
+            revision: Some(revision), error: ClientError::RemoteFault(code, message, false),
+        })) if revision == attempts && code == "CONFIG_STORAGE_BUSY" && message == BUSY_MESSAGE));
+        assert!(attempts > 1);
+        assert_eq!(started.elapsed(), SYNC_BUDGET);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn synchronize_reports_a_timeout_without_observed_contention() {
+        let started = Instant::now();
+        let result = tokio::time::timeout(TEST_LIMIT, synchronize(std::future::pending)).await;
+        assert!(matches!(result, Ok(Err(ClientError::Timeout))));
+        assert_eq!(started.elapsed(), SYNC_BUDGET);
+    }
 
     #[test]
     fn configuration_retries_only_definite_configuration_contention() {

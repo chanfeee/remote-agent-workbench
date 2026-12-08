@@ -29,7 +29,9 @@ mod workspace_read;
 
 use crate::{
     ClientError, Result,
-    remote::{Remote, recovery::Recovery},
+    application::connections::ConnectionPool,
+    remote::{Remote, bridge::Bridge, recovery::Recovery},
+    servers::start,
     store::LocalStore,
 };
 use generation::{Generation, Recipe};
@@ -71,6 +73,8 @@ pub(crate) struct LocalRuntime {
 
 pub(crate) struct OpenOptions<'a> {
     pub(crate) directory: &'a Path,
+    pub(crate) connections: &'a ConnectionPool,
+    pub(crate) expected_build: &'a str,
     pub(crate) program: &'a remote_codex_adapter::program::Launch,
     pub(crate) home: PathBuf,
     pub(crate) existing: Option<SessionBinding>,
@@ -100,6 +104,30 @@ impl LocalRuntime {
         let mode = match &options.existing {
             Some(binding) => binding.execution_mode.clone(),
             None => execution_mode(&snapshot.effective)?.to_owned(),
+        };
+        let remote = if mode == "sandboxed"
+            && execution_mode(&snapshot.effective)? == "unrestricted"
+            && !Bridge::supports_sandbox(&remote)
+            && remote.deferred_upgrade()
+        {
+            match remote
+                .retry_deferred_upgrade(store, Some(options.expected_build))
+                .await
+            {
+                Ok(Some(upgraded)) => {
+                    let upgraded = Arc::new(upgraded);
+                    options
+                        .connections
+                        .replace_if_same(&remote, upgraded.clone())
+                        .await;
+                    upgraded
+                }
+                Ok(None) => remote,
+                Err(start::Error::Other(error)) if error.code() == "SERVICE_UPDATE_BUSY" => remote,
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            remote
         };
         let lease = match &options.existing {
             Some(binding) => Some(

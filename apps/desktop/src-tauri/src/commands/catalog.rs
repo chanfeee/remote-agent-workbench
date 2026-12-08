@@ -45,12 +45,12 @@ pub(crate) async fn attach(
             None => None,
         };
         let context = Arc::new(
-            WindowState::new(
+            Box::pin(WindowState::new(
                 channel,
                 preferences.codex_program.map(Into::into),
                 local_extensions,
                 file_server_binding,
-            )
+            ))
             .await?,
         );
         if window
@@ -58,7 +58,7 @@ pub(crate) async fn attach(
             .get_webview_window(window.label())
             .is_none()
         {
-            context.close().await;
+            Box::pin(context.close()).await;
             return Err(unavailable());
         }
         state

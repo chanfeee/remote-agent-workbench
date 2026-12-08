@@ -138,7 +138,7 @@ impl ServerService {
         state.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
-        remote.synchronize(&state.store).await?;
+        Box::pin(remote.synchronize(&state.store)).await?;
         let record = summary(remote.server.clone());
         state.cache_connection(remote).await?;
         Ok(record)
@@ -200,6 +200,7 @@ impl ServerService {
             true,
         )?;
         state.connections.evict_connection(&record.id).await?;
+        let bundle = state.bundle_for(&record);
         let remote = crate::ssh::interaction::scope(
             state.options.authentication.clone(),
             servers::ensure(
@@ -209,7 +210,7 @@ impl ServerService {
                 state.options.interactive,
                 !state.options.disable_saved_ssh_passwords,
                 false,
-                state.bundle(),
+                bundle,
                 |event| state.progress(event),
             ),
         )
@@ -231,7 +232,7 @@ impl ServerService {
         state.progress(crate::progress::PrepareEvent::Stage(
             crate::progress::PrepareStage::Synchronize,
         ));
-        remote.synchronize(&state.store).await?;
+        Box::pin(remote.synchronize(&state.store)).await?;
         state.cache_connection(remote).await?;
         Ok(trusted)
     }
@@ -316,5 +317,35 @@ fn summary(record: crate::store::ConnectionRecord) -> ServerSummary {
         id: record.id,
         name: record.name,
         endpoint: record.endpoint,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{application::assert_small_future, store::LocalStore};
+
+    #[test]
+    fn server_connection_futures_stay_small() {
+        assert_small_future(
+            "servers::add",
+            |(store, directory, request, bundle): (&'static LocalStore, _, _, _)| {
+                servers::add(store, directory, request, bundle, |_| {})
+            },
+        );
+        assert_small_future(
+            "servers::ensure",
+            |(store, record, bundle): (&'static LocalStore, _, _)| {
+                servers::ensure(store, record, None, false, false, true, bundle, |_| {})
+            },
+        );
+        assert_small_future(
+            "ServerService::add",
+            |(service, request): (&'static ServerService, _)| service.add(request),
+        );
+        assert_small_future(
+            "ServerService::trust_identity",
+            |(service, name): (&'static ServerService, _)| service.trust_identity(name),
+        );
     }
 }

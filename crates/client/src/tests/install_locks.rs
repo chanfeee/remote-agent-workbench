@@ -4,8 +4,8 @@ use std::{fs, path::Path, process::Command};
 const FIXTURE: &str = include_str!("install_locks.sh");
 
 #[test]
-fn package_installers_never_call_flock_or_global_sync() -> std::io::Result<()> {
-    exercise_package_installers(false, "invalid option", "all")
+fn package_installers_never_call_flock_global_sync_or_syncfs() -> std::io::Result<()> {
+    exercise_package_installers(false, "", "")
 }
 
 #[test]
@@ -14,14 +14,24 @@ fn package_installers_reuse_the_winner_when_publish_loses_a_race() -> std::io::R
 }
 
 #[test]
+fn package_installers_sync_new_hierarchy_entries_on_first_install() -> std::io::Result<()> {
+    exercise_package_installers(false, "", "first-install")
+}
+
+#[test]
 fn package_installers_allow_filesystems_without_scoped_sync() -> std::io::Result<()> {
+    exercise_package_installers(false, "", "unsupported")?;
     exercise_package_installers(false, "Operation not supported", "all")
 }
 
 #[test]
 fn package_installers_fail_on_writeback_errors_before_and_after_publish() -> std::io::Result<()> {
-    for phase in ["before", "after"] {
-        exercise_package_installers(false, "Input/output error", phase)?;
+    for (phase, error) in [
+        ("file", "No space left on device"),
+        ("directory", "Input/output error"),
+        ("after", "Input/output error"),
+    ] {
+        exercise_package_installers(false, error, phase)?;
     }
     Ok(())
 }
@@ -78,10 +88,15 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         let home = tempfile::Builder::new()
             .prefix("Not supported ")
             .tempdir()?;
+        let first_install = phase == "first-install";
         let run = |phase| {
             fixture_command(home.path(), fixture)
                 .args(["-c", &format!("{FIXTURE}{SYNC_PATH}{script}")])
                 .env("RC_TEST_FLOCK_ERROR", "hang")
+                .env(
+                    "RC_TEST_FIRST_INSTALL",
+                    if first_install { "1" } else { "0" },
+                )
                 .env("RC_TEST_RACE", if race { "1" } else { "0" })
                 .env("RC_TEST_STAGE_PREFIX", stage_prefix)
                 .env("RC_TEST_TARGET_PARENT", target_parent)
@@ -92,7 +107,7 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         let output = run(phase)?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if matches!(phase, "before" | "after") {
+        if matches!(phase, "file" | "directory" | "after") {
             assert_eq!(output.status.code(), Some(1), "{fixture}: {stderr}");
             assert!(stdout.trim().is_empty(), "{fixture}: {stdout}");
             assert!(stderr.contains(sync_error), "{fixture}: {stderr}");
@@ -106,6 +121,7 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
             !home.path().join("global-sync-called").exists(),
             "{fixture}"
         );
+        assert!(!home.path().join("syncfs-called").exists(), "{fixture}");
         assert!(!home.path().join("root/locks").exists(), "{fixture}");
         assert!(!home.path().join("root/incoming").exists(), "{fixture}");
         assert!(
@@ -119,7 +135,11 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
         );
         let parent = home.path().join(target_parent);
         let active_stage = format!("{stage_prefix}-active");
-        assert!(parent.join(&active_stage).is_dir(), "{fixture}");
+        assert_eq!(
+            parent.join(&active_stage).is_dir(),
+            !first_install,
+            "{fixture}"
+        );
         let mut published = 0;
         for entry in fs::read_dir(&parent)? {
             let name = entry?.file_name();
@@ -131,13 +151,72 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
                 published += 1;
             }
         }
-        assert_eq!(published, usize::from(phase != "before"), "{fixture}");
-        let sync_calls = fs::read_to_string(home.path().join("sync-calls"))?;
         assert_eq!(
-            sync_calls.lines().count(),
-            if phase == "before" { 1 } else { 2 },
+            published,
+            usize::from(!matches!(phase, "file" | "directory")),
             "{fixture}"
         );
+        if phase == "unsupported" {
+            assert!(!home.path().join("sync-calls").exists(), "{fixture}");
+            continue;
+        }
+        let sync_calls = fs::read_to_string(home.path().join("sync-calls"))?;
+        let calls: Vec<_> = sync_calls.lines().map(Path::new).collect();
+        let calls = if first_install {
+            assert_eq!(
+                calls[..2],
+                [home.path().join("root"), home.path().join("root/runtimes")],
+                "{fixture}"
+            );
+            &calls[2..]
+        } else {
+            &calls[..]
+        };
+        if phase == "file" {
+            assert_eq!(calls.len(), 1, "{fixture}");
+            continue;
+        }
+        let stage_path = calls[0]
+            .strip_prefix(&parent)
+            .ok()
+            .and_then(|path| path.components().next())
+            .ok_or_else(|| std::io::Error::other("missing staged file sync"))?;
+        let stage = parent.join(stage_path);
+        assert!(
+            stage_path
+                .as_os_str()
+                .to_string_lossy()
+                .starts_with(stage_prefix)
+        );
+        if phase == "directory" {
+            assert_ne!(calls[0], calls[1], "{fixture}");
+            assert!(
+                calls.iter().all(|path| path.starts_with(&stage)),
+                "{fixture}"
+            );
+            continue;
+        }
+        let staged_files: &[&str] = if fixture == "service" {
+            &["remote-codex-server"]
+        } else {
+            &[
+                "bin/codex",
+                "bin/codex-code-mode-host",
+                "bin",
+                "codex-path/rg",
+                "codex-path",
+                "codex-resources/bwrap",
+                "codex-resources",
+                ".archive-sha256",
+                ".files-sha256",
+            ]
+        };
+        let expected: Vec<_> = staged_files
+            .iter()
+            .map(|file| stage.join(file))
+            .chain([stage.clone(), parent.clone()])
+            .collect();
+        assert_eq!(calls, expected, "{fixture}");
         if phase == "after" {
             let failed = run("after")?;
             assert_eq!(failed.status.code(), Some(1), "{fixture}");
@@ -156,7 +235,7 @@ fn exercise_package_installers(race: bool, sync_error: &str, phase: &str) -> std
             };
             assert_eq!(String::from_utf8_lossy(&recovered.stdout).trim(), reused);
             let calls = fs::read_to_string(home.path().join("sync-calls"))?;
-            let retries: Vec<_> = calls.lines().skip(2).map(Path::new).collect();
+            let retries: Vec<_> = calls.lines().skip(expected.len()).map(Path::new).collect();
             assert_eq!(retries, [parent.as_path(), parent.as_path()]);
         }
     }

@@ -469,7 +469,8 @@ async fn cluster_service_updates_under_dotfile() -> TestResult {
                 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                tokio::time::sleep(Duration::from_millis(150)).await;
+                // Cluster dotlock contention can delay retirement beyond the local budget.
+                tokio::time::sleep(Duration::from_millis(2250)).await;
                 sqlx::query("UPDATE execution_channels SET state='lost' WHERE id='active'")
                     .execute(&mut db)
                     .await?;
@@ -494,7 +495,6 @@ async fn assert_cluster_replacement_busy(root: &Path, socket: &Path) -> TestResu
 
 #[path = "service_update/fence.rs"]
 mod fence;
-
 #[cfg(target_os = "linux")]
 #[path = "service_update/legacy.rs"]
 mod legacy;

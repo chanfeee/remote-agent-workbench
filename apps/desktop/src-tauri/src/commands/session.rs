@@ -151,7 +151,7 @@ pub(crate) async fn session_side(
     id: String,
 ) -> Result<SessionOpened> {
     let context = state.window(&window)?;
-    let handle = context.session(&id)?.side().await?;
+    let handle = Box::pin(context.session(&id)?.side()).await?;
     register(&context, handle, window.app_handle().clone()).await
 }
 
@@ -162,7 +162,7 @@ pub(crate) async fn session_fork(
     id: String,
 ) -> Result<SessionOpened> {
     let context = state.window(&window)?;
-    let handle = context.session(&id)?.fork().await?;
+    let handle = Box::pin(context.session(&id)?.fork()).await?;
     let result = register(&context, handle, window.app_handle().clone()).await;
     state.changed();
     result

@@ -108,7 +108,7 @@ impl SessionService {
                 "workspace must be a remote absolute path",
             ));
         }
-        let remote = state.connect(record).await?;
+        let remote = Box::pin(state.connect(record)).await?;
         let mcp = mcp::inspect(&state.store, &remote, &options.path).await?;
         let rules = state
             .store
@@ -182,11 +182,14 @@ impl PreparedSession {
         } else {
             self.plan.trust.require_approval()?;
         }
-        let runtime = LocalRuntime::open(
+        let expected_build = state.bundle_for(&self.remote.server).sha256;
+        let runtime = Box::pin(LocalRuntime::open(
             &state.store,
             self.remote,
             OpenOptions {
                 directory: &state.directory,
+                connections: &state.connections,
+                expected_build,
                 program: &self.program,
                 home: self.home,
                 existing: self.existing,
@@ -197,7 +200,7 @@ impl PreparedSession {
                 mcp_source: self.options.mcp_source,
                 progress: crate::progress::current().or_else(|| state.options.progress.clone()),
             },
-        )
+        ))
         .await?;
         if let Err(error) = state.register(&runtime) {
             runtime.shutdown().await;
@@ -245,5 +248,23 @@ impl SessionService {
             binding.session.archived = archived;
         }
         state.store.save_session(&binding).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::assert_small_future;
+
+    #[test]
+    fn session_opening_futures_stay_small() {
+        assert_small_future(
+            "SessionService::prepare",
+            |(service, options): (&'static SessionService, _)| service.prepare(options),
+        );
+        assert_small_future(
+            "PreparedSession::open",
+            |(session, trust): (PreparedSession, _)| session.open(trust),
+        );
     }
 }

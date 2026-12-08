@@ -10,6 +10,7 @@ async fn deferred_upgrade_reuses_ssh_during_concurrent_opens() -> Result<()> {
     let root = directory.path();
     let client = super::super::Client::open(super::super::ClientOptions {
         data_dir: Some(root.join("store")),
+        service: super::super::ServiceBundle::embedded(b"fixture bundle", "new".into()),
         ..Default::default()
     })
     .await?;
@@ -47,7 +48,8 @@ case "$1" in
 esac
 "#,
     )?;
-    let service = root.join("service");
+    let service = root.join("new/remote-codex-server");
+    fs::create_dir(root.join("new"))?;
     test_executable(
         &service,
         &format!(
@@ -61,7 +63,7 @@ case "$3" in
             printf '%s\n' '{{"status":"ready"}}'
         else
             : > "$2/waiting"
-            printf '%s\n' '{{"status":"waiting","details":{{"channels":1,"jobs":0}}}}'
+            printf '%s\n' '{{"status":"waiting","details":{{"channels":1,"jobs":2,"transfers":3}}}}'
         fi ;;
     relay)
         IFS= read -r request
@@ -100,13 +102,19 @@ esac
                 Remote::attach_shared(&state.store, record.clone(), access, ssh.clone(), true)
                     .await?,
             );
-            original.mark_deferred_upgrade();
             state.connections.cache_connection(original.clone()).await?;
 
             let (waiting, hello) = state.connect_with_hello(record.clone()).await?;
             assert!(Arc::ptr_eq(&waiting, &original));
             assert_eq!(hello.build_id, "old");
             assert!(root.join("waiting").is_file());
+            let activity = waiting
+                .deferred_activity()
+                .ok_or(ClientError::RemoteResponse)?;
+            assert_eq!(
+                (activity.channels, activity.jobs, activity.transfers),
+                (1, 2, 3)
+            );
 
             client
                 .servers()
@@ -133,6 +141,46 @@ esac
             assert!(hello.capabilities.iter().any(|value| value == "new"));
             assert_eq!(fs::read_to_string(root.join("ssh-starts"))?, "master\n");
 
+            assert!(matches!(
+                renamed.retry_deferred_upgrade(&state.store, Some("unexpected")).await,
+                Err(start::Error::Other(error)) if error.code() == "SERVICE_BUILD_MISMATCH"
+            ));
+            state
+                .connections
+                .replace_if_same(&renamed, renamed.clone())
+                .await;
+            assert!(
+                state
+                    .connections
+                    .cached_healthy(&record.id)
+                    .is_some_and(|cached| Arc::ptr_eq(&cached, &upgraded))
+            );
+            state.connections.cache_connection(renamed.clone()).await?;
+            let replacement = original
+                .retry_deferred_upgrade(&state.store, Some("new"))
+                .await?
+                .ok_or(ClientError::RemoteResponse)?;
+            let replacement = Arc::new(replacement);
+            state
+                .connections
+                .replace_if_same(&original, replacement.clone())
+                .await;
+            let cached = state
+                .connections
+                .cached_healthy(&record.id)
+                .ok_or(ClientError::RemoteResponse)?;
+            assert_eq!(cached.identity.build_id, "new");
+            assert_eq!(cached.server.name, "after-rename");
+
+            // A cached snapshot can also discover a replacement on reconnect.
+            state.connections.cache_connection(renamed.clone()).await?;
+            let (refreshed, hello) = state.connect_with_hello(updated.clone()).await?;
+            assert!(!Arc::ptr_eq(&refreshed, &renamed));
+            assert!(Arc::ptr_eq(&refreshed.ssh, &ssh));
+            assert_eq!(hello.build_id, "new");
+            assert_eq!(refreshed.identity.build_id, "new");
+            assert!(!refreshed.deferred_upgrade());
+
             let slot = state.connections.slot(&record.id)?;
             fs::write(root.join("pause"), [])?;
             let (open, (eviction, release)) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -156,6 +204,10 @@ esac
                 open,
                 Err(ClientError::Argument("connection was closed"))
             ));
+            state
+                .connections
+                .replace_if_same(&refreshed, replacement)
+                .await;
             assert!(state.connections.cached_healthy(&record.id).is_none());
             client.close().await;
             Ok(())
