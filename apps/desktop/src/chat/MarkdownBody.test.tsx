@@ -9,11 +9,16 @@ it('preserves remote file hrefs without allowing arbitrary protocols', () => {
   const html = render(
     '[absolute](/home/fixture/project/decision.md)\n\n' +
       '[app](tauri://localhost/home/fixture/project/decision.md)\n\n' +
+      '[windows](http://tauri.localhost/home/fixture/project/decision.md:12#L12)\n\n' +
       '[relative](<notes/中文 report.md>)\n\n' +
       '[script](javascript:alert%281%29)\n\n[foreign](tauri://other/etc/passwd)',
   );
   expect(html).toContain('href="/home/fixture/project/decision.md"');
   expect(html).toContain('href="tauri://localhost/home/fixture/project/decision.md"');
+  expect(html).toContain(
+    '<p><span data-context-menu=""><a href="http://tauri.localhost/home/fixture/project/decision.md:12#L12" ' +
+      'title="/home/fixture/project/decision.md">windows</a></span></p>',
+  );
   expect(html).toContain('href="notes/%E4%B8%AD%E6%96%87%20report.md"');
   expect(html).not.toContain('href="javascript:');
   expect(html).not.toContain('href="tauri://other');

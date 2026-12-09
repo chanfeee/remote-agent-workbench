@@ -1,9 +1,10 @@
 import { Tooltip } from 'radix-ui';
 import { useState } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { call } from '../../src/bridge/client';
 import type { FileContext } from '../../src/bridge/files';
+import { MarkdownBody } from '../../src/chat/MarkdownBody';
 import type { Buffer } from '../../src/files/tabs';
 import { FileLinksFixture } from '../file-links.fixture';
 import { preferences } from './app-fixture';
@@ -73,6 +74,27 @@ function mount() {
   render(<Fixture />);
   return page.getByRole('button', { name: 'Open alpha' }).click();
 }
+
+it.each(['', 'tauri://localhost', 'http://tauri.localhost'])(
+  'copies a clean conversation file path (%s)',
+  async (origin) => {
+    const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    onTestFinished(() => {
+      clipboard.mockRestore();
+    });
+    const href = `${origin}/home/fixture/project/%E4%B8%AD%E6%96%87%20report.md:12:3?view=source#L12`;
+    const onOpenFile = vi.fn(async () => {});
+    render(<MarkdownBody text={`[Report](${href})`} onOpenFile={onOpenFile} report={vi.fn()} />);
+    const link = page.getByRole('link', { name: 'Report' });
+    await link.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Copy path', exact: true }).click();
+    expect(clipboard).toHaveBeenCalledExactlyOnceWith('/home/fixture/project/中文 report.md');
+
+    await link.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open file', exact: true }).click();
+    expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(href);
+  },
+);
 
 it('opens a conversation link in an independent context, shares edits with explicit owners, and releases it on close', async () => {
   await mount();

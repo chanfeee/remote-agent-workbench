@@ -2,7 +2,8 @@ import { Fragment, memo, useLayoutEffect, useMemo, useRef, type ComponentProps }
 import Markdown, { type Components } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import { openLink } from '../bridge/client';
-import { conversationLinkHref, linkKind } from '../files/links';
+import { FileLink } from '../files/FileLink';
+import { conversationLinkHref, fileLinkPath, linkKind } from '../files/links';
 import { remarkHeadingIds } from './headings';
 import { markdownSyntax, splitMarkdownBlocks } from './markdownBlocks';
 import { remarkMathDelimiters } from './math';
@@ -48,22 +49,34 @@ export const MarkdownBody = memo(function MarkdownBody({
         return linkKind(href) === 'unsupported' ? '' : href;
       },
       components: {
-        a: ({ href, children }) =>
-          !href ? (
-            <>{children}</>
-          ) : (
+        a: ({ href, children }) => {
+          if (!href) return <>{children}</>;
+          const kind = linkKind(href);
+          if (kind === 'file')
+            return (
+              <FileLink
+                href={href}
+                path={fileLinkPath(href, true)}
+                onOpen={onOpenFile && (() => onOpenFile(href))}
+                report={report}
+              >
+                {children}
+              </FileLink>
+            );
+          return (
             <a
               href={href}
               onClick={(event) => {
                 event.preventDefault();
-                if (linkKind(href) === 'web') void openLink(href).catch(report);
+                if (kind === 'web') void openLink(href).catch(report);
                 else if (onOpenFile) void onOpenFile(href).catch(report);
                 else report(new Error('Open this conversation in its workspace to view the file.'));
               }}
             >
               {children}
             </a>
-          ),
+          );
+        },
         img: () => null,
         ...components,
       },

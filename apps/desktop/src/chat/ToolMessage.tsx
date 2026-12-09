@@ -3,6 +3,7 @@ import { Bot, Brain, ChevronRight, FileDiff, FileText, Globe, Plug, Terminal, Wr
 import { memo, useId, useState } from 'react';
 import { openLink } from '../bridge/client';
 import type { ToolItem } from '../bridge/types';
+import { FileLink } from '../files/FileLink';
 import { linkKind } from '../files/links';
 import type { FileChange } from '../files/useFiles';
 import { issueLabels, toolChanges } from './activitySummary';
@@ -146,15 +147,9 @@ export const ToolMessage = memo(function ToolMessage({
                   return (
                     <li key={path}>
                       {onOpenFile && linkKind(href) === 'file' ? (
-                        <a
-                          href={href}
-                          onClick={(event) => {
-                            event.preventDefault();
-                            void onOpenFile(href).catch(report);
-                          }}
-                        >
+                        <FileLink href={href} path={path} onOpen={() => onOpenFile(href)} report={report}>
                           <code>{path}</code>
-                        </a>
+                        </FileLink>
                       ) : (
                         <code>{path}</code>
                       )}

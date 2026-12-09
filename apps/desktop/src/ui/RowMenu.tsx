@@ -7,12 +7,15 @@ export function RowMenu({
   items,
   children,
   className,
+  inline = false,
 }: {
   items: MenuItem[];
   children: ReactElement;
   className?: string;
+  inline?: boolean;
 }) {
-  const trigger = useRef<HTMLDivElement>(null);
+  const Trigger = inline ? 'span' : 'div';
+  const trigger = useRef<HTMLElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const interactedOutside = useRef(false);
   const [open, setOpen] = useState(false);
@@ -34,8 +37,7 @@ export function RowMenu({
       event.preventDefault();
       event.stopPropagation();
       returnFocus.current =
-        (event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null) ??
-        element.querySelector<HTMLElement>('[role="treeitem"]');
+        target.closest<HTMLElement>('button, a[href]') ?? element.querySelector<HTMLElement>('[role="treeitem"]');
       interactedOutside.current = false;
       setPoint({ x, y });
       setOpen(true);
@@ -52,13 +54,20 @@ export function RowMenu({
       element.removeEventListener('contextmenu', context, true);
       element.removeEventListener('keydown', keyboard, true);
     };
-  }, []);
+  }, [inline]);
   return (
     <Menu.Root open={open} onOpenChange={setOpen}>
       <Menu.Anchor virtualRef={anchor} />
-      <div ref={trigger} className={className} data-context-menu="" data-context-menu-open={open || undefined}>
+      <Trigger
+        ref={(element: HTMLElement | null) => {
+          trigger.current = element;
+        }}
+        className={className}
+        data-context-menu=""
+        data-context-menu-open={open || undefined}
+      >
         {children}
-      </div>
+      </Trigger>
       <Menu.Portal>
         <Menu.Content
           className="menu"

@@ -4,7 +4,15 @@ import type { Components } from 'react-markdown';
 import { failure, openLink } from '../bridge/client';
 import { MarkdownBody } from '../chat/MarkdownBody';
 import { remotePath } from './context';
-import { linkKind, remoteFileTarget, workspaceFilePath, type RemoteFileTarget } from './links';
+import { FileLink } from './FileLink';
+import {
+  DirectoryLinkError,
+  fileLinkPath,
+  linkKind,
+  remoteFileTarget,
+  workspaceFilePath,
+  type RemoteFileTarget,
+} from './links';
 import { previewType, readPreview } from './preview';
 import type { Buffer } from './tabs';
 
@@ -71,8 +79,27 @@ interface DocumentContext {
 }
 const Document = createContext<DocumentContext | null>(null);
 const components: Components = {
-  a: function FileLink({ href, children }) {
+  a: function PreviewLink({ href, children }) {
     const { file, base, container, onOpenFile, report } = useContext(Document)!;
+    const kind = href && linkKind(href);
+    if (href && kind === 'file') {
+      let path: string;
+      let open: () => Promise<void>;
+      try {
+        const target = remoteFileTarget(href, file.root, base);
+        path = remotePath(target.root, target.path);
+        open = () => onOpenFile(target);
+      } catch (error) {
+        if (!(error instanceof DirectoryLinkError)) throw error;
+        path = fileLinkPath(href);
+        open = () => Promise.reject(error);
+      }
+      return (
+        <FileLink href={href} path={path} onOpen={open} report={report}>
+          {children}
+        </FileLink>
+      );
+    }
     return (
       <a
         href={href}
@@ -85,7 +112,7 @@ const components: Components = {
               container.current
                 ?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
                 ?.scrollIntoView({ block: 'start' });
-            } else if (linkKind(href) === 'web') void openLink(href).catch(report);
+            } else if (kind === 'web') void openLink(href).catch(report);
             else void onOpenFile(remoteFileTarget(href, file.root, base)).catch(report);
           } catch (error) {
             report(error);

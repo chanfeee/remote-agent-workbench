@@ -8,14 +8,14 @@ export function conversationLinkHref(href: string): string {
   return /^[a-z][a-z\d+.-]*\.[a-z\d+.-]+:/i.test(path) && lineReference.test(path) ? `./${href}` : href;
 }
 
-const localTauri = /^tauri:\/\/localhost(?=\/|[?#]|$)/i;
+const localTauri = /^(?:tauri:\/\/localhost|https?:\/\/tauri\.localhost)(?=\/|[?#]|$)/i;
 const invalidPath = /[\x00-\x1f\x7f\\]/;
 
 function linkProtocol(href: string): 'web' | 'file' | 'unsupported' {
   if (!href || invalidPath.test(href) || href.includes(' ') || href.startsWith('#') || href.startsWith('//'))
     return 'unsupported';
-  if (/^https?:\/\//i.test(href)) return 'web';
   if (localTauri.test(href)) return 'file';
+  if (/^https?:\/\//i.test(href)) return 'web';
   return /^[a-z][a-z\d+.-]*:/i.test(href) ? 'unsupported' : 'file';
 }
 
@@ -50,6 +50,12 @@ export function remoteFileTarget(href: string, root: string, base = root): Remot
   return resolveFileTarget(href, root, base, false);
 }
 
+export function fileLinkPath(href: string, hasLineReference = false): string {
+  return decodeFilePath(href, hasLineReference);
+}
+
+export class DirectoryLinkError extends Error {}
+
 function decodeFilePath(href: string, hasLineReference: boolean): string {
   const head = href.split(/[?#]/, 1)[0];
   const encoded = localTauri.test(head) ? head.replace(localTauri, '') || '/' : head;
@@ -77,9 +83,9 @@ function resolveFileTarget(href: string, root: string, base: string, hasLineRefe
     else parts.push(part);
   }
   const relative = relativePath(root, `/${parts.join('/')}`);
-  if (!parts.length) throw new Error('This link points to a directory, not a file.');
-  if (relative === '') throw new Error('This link points to the workspace directory, not a file.');
-  if (/(?:^|\/)\.{1,2}$|\/$/.test(path)) throw new Error('This link points to a directory, not a file.');
+  if (!parts.length) throw new DirectoryLinkError('This link points to a directory, not a file.');
+  if (relative === '') throw new DirectoryLinkError('This link points to the workspace directory, not a file.');
+  if (/(?:^|\/)\.{1,2}$|\/$/.test(path)) throw new DirectoryLinkError('This link points to a directory, not a file.');
   if (relative !== undefined) return { root, path: relative, external: false };
   const name = parts.pop()!;
   return { root: `/${parts.join('/')}`, path: name, external: true };

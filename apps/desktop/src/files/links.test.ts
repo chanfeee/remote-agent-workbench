@@ -1,5 +1,12 @@
 import { expect, it } from 'vitest';
-import { conversationFileTarget, conversationLinkHref, linkKind, remoteFileTarget, workspaceFilePath } from './links';
+import {
+  conversationFileTarget,
+  conversationLinkHref,
+  fileLinkPath,
+  linkKind,
+  remoteFileTarget,
+  workspaceFilePath,
+} from './links';
 
 const workspace = '/home/fixture/project';
 
@@ -7,6 +14,7 @@ it('removes source locations from conversation references before reading the fil
   for (const href of [
     `${workspace}/decision.md:12`,
     `tauri://localhost${workspace}/decision.md:12:3`,
+    `http://tauri.localhost${workspace}/decision.md:12:3`,
     'decision.md:12-14',
     './decision.md:12:3-14:6',
     'decision.md#L12',
@@ -45,6 +53,8 @@ it('resolves conversation file links against the remote workspace', () => {
   for (const href of [
     '/home/fixture/project/decision.md',
     'tauri://localhost/home/fixture/project/decision.md',
+    'http://tauri.localhost/home/fixture/project/decision.md',
+    'https://tauri.localhost/home/fixture/project/decision.md',
     './decision.md',
     'sub/../decision.md',
     'decision.md#section',
@@ -81,6 +91,18 @@ it('rejects escaped roots, malformed paths and non-file protocols before reading
     expect(() => workspaceFilePath(href, workspace), href).toThrow();
   expect(linkKind('https://example.com/report.md')).toBe('web');
   expect(linkKind('http://localhost/report.md')).toBe('web');
+  expect(linkKind('http://tauri.localhost.example.com/report.md')).toBe('web');
+});
+
+it('copies decoded paths without the WebView origin or link metadata', () => {
+  expect(fileLinkPath('tauri://localhost/aifs/user/home/foo.rs:12:3?view=source#L12', true)).toBe(
+    '/aifs/user/home/foo.rs',
+  );
+  expect(fileLinkPath('http://tauri.localhost/aifs/user/home/foo.rs:12:3', true)).toBe('/aifs/user/home/foo.rs');
+  expect(fileLinkPath('https://tauri.localhost/notes/#heading')).toBe('/notes/');
+  expect(fileLinkPath('notes/%E4%B8%AD%E6%96%87%20report.md#section')).toBe('notes/中文 report.md');
+  expect(fileLinkPath('notes/report%23draft%3F.md:12?view=source')).toBe('notes/report#draft?.md:12');
+  expect(fileLinkPath('notes/report%3A12:8-10', true)).toBe('notes/report:12');
 });
 
 it.each([
