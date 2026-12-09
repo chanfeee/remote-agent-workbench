@@ -45,7 +45,7 @@ export const MarkdownBody = memo(function MarkdownBody({
       skipHtml: true,
       urlTransform: (url, key) => {
         if (url.startsWith('#') && headingIds) return url;
-        const href = key === 'href' && onOpenFile && !headingIds ? conversationLinkHref(url) : url;
+        const href = key === 'href' && !headingIds ? conversationLinkHref(url) : url;
         return linkKind(href) === 'unsupported' ? '' : href;
       },
       components: {

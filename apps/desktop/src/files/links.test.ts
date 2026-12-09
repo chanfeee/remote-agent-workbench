@@ -105,6 +105,18 @@ it('copies decoded paths without the WebView origin or link metadata', () => {
   expect(fileLinkPath('notes/report%3A12:8-10', true)).toBe('notes/report:12');
 });
 
+it('preserves a literal file name that consists only of a source location', () => {
+  expect(fileLinkPath(':12', true)).toBe(':12');
+  expect(conversationFileTarget(':12', workspace).path).toBe(':12');
+});
+
+it.each(['tauri://other/project/note.md', 'tauri://user@localhost/project/note.md', 'https://example.com/report.md'])(
+  'rejects non-file URLs passed directly to fileLinkPath (%s)',
+  (href) => {
+    expect(() => fileLinkPath(href)).toThrow('This is not a supported remote file link.');
+  },
+);
+
 it.each([
   'file:///etc/passwd',
   'javascript:alert(1)',

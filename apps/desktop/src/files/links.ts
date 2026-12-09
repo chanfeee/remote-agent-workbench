@@ -51,6 +51,7 @@ export function remoteFileTarget(href: string, root: string, base = root): Remot
 }
 
 export function fileLinkPath(href: string, hasLineReference = false): string {
+  if (linkProtocol(href) !== 'file') throw new Error('This is not a supported remote file link.');
   return decodeFilePath(href, hasLineReference);
 }
 
@@ -63,7 +64,8 @@ function decodeFilePath(href: string, hasLineReference: boolean): string {
   let suffix: string;
   try {
     // Encoded colons belong to the file name. Strip the source location before decoding it.
-    path = decodeURIComponent(hasLineReference ? encoded.replace(lineReference, '') : encoded);
+    const stripped = hasLineReference ? encoded.replace(lineReference, '') : encoded;
+    path = decodeURIComponent(stripped || encoded);
     suffix = decodeURIComponent(href.slice(head.length));
   } catch {
     throw new Error('The file link contains invalid URL encoding.');
@@ -74,8 +76,7 @@ function decodeFilePath(href: string, hasLineReference: boolean): string {
 }
 
 function resolveFileTarget(href: string, root: string, base: string, hasLineReference: boolean): RemoteFileTarget {
-  if (linkProtocol(href) !== 'file') throw new Error('This is not a supported remote file link.');
-  const path = decodeFilePath(href, hasLineReference);
+  const path = fileLinkPath(href, hasLineReference);
   const parts: string[] = [];
   for (const part of (path.startsWith('/') ? path : `${base}/${path}`).split('/')) {
     if (!part || part === '.') continue;

@@ -24,6 +24,16 @@ it('preserves remote file hrefs without allowing arbitrary protocols', () => {
   expect(html).not.toContain('href="tauri://other');
 });
 
+it('renders a literal colon-prefixed file name without losing the path', () => {
+  expect(render('[x](:12)')).toContain('<span data-context-menu=""><a href=":12" title=":12">x</a></span>');
+});
+
+it('wraps relative source links in a context menu even without a file opener', () => {
+  expect(render('[source](main.rs:12)')).toContain(
+    '<span data-context-menu=""><a href="./main.rs:12" title="./main.rs">source</a></span>',
+  );
+});
+
 describe('math in conversation Markdown', () => {
   it.each([
     `[ ${formula} ]`,
